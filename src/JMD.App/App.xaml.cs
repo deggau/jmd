@@ -360,6 +360,11 @@ internal sealed class UserSettings
     public bool UseJmdNotifications { get; set; }
     public bool NotificationScheduleEnabled { get; set; } = true;
     public bool NotifyRemoteTodoTasks { get; set; }
+    public bool AutomaticBackupsEnabled { get; set; }
+    public string BackupDirectory { get; set; } = string.Empty;
+    public int BackupIntervalDays { get; set; } = 1;
+    public int BackupRetentionCount { get; set; } = 10;
+    public DateTimeOffset? LastBackupAtUtc { get; set; }
     public string NotificationStartTime { get; set; } = "09:00";
     public string NotificationEndTime { get; set; } = "17:00";
     public bool NotificationWeekdays { get; set; } = true;
@@ -485,8 +490,16 @@ internal sealed class WorkflowVariableEntry
 
 internal sealed class SettingsStore
 {
+    private readonly object _sync = new();
     private readonly string _path = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JMD", "settings.json");
+
+    public string FilePath => _path;
+
+    public byte[] ReadAllBytes()
+    {
+        lock (_sync) return File.ReadAllBytes(_path);
+    }
 
     public UserSettings Load()
     {
@@ -555,8 +568,11 @@ internal sealed class SettingsStore
 
     public void Save(UserSettings settings)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        File.WriteAllText(_path, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
+        lock (_sync)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            File.WriteAllText(_path, JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
+        }
     }
 
 }

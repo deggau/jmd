@@ -296,6 +296,58 @@ public sealed class ConversionHistoryStore
         return precedingEntries / pageSize;
     }
 
+    public int MergeFromDatabase(string sourceDatabasePath)
+    {
+        if (!File.Exists(sourceDatabasePath)) throw new FileNotFoundException("O banco de histórico do backup não foi encontrado.", sourceDatabasePath);
+        using var connection = OpenConnection();
+        using (var attach = connection.CreateCommand())
+        {
+            attach.CommandText = "ATTACH DATABASE $path AS incoming;";
+            attach.Parameters.AddWithValue("$path", sourceDatabasePath);
+            attach.ExecuteNonQuery();
+        }
+        try
+        {
+            using var transaction = connection.BeginTransaction();
+            var imported = MergeTable(connection, transaction, "ConversionHistory");
+            MergeTable(connection, transaction, "DraftHistory");
+            transaction.Commit();
+            return imported;
+        }
+        finally
+        {
+            using var detach = connection.CreateCommand();
+            detach.CommandText = "DETACH DATABASE incoming;";
+            detach.ExecuteNonQuery();
+        }
+    }
+
+    private static int MergeTable(SqliteConnection connection, SqliteTransaction transaction, string table)
+    {
+        var destinationColumns = GetTableColumns(connection, transaction, "main", table);
+        var sourceColumns = GetTableColumns(connection, transaction, "incoming", table).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var columns = destinationColumns.Where(sourceColumns.Contains).ToArray();
+        if (columns.Length == 0) return 0;
+        var columnList = string.Join(", ", columns.Select(QuoteIdentifier));
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $"INSERT OR IGNORE INTO main.{QuoteIdentifier(table)} ({columnList}) SELECT {columnList} FROM incoming.{QuoteIdentifier(table)};";
+        return command.ExecuteNonQuery();
+    }
+
+    private static List<string> GetTableColumns(SqliteConnection connection, SqliteTransaction transaction, string schema, string table)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = $"PRAGMA {schema}.table_info('{table}');";
+        using var reader = command.ExecuteReader();
+        var columns = new List<string>();
+        while (reader.Read()) columns.Add(reader.GetString(1));
+        return columns;
+    }
+
+    private static string QuoteIdentifier(string identifier) => $"\"{identifier.Replace("\"", "\"\"", StringComparison.Ordinal)}\"";
+
     public IReadOnlyList<DraftHistoryEntry> GetDraftHistory()
     {
         using var connection = OpenConnection();

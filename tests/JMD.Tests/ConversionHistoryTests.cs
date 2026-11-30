@@ -61,6 +61,26 @@ public sealed class ConversionHistoryTests : IDisposable
     }
 
     [Fact]
+    public void Merge_imports_missing_history_and_is_idempotent()
+    {
+        Directory.CreateDirectory(_directory);
+        var currentPath = DatabasePath;
+        var backupPath = Path.Combine(_directory, "backup-history.db");
+        var current = new ConversionHistoryStore(currentPath);
+        current.Add("Atual", "a", "a1");
+
+        var backup = new ConversionHistoryStore(backupPath);
+        backup.Add("Conflito de ID", "b", "b1");
+        backup.Add("Do backup", "c", "c1");
+        backup.Add(DraftStack.SavedCommandName, string.Empty, "rascunho recuperado");
+
+        Assert.Equal(2, current.MergeFromDatabase(backupPath));
+        Assert.Equal(0, current.MergeFromDatabase(backupPath));
+        Assert.Equal(3, current.Search(string.Empty).Count);
+        Assert.Contains(current.GetDraftHistory(), entry => entry.Text == "rascunho recuperado");
+    }
+
+    [Fact]
     public void Failed_workflow_history_keeps_the_failure_reason_and_can_be_searched()
     {
         var store = new ConversionHistoryStore(DatabasePath);

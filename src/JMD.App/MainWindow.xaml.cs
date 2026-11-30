@@ -8,6 +8,7 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Runtime.InteropServices;
@@ -20,6 +21,7 @@ using System.Windows.Media;
 using JMD.Core;
 using JMD.Tools;
 using JMD.Windows;
+using Microsoft.Data.Sqlite;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
 using Button = System.Windows.Controls.Button;
@@ -134,6 +136,9 @@ public partial class MainWindow : Window
     private AndroidSettingsPanel? _androidSettingsPanel;
     private DesktopConnectionsPanel? _desktopConnectionsPanel;
     private readonly System.Windows.Threading.DispatcherTimer _todoReminderTimer = new() { Interval = TimeSpan.FromSeconds(15) };
+    private readonly System.Windows.Threading.DispatcherTimer _backupScheduleTimer = new() { Interval = TimeSpan.FromMinutes(5) };
+    private bool _loadingBackupSettings;
+    private bool _backupRunning;
     private readonly System.Windows.Threading.DispatcherTimer _jmdroidApiRetryTimer = new() { Interval = TimeSpan.FromSeconds(30) };
 
     public event Action<string, string, bool, NotificationClickTarget, TimeSpan>? TrayNotification;
@@ -157,6 +162,7 @@ public partial class MainWindow : Window
         VoiceRecognitionDebugHistory.ItemsSource = _wakeRecognitionHistory;
         FooterVersionText.Text = $"v{GetInstalledVersion()}";
         _settings = _settingsStore.Load();
+        InitializeBackupSettings();
         var appDataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JMD");
         _todoTaskStore = new TodoTaskStore(Path.Combine(appDataDirectory, "tasks.db"));
         var legacyTasksPath = Path.Combine(appDataDirectory, "tasks.json");
@@ -171,6 +177,8 @@ public partial class MainWindow : Window
         _todoTasks = new ObservableCollection<TodoTask>(_todoTaskStore.GetAll().Select(FromTodoTaskEntry));
         _todoReminderTimer.Tick += CheckTodoTaskReminders;
         _todoReminderTimer.Start();
+        _backupScheduleTimer.Tick += BackupScheduleTimer_Tick;
+        _backupScheduleTimer.Start();
         _audioDebugTimer.Tick += AudioDebugTimer_Tick;
         IsVisibleChanged += (_, _) => UpdateAudioDebugNotification();
         JeySettingsPage.IsVisibleChanged += (_, _) => UpdateAudioDebugNotification();
@@ -5684,6 +5692,202 @@ public partial class MainWindow : Window
         }
     }
 
+    private string AppDataDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JMD");
+
+    private void InitializeBackupSettings()
+    {
+        _loadingBackupSettings = true;
+        AutomaticBackupsToggle.IsChecked = _settings.AutomaticBackupsEnabled;
+        BackupDirectoryTextBox.Text = string.IsNullOrWhiteSpace(_settings.BackupDirectory)
+            ? JmdBackupService.DefaultBackupDirectory(AppDataDirectory) : _settings.BackupDirectory;
+        BackupFrequencyCombo.SelectedItem = BackupFrequencyCombo.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(item => int.TryParse(item.Tag as string, out var days) && days == _settings.BackupIntervalDays)
+            ?? BackupFrequencyCombo.Items.OfType<ComboBoxItem>().First();
+        BackupRetentionCombo.SelectedItem = BackupRetentionCombo.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(item => int.TryParse(item.Tag as string, out var count) && count == _settings.BackupRetentionCount)
+            ?? BackupRetentionCombo.Items.OfType<ComboBoxItem>().First(item => item.Tag as string == "10");
+        UpdateBackupStatusText();
+        _loadingBackupSettings = false;
+    }
+
+    private void UpdateBackupStatusText()
+    {
+        BackupStatusText.Text = _settings.LastBackupAtUtc is { } lastBackup
+            ? $"Último backup: {lastBackup.ToLocalTime():g}"
+            : "Nenhum backup realizado ainda.";
+        if (!_settings.AutomaticBackupsEnabled) BackupStatusText.Text += " · Backup automático desativado.";
+    }
+
+    private void BackupSettings_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!_loadingBackupSettings) SaveBackupSettings();
+    }
+
+    private void BackupFrequency_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loadingBackupSettings) SaveBackupSettings();
+    }
+
+    private void BackupSettings_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (!_loadingBackupSettings) SaveBackupSettings();
+    }
+
+    private void SaveBackupSettings()
+    {
+        _settings.AutomaticBackupsEnabled = AutomaticBackupsToggle.IsChecked == true;
+        _settings.BackupDirectory = BackupDirectoryTextBox.Text.Trim();
+        if (BackupFrequencyCombo.SelectedItem is ComboBoxItem { Tag: string frequency } && int.TryParse(frequency, out var days))
+            _settings.BackupIntervalDays = days;
+        if (BackupRetentionCombo.SelectedItem is ComboBoxItem { Tag: string retention } && int.TryParse(retention, out var count))
+            _settings.BackupRetentionCount = count;
+        try
+        {
+            _settingsStore.Save(_settings);
+            UpdateBackupStatusText();
+            SetStatus("Preferências de backup salvas.", true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            SetStatus($"Não foi possível salvar as preferências de backup: {exception.Message}", false);
+        }
+    }
+
+    private void ChooseBackupDirectory_Click(object sender, RoutedEventArgs e)
+    {
+        using var dialog = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "Escolha onde o JMD deve guardar os backups",
+            SelectedPath = BackupDirectoryTextBox.Text,
+            UseDescriptionForTitle = true
+        };
+        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK) return;
+        BackupDirectoryTextBox.Text = dialog.SelectedPath;
+        SaveBackupSettings();
+    }
+
+    private async void BackupNow_Click(object sender, RoutedEventArgs e)
+    {
+        await RunBackupAsync(updateSchedule: true);
+    }
+
+    private async void BackupScheduleTimer_Tick(object? sender, EventArgs e)
+    {
+        if (!_settings.AutomaticBackupsEnabled || _backupRunning) return;
+        var interval = TimeSpan.FromDays(Math.Clamp(_settings.BackupIntervalDays, 1, 30));
+        if (_settings.LastBackupAtUtc is { } lastBackup && DateTimeOffset.UtcNow - lastBackup < interval) return;
+        await RunBackupAsync(updateSchedule: true);
+    }
+
+    private async Task<string?> RunBackupAsync(bool updateSchedule)
+    {
+        if (_backupRunning) return null;
+        _backupRunning = true;
+        var previousBackupTime = _settings.LastBackupAtUtc;
+        var backupTime = DateTimeOffset.UtcNow;
+        if (updateSchedule)
+        {
+            _settings.LastBackupAtUtc = backupTime;
+            try { _settingsStore.Save(_settings); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                _settings.LastBackupAtUtc = previousBackupTime;
+                _backupRunning = false;
+                SetStatus($"Não foi possível atualizar o estado do backup: {exception.Message}", false);
+                return null;
+            }
+        }
+        try
+        {
+            var directory = string.IsNullOrWhiteSpace(_settings.BackupDirectory)
+                ? JmdBackupService.DefaultBackupDirectory(AppDataDirectory) : _settings.BackupDirectory;
+            var path = await Task.Run(() => JmdBackupService.CreateBackup(AppDataDirectory, directory,
+                _settings.BackupRetentionCount, _settingsStore));
+            UpdateBackupStatusText();
+            BackupStatusText.Text += $" · {Path.GetFileName(path)}";
+            SetStatus($"Backup criado: {path}", true);
+            return path;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException or InvalidOperationException or JsonException)
+        {
+            if (updateSchedule)
+            {
+                _settings.LastBackupAtUtc = previousBackupTime;
+                try { _settingsStore.Save(_settings); } catch (IOException) { }
+            }
+            UpdateBackupStatusText();
+            SetStatus($"Não foi possível criar o backup: {exception.Message}", false);
+            return null;
+        }
+        finally { _backupRunning = false; }
+    }
+
+    private async void RestoreBackup_Click(object sender, RoutedEventArgs e)
+    {
+        if (_backupRunning) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Selecione um backup do JMD",
+            Filter = "Backup do JMD (*.jmdbackup)|*.jmdbackup|Todos os arquivos (*.*)|*.*",
+            CheckFileExists = true
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        var choice = MessageBox.Show(this,
+            "Sim: substituir as configurações, histórico, tarefas e anexos atuais pelo backup.\n\n" +
+            "Não: mesclar comandos, histórico e tarefas. Em conflitos, os dados atuais são mantidos.\n\n" +
+            "Cancelar: não fazer nada. Uma cópia de segurança do estado atual será criada antes da restauração.",
+            "Restaurar ou mesclar backup", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning);
+        if (choice == MessageBoxResult.Cancel) return;
+        var mode = choice == MessageBoxResult.Yes ? BackupRestoreMode.Replace : BackupRestoreMode.Merge;
+        if (mode == BackupRestoreMode.Replace && MessageBox.Show(this,
+                "Confirmar substituição? O JMD criará um backup de segurança antes de alterar os dados.",
+                "Confirmar restauração", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+
+        _backupRunning = true;
+        string? safetyBackup = null;
+        try
+        {
+            _settingsStore.Save(_settings);
+            var backupDirectory = string.IsNullOrWhiteSpace(_settings.BackupDirectory)
+                ? JmdBackupService.DefaultBackupDirectory(AppDataDirectory) : _settings.BackupDirectory;
+            safetyBackup = await Task.Run(() => JmdBackupService.CreateBackup(AppDataDirectory, backupDirectory,
+                _settings.BackupRetentionCount, _settingsStore, dialog.FileName));
+            var result = JmdBackupService.Restore(dialog.FileName, AppDataDirectory, _settingsStore,
+                _settings, _todoTaskStore, _historyStore ?? throw new InvalidOperationException("O histórico não está inicializado."), mode);
+            var summary = mode == BackupRestoreMode.Replace
+                ? "Os dados foram substituídos pelo backup."
+                : $"Mesclagem concluída. Novas tarefas: {result.AddedTasks}; entradas de histórico: {result.AddedHistoryEntries}; configurações de comandos: {result.AddedCommandSettings}.";
+            MessageBox.Show(this, $"{summary}\n\nO JMD será reiniciado para carregar os dados restaurados.",
+                "Backup restaurado", MessageBoxButton.OK, MessageBoxImage.Information);
+            RestartAfterBackupRestore();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or SqliteException or InvalidDataException or JsonException or InvalidOperationException)
+        {
+            var safetyMessage = safetyBackup is null ? string.Empty : $"\n\nBackup de segurança: {safetyBackup}";
+            MessageBox.Show(this, $"Não foi possível concluir a restauração: {exception.Message}{safetyMessage}",
+                "Falha ao restaurar backup", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally { _backupRunning = false; }
+    }
+
+    private void RestartAfterBackupRestore()
+    {
+        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("Não foi possível localizar o executável do JMD para reiniciar.");
+        var arguments = Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+            ? $" -ArgumentList '{Assembly.GetExecutingAssembly().Location.Replace("'", "''", StringComparison.Ordinal)}'" : string.Empty;
+        var script = $"Start-Sleep -Seconds 2; Start-Process -FilePath '{executable.Replace("'", "''", StringComparison.Ordinal)}'{arguments}";
+        var encodedScript = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+        Process.Start(new ProcessStartInfo("powershell.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden,
+            ArgumentList = { "-NoProfile", "-WindowStyle", "Hidden", "-EncodedCommand", encodedScript }
+        });
+        PrepareForExit();
+        System.Windows.Application.Current.Shutdown();
+    }
+
     private void AdvancedNotificationsToggle_Changed(object sender, RoutedEventArgs e)
     {
         if (_loadingAdvancedNotificationToggle) return;
@@ -6597,6 +6801,7 @@ public partial class MainWindow : Window
         foreach (var capture in _desktopScreenCaptures.Values) capture.Cancellation.Cancel();
         if (_jmdroidApiServer is not null) _ = _jmdroidApiServer.DisposeAsync();
         _todoReminderTimer.Stop();
+        _backupScheduleTimer.Stop();
         _memoryRefreshTimer.Stop();
         _hotkeyRecoveryTimer.Stop();
         _benchmarkRecordingTimer.Stop();

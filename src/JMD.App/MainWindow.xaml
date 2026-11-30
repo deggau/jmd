@@ -693,6 +693,46 @@
                 <TextBlock Text="O som do lembrete é independente dos demais. Com notificações padrão do Windows, o próprio Windows também pode emitir seu som de notificação." Foreground="#FF969BA7" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0" />
               </StackPanel>
             </Border>
+            <TextBlock Text="Backup e restauração" Foreground="White" FontSize="16" FontWeight="SemiBold" Margin="0,18,0,10" />
+            <Border Background="#FF22252D" BorderBrush="#FF31343D" BorderThickness="1" CornerRadius="10" Padding="14">
+              <StackPanel>
+                <TextBlock Text="O arquivo inclui configurações de comandos, histórico, tarefas e anexos gerenciados pelo JMD. Guarde backups em um local protegido: eles podem conter dados pessoais e credenciais protegidas desta conta do Windows."
+                           Foreground="#FF969BA7" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" />
+                <CheckBox x:Name="AutomaticBackupsToggle" Content="Fazer backup automaticamente"
+                          Style="{StaticResource CompactToggleCheckBoxStyle}" FontSize="12"
+                          Checked="BackupSettings_Changed" Unchecked="BackupSettings_Changed" />
+                <TextBlock Text="Pasta dos backups" Foreground="#FFBFC3CC" FontSize="11" Margin="0,10,0,4" />
+                <DockPanel>
+                  <Button Content="Escolher…" DockPanel.Dock="Right" Click="ChooseBackupDirectory_Click" Margin="8,0,0,0"
+                          Padding="9,5" Background="#FF30343E" Foreground="White" BorderThickness="0" />
+                  <TextBox x:Name="BackupDirectoryTextBox" LostFocus="BackupSettings_LostFocus" Padding="8,5"
+                           Background="#FF181A20" Foreground="White" BorderBrush="#FF414650" />
+                </DockPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                  <TextBlock Text="Frequência" Foreground="#FFBFC3CC" FontSize="11" VerticalAlignment="Center" Margin="0,0,8,0" />
+                  <ComboBox x:Name="BackupFrequencyCombo" Width="120" Style="{StaticResource JeyModelComboBoxStyle}"
+                            SelectionChanged="BackupFrequency_Changed">
+                    <ComboBoxItem Content="Diária" Tag="1" />
+                    <ComboBoxItem Content="Semanal" Tag="7" />
+                    <ComboBoxItem Content="Mensal" Tag="30" />
+                  </ComboBox>
+                  <TextBlock Text="Manter" Foreground="#FFBFC3CC" FontSize="11" VerticalAlignment="Center" Margin="14,0,8,0" />
+                  <ComboBox x:Name="BackupRetentionCombo" Width="94" Style="{StaticResource JeyModelComboBoxStyle}"
+                            SelectionChanged="BackupFrequency_Changed">
+                    <ComboBoxItem Content="5" Tag="5" /><ComboBoxItem Content="10" Tag="10" />
+                    <ComboBoxItem Content="20" Tag="20" /><ComboBoxItem Content="50" Tag="50" />
+                  </ComboBox>
+                  <TextBlock Text="backups" Foreground="#FFBFC3CC" FontSize="11" VerticalAlignment="Center" Margin="8,0,0,0" />
+                </StackPanel>
+                <TextBlock x:Name="BackupStatusText" Text="Nenhum backup realizado ainda." Foreground="#FF969BA7" FontSize="10" TextWrapping="Wrap" Margin="0,10,0,8" />
+                <WrapPanel>
+                  <Button Content="Fazer backup agora" Click="BackupNow_Click" Padding="11,7" Margin="0,0,8,0"
+                          Background="#FFB4F36A" Foreground="#FF17191F" FontWeight="SemiBold" BorderThickness="0" />
+                  <Button Content="Restaurar ou mesclar…" Click="RestoreBackup_Click" Padding="11,7"
+                          Background="#FF30343E" Foreground="White" BorderThickness="0" />
+                </WrapPanel>
+              </StackPanel>
+            </Border>
             <TextBlock Text="Diagnóstico" Foreground="White" FontSize="16" FontWeight="SemiBold" Margin="0,18,0,10" />
             <Border Background="#FF22252D" BorderBrush="#FF31343D" BorderThickness="1" CornerRadius="10" Padding="14">
               <StackPanel>
