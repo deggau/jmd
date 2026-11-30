@@ -77,6 +77,24 @@ internal sealed class DesktopTaskApiClient
         await EnsureSuccessfulAsync(response, cancellationToken);
     }
 
+    public async Task<TodoTaskEntry> UpdateTaskAsync(DesktopPairedPeer peer, TodoTaskApiTaskInput input, string taskId, CancellationToken cancellationToken = default)
+        => await SendJsonAsync<TodoTaskEntry>(peer, HttpMethod.Put, $"/api/v1/tasks/{Uri.EscapeDataString(taskId)}", input, cancellationToken)
+            ?? throw new InvalidDataException("O outro JMD não retornou a tarefa atualizada.");
+
+    public async Task<TodoTaskEntry> SetChecklistStepAsync(DesktopPairedPeer peer, string taskId, int index, bool completed, CancellationToken cancellationToken = default)
+        => await SendJsonAsync<TodoTaskEntry>(peer, HttpMethod.Put, $"/api/v1/tasks/{Uri.EscapeDataString(taskId)}/checklist/{index}", new TodoTaskApiChecklistCompletion(completed), cancellationToken)
+            ?? throw new InvalidDataException("O outro JMD não retornou a tarefa atualizada.");
+
+    public async Task<TodoTaskEntry> SetTaskStateAsync(DesktopPairedPeer peer, string taskId, string action, object? body = null, CancellationToken cancellationToken = default)
+        => await SendJsonAsync<TodoTaskEntry>(peer, HttpMethod.Post, $"/api/v1/tasks/{Uri.EscapeDataString(taskId)}/{action}", body ?? new { }, cancellationToken)
+            ?? throw new InvalidDataException("O outro JMD não retornou a tarefa atualizada.");
+
+    public async Task DeleteRemoteTaskAsync(DesktopPairedPeer peer, string taskId, CancellationToken cancellationToken = default)
+    {
+        using var response = await SendAsync(peer, HttpMethod.Delete, "/api/v1/tasks/" + Uri.EscapeDataString(taskId), null, cancellationToken);
+        await EnsureSuccessfulAsync(response, cancellationToken);
+    }
+
     public async Task UploadAttachmentsAsync(DesktopPairedPeer peer, string taskId, IReadOnlyList<string> paths,
         IReadOnlyList<string>? existingRemotePaths = null, CancellationToken cancellationToken = default)
     {

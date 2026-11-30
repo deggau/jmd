@@ -71,7 +71,8 @@ internal sealed class CustomShortcutEditorWindow : Window
                 MonitorDeviceName = step.MonitorDeviceName,
                 ControlCondition = step.ControlCondition,
                 SkipStepsWhenFalse = step.SkipStepsWhenFalse,
-                MouseAction = step.MouseAction
+                MouseAction = step.MouseAction,
+                ChromeProfileDirectory = step.ChromeProfileDirectory
             }).ToList();
         }
     }
@@ -92,7 +93,7 @@ internal sealed class CustomShortcutEditorWindow : Window
             if (existing.Steps.Count > 0)
                 _steps.AddRange(existing.Steps.Select(step => new StepDraft(step.Action, step.Value,
                     step.DelayMilliseconds, step.RepeatCount, step.TimeoutMilliseconds, step.MonitorDeviceName,
-                    step.ControlCondition, step.SkipStepsWhenFalse, step.MouseAction)));
+                    step.ControlCondition, step.SkipStepsWhenFalse, step.MouseAction, step.ChromeProfileDirectory)));
             else if (!string.IsNullOrWhiteSpace(existing.Target))
                 _steps.Add(new StepDraft("Open", existing.Target, 0));
         }
@@ -339,6 +340,16 @@ internal sealed class CustomShortcutEditorWindow : Window
             body.Children.Add(type);
             var value = CreateBox(step.Action == "Type" ? 68 : 36, multiline: step.Action == "Type");
             value.Text = step.Value;
+            var chromeProfiles = ChromeProfileService.GetProfiles().ToList();
+            if (!string.IsNullOrWhiteSpace(step.ChromeProfileDirectory) &&
+                chromeProfiles.All(profile => profile.DirectoryName != step.ChromeProfileDirectory))
+                chromeProfiles.Add(new ChromeProfileOption($"{step.ChromeProfileDirectory} (perfil não encontrado)", step.ChromeProfileDirectory));
+            var chromeProfile = new ComboBox { ItemsSource = chromeProfiles, DisplayMemberPath = nameof(ChromeProfileOption.DisplayName),
+                Margin = new Thickness(2, 4, 2, 0), Padding = new Thickness(6, 4, 6, 4) };
+            chromeProfile.SelectedItem = chromeProfiles.FirstOrDefault(profile => profile.DirectoryName == step.ChromeProfileDirectory) ?? chromeProfiles[0];
+            var chromeProfilePanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+            chromeProfilePanel.Children.Add(new TextBlock { Text = "Perfil do Chrome", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 0, 2, 2) });
+            chromeProfilePanel.Children.Add(chromeProfile);
             var valueLabel = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 0, 2, 3) };
             var delay = CreateBox(34);
             delay.Text = step.DelayMilliseconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -389,6 +400,7 @@ internal sealed class CustomShortcutEditorWindow : Window
             var delayLabel = new TextBlock { Text = "Pausa após a etapa (ms, opcional)", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 6, 2, 3) };
             body.Children.Add(valueLabel);
             body.Children.Add(value);
+            body.Children.Add(chromeProfilePanel);
             body.Children.Add(repeatPanel);
             body.Children.Add(timeoutPanel);
             body.Children.Add(monitorPanel);
@@ -481,6 +493,7 @@ internal sealed class CustomShortcutEditorWindow : Window
                 repeatPanel.Visibility = type.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
                 timeoutPanel.Visibility = type.SelectedIndex is 6 or 7 ? Visibility.Visible : Visibility.Collapsed;
                 monitorPanel.Visibility = type.SelectedIndex is 0 or 1 or 10 ? Visibility.Visible : Visibility.Collapsed;
+                chromeProfilePanel.Visibility = type.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
                 conditionPanel.Visibility = type.SelectedIndex == 8 ? Visibility.Visible : Visibility.Collapsed;
                 skipPanel.Visibility = type.SelectedIndex == 8 ? Visibility.Visible : Visibility.Collapsed;
                 mousePanel.Visibility = type.SelectedIndex == 9 ? Visibility.Visible : Visibility.Collapsed;
@@ -497,6 +510,7 @@ internal sealed class CustomShortcutEditorWindow : Window
             step.ConditionBox = condition;
             step.SkipCountBox = skipCount;
             step.MouseActionBox = mouseAction;
+            step.ChromeProfileBox = chromeProfile;
         }
     }
 
@@ -527,6 +541,7 @@ internal sealed class CustomShortcutEditorWindow : Window
                     6 => "WaitWindow", 7 => "WaitControl", 8 => "IfControl", 9 => "Click", 10 => "PositionWindow", 11 => "Speak", _ => "Type"
                 };
             if (step.ValueBox is not null) step.Value = step.ValueBox.Text;
+            if (step.ChromeProfileBox?.SelectedItem is ChromeProfileOption chromeProfile) step.ChromeProfileDirectory = chromeProfile.DirectoryName;
             if (step.DelayBox is not null)
                 step.DelayMilliseconds = int.TryParse(step.DelayBox.Text, out var milliseconds) ? milliseconds : -1;
             if (step.RepeatCountBox is not null)
@@ -553,7 +568,7 @@ internal sealed class CustomShortcutEditorWindow : Window
 
     private sealed class StepDraft(string action, string value, int delayMilliseconds, int repeatCount = 1,
         int timeoutMilliseconds = 10000, string monitorDeviceName = "", string controlCondition = "Exists",
-        int skipStepsWhenFalse = 1, string mouseAction = "LeftClick")
+        int skipStepsWhenFalse = 1, string mouseAction = "LeftClick", string chromeProfileDirectory = "")
     {
         public string Action { get; set; } = action;
         public string Value { get; set; } = value;
@@ -564,6 +579,7 @@ internal sealed class CustomShortcutEditorWindow : Window
         public string ControlCondition { get; set; } = controlCondition;
         public int SkipStepsWhenFalse { get; set; } = skipStepsWhenFalse;
         public string MouseAction { get; set; } = mouseAction;
+        public string ChromeProfileDirectory { get; set; } = chromeProfileDirectory;
         public ComboBox? TypeBox { get; set; }
         public TextBox? ValueBox { get; set; }
         public TextBox? DelayBox { get; set; }
@@ -573,6 +589,7 @@ internal sealed class CustomShortcutEditorWindow : Window
         public ComboBox? ConditionBox { get; set; }
         public TextBox? SkipCountBox { get; set; }
         public ComboBox? MouseActionBox { get; set; }
+        public ComboBox? ChromeProfileBox { get; set; }
     }
 
     private static TextBox CreateBox(double height, bool multiline = false) => new()

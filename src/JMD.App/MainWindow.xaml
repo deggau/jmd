@@ -624,6 +624,9 @@
                 <CheckBox x:Name="NotificationScheduleToggle" Content="Exibir notificações somente no horário definido"
                           Style="{StaticResource CompactToggleCheckBoxStyle}" FontSize="12" Margin="0,14,0,8"
                           Checked="NotificationSchedule_Changed" Unchecked="NotificationSchedule_Changed" />
+                <CheckBox x:Name="RemoteTaskNotificationsToggle" Content="Receber notificações sobre tarefas de outros JMD"
+                          Style="{StaticResource CompactToggleCheckBoxStyle}" FontSize="12" Margin="0,0,0,10"
+                          Checked="RemoteTaskNotifications_Changed" Unchecked="RemoteTaskNotifications_Changed" />
                 <TextBlock Text="Horário" Foreground="#FFBFC3CC" FontSize="11" Margin="0,0,0,5" />
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                   <ComboBox x:Name="NotificationStartCombo" Width="105" Style="{StaticResource JeyModelComboBoxStyle}" SelectionChanged="NotificationTime_Changed" />

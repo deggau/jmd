@@ -359,6 +359,7 @@ internal sealed class UserSettings
     public bool HideFromScreenCapture { get; set; }
     public bool UseJmdNotifications { get; set; }
     public bool NotificationScheduleEnabled { get; set; } = true;
+    public bool NotifyRemoteTodoTasks { get; set; }
     public string NotificationStartTime { get; set; } = "09:00";
     public string NotificationEndTime { get; set; } = "17:00";
     public bool NotificationWeekdays { get; set; } = true;
@@ -471,6 +472,7 @@ internal sealed class CustomWorkflowStep
     public string ControlCondition { get; set; } = "Exists";
     public int SkipStepsWhenFalse { get; set; } = 1;
     public string MouseAction { get; set; } = "LeftClick";
+    public string ChromeProfileDirectory { get; set; } = string.Empty;
 }
 
 internal sealed class WorkflowVariableEntry

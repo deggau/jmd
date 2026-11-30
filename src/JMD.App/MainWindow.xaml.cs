@@ -128,6 +128,9 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, (string ShareId, CancellationTokenSource Cancellation)> _desktopScreenCaptures = new(StringComparer.Ordinal);
     private TodoTaskApiService? _todoTaskApiService;
     private DesktopTaskApiClient? _desktopTaskApiClient;
+    private bool _checkingRemoteTaskReminders;
+    private DateTime _lastRemoteTaskReminderCheck = DateTime.MinValue;
+    private readonly HashSet<string> _remoteTaskReminderNotifications = new(StringComparer.Ordinal);
     private AndroidSettingsPanel? _androidSettingsPanel;
     private DesktopConnectionsPanel? _desktopConnectionsPanel;
     private readonly System.Windows.Threading.DispatcherTimer _todoReminderTimer = new() { Interval = TimeSpan.FromSeconds(15) };
@@ -217,6 +220,7 @@ public partial class MainWindow : Window
         _loadingAdvancedNotificationToggle = false;
         _loadingNotificationSchedule = true;
         NotificationScheduleToggle.IsChecked = _settings.NotificationScheduleEnabled;
+        RemoteTaskNotificationsToggle.IsChecked = _settings.NotifyRemoteTodoTasks;
         NotificationWeekdaysToggle.IsChecked = _settings.NotificationWeekdays;
         NotificationSaturdayToggle.IsChecked = _settings.NotificationSaturdays;
         NotificationSundayToggle.IsChecked = _settings.NotificationSundays;
@@ -1214,7 +1218,8 @@ public partial class MainWindow : Window
                     Action = step.Action, Value = step.Value, DelayMilliseconds = step.DelayMilliseconds,
                     RepeatCount = step.RepeatCount, TimeoutMilliseconds = step.TimeoutMilliseconds,
                     MonitorDeviceName = step.MonitorDeviceName, ControlCondition = step.ControlCondition,
-                    SkipStepsWhenFalse = step.SkipStepsWhenFalse, MouseAction = step.MouseAction
+                    SkipStepsWhenFalse = step.SkipStepsWhenFalse, MouseAction = step.MouseAction,
+                    ChromeProfileDirectory = step.ChromeProfileDirectory
                 }).ToList());
         var previousPhrases = existing is not null && _settings.VoicePhrases.TryGetValue(existing.Id, out var savedPhrases)
             ? savedPhrases.ToList() : [];
@@ -2081,16 +2086,32 @@ public partial class MainWindow : Window
                         }
                         else
                         {
-                            var startInfo = new ProcessStartInfo
+                            ProcessStartInfo startInfo;
+                            if (isUrl && !string.IsNullOrWhiteSpace(step.ChromeProfileDirectory))
                             {
-                                FileName = executable,
-                                WorkingDirectory = workingDirectory,
-                                UseShellExecute = isUrl
-                            };
-                            if (isUrl)
-                                startInfo.Arguments = WorkflowCommandLinePolicy.JoinArguments(arguments);
-                            else
+                                if (!ChromeProfileService.IsProfileAvailable(step.ChromeProfileDirectory))
+                                    throw new InvalidOperationException($"O perfil de Chrome '{step.ChromeProfileDirectory}' não está disponível neste computador.");
+                                var chromeExecutable = ChromeProfileService.FindChromeExecutable();
+                                if (chromeExecutable is null)
+                                    throw new InvalidOperationException("Não foi possível localizar o Google Chrome para abrir o perfil escolhido.");
+                                startInfo = new ProcessStartInfo(chromeExecutable) { UseShellExecute = false };
+                                startInfo.ArgumentList.Add($"--profile-directory={step.ChromeProfileDirectory}");
+                                startInfo.ArgumentList.Add(executable);
                                 foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
+                            }
+                            else
+                            {
+                                startInfo = new ProcessStartInfo
+                                {
+                                    FileName = executable,
+                                    WorkingDirectory = workingDirectory,
+                                    UseShellExecute = isUrl
+                                };
+                                if (isUrl)
+                                    startInfo.Arguments = WorkflowCommandLinePolicy.JoinArguments(arguments);
+                                else
+                                    foreach (var argument in arguments) startInfo.ArgumentList.Add(argument);
+                            }
                             try
                             {
                                 startedProcess = Process.Start(startInfo);
@@ -2841,11 +2862,39 @@ public partial class MainWindow : Window
         finally { panel.SetModalChildActive(false); }
     }
 
-    private async void EditTodoTask(TodoTask task)
+    private async void EditTodoTask(TodoTask task, string? ownerPeerId = null)
     {
         var availablePeers = _settings.DesktopPeers.ToArray();
-        var dialog = new TodoTaskEditWindow(task, connectedPeers: availablePeers);
+        var dialog = new TodoTaskEditWindow(task, connectedPeers: availablePeers, selectedPeerId: ownerPeerId);
         if (!ShowTodoTaskDialog(dialog)) return;
+        if (ownerPeerId is not null)
+        {
+            var owner = availablePeers.FirstOrDefault(candidate => candidate.Id == ownerPeerId);
+            if (owner is null) return;
+            try
+            {
+                if (dialog.TargetPeerId is { } remoteTargetId && remoteTargetId != ownerPeerId)
+                {
+                    var target = availablePeers.FirstOrDefault(candidate => candidate.Id == remoteTargetId);
+                    if (target is null) return;
+                    var imported = await ImportRemoteTodoTaskAsync(target, ToTodoTaskEntry(task) with { Title = dialog.TaskTitle,
+                        Description = dialog.Description, ReminderIntervalMinutes = dialog.ReminderIntervalMinutes,
+                        CategoryColor = dialog.CategoryColor, Urls = dialog.Urls, Checklist = dialog.Checklist.ToList() }, task.Attachments);
+                    await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore)).DeleteRemoteTaskAsync(owner, task.Id);
+                }
+                else
+                {
+                    var input = new TodoTaskApiTaskInput(dialog.TaskTitle, dialog.Description, dialog.ReminderIntervalMinutes,
+                        dialog.CategoryColor, dialog.Urls, task.Attachments, dialog.Checklist, task.CreatedAt, task.CompletedAt,
+                        task.LastReminderAt, task.PausedAt, task.PauseReason, task.PausedBy);
+                    await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore)).UpdateTaskAsync(owner, input, task.Id);
+                }
+                _todoTaskPanel?.RefreshRemoteTasksAsync();
+            }
+            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException or CryptographicException)
+            { MessageBox.Show($"Não foi possível atualizar a tarefa em {owner.Name}:\n{exception.Message}", "Tarefa remota", MessageBoxButton.OK, MessageBoxImage.Warning); }
+            return;
+        }
         if (dialog.TargetPeerId is { } targetPeerId)
         {
             var peer = availablePeers.FirstOrDefault(candidate => candidate.Id == targetPeerId);
@@ -2955,9 +3004,15 @@ public partial class MainWindow : Window
         if (task is not null) EditTodoTask(task);
     }
 
-    private void ToggleTodoTaskChecklist(TodoTask task, int index)
+    private async void ToggleTodoTaskChecklist(TodoTask task, int index, string? ownerPeerId = null)
     {
         if (index < 0 || index >= task.Checklist.Count) return;
+        if (ownerPeerId is not null)
+        {
+            await UpdateRemoteTaskAsync(ownerPeerId, task, async (peer, api) => await api.SetChecklistStepAsync(peer, task.Id, index, !task.Checklist[index].IsCompleted));
+            if (!task.Checklist[index].IsCompleted) ActivationSoundService.PlayTaskStepCompleted(_settings.TodoTaskStepCompletedSound);
+            return;
+        }
         task.Checklist[index] = task.Checklist[index] with { IsCompleted = !task.Checklist[index].IsCompleted };
         var completedPercent = TodoTaskChecklistWeightPolicy.CompletedPercent(task.Checklist);
         RecordTodoTaskChange("checklist", task,
@@ -2973,8 +3028,9 @@ public partial class MainWindow : Window
         _todoTaskPanel?.Refresh();
     }
 
-    private void CompleteTodoTask(TodoTask task)
+    private async void CompleteTodoTask(TodoTask task, string? ownerPeerId = null)
     {
+        if (ownerPeerId is not null) { await UpdateRemoteTaskAsync(ownerPeerId, task, (peer, api) => api.SetTaskStateAsync(peer, task.Id, "complete")); return; }
         if (task.CompletedAt is not null) return;
         if (task.PausedAt is not null) UnpauseTodoTask(task);
         task.CompletedAt = DateTimeOffset.Now;
@@ -2984,8 +3040,9 @@ public partial class MainWindow : Window
         _todoTaskPanel?.Refresh();
     }
 
-    private void ReopenTodoTask(TodoTask task)
+    private async void ReopenTodoTask(TodoTask task, string? ownerPeerId = null)
     {
+        if (ownerPeerId is not null) { await UpdateRemoteTaskAsync(ownerPeerId, task, (peer, api) => api.SetTaskStateAsync(peer, task.Id, "reopen")); return; }
         if (task.CompletedAt is null) return;
         task.CompletedAt = null;
         SaveTodoTasks();
@@ -2993,11 +3050,12 @@ public partial class MainWindow : Window
         _todoTaskPanel?.Refresh();
     }
 
-    private void PauseTodoTask(TodoTask task)
+    private async void PauseTodoTask(TodoTask task, string? ownerPeerId = null)
     {
         if (task.CompletedAt is not null || task.PausedAt is not null) return;
         var dialog = new TodoTaskPauseWindow($"{TodoTaskDisplay.Reference(task)} {task.Title}");
         if (!ShowTodoTaskDialog(dialog)) return;
+        if (ownerPeerId is not null) { await UpdateRemoteTaskAsync(ownerPeerId, task, (peer, api) => api.SetTaskStateAsync(peer, task.Id, "pause", new TodoTaskApiPauseInput(dialog.Reason, dialog.Responsible))); return; }
 
         task.PausedAt = DateTimeOffset.Now;
         task.PauseReason = dialog.Reason;
@@ -3012,8 +3070,9 @@ public partial class MainWindow : Window
         _todoTaskPanel?.Refresh();
     }
 
-    private void UnpauseTodoTask(TodoTask task)
+    private async void UnpauseTodoTask(TodoTask task, string? ownerPeerId = null)
     {
+        if (ownerPeerId is not null) { await UpdateRemoteTaskAsync(ownerPeerId, task, (peer, api) => api.SetTaskStateAsync(peer, task.Id, "unpause")); return; }
         if (task.PausedAt is null) return;
         var pausedBy = task.PausedBy;
         task.PausedAt = null;
@@ -3055,12 +3114,30 @@ public partial class MainWindow : Window
         }
     }
 
-    private void DeleteTodoTask(TodoTask task)
+    private async void DeleteTodoTask(TodoTask task, string? ownerPeerId = null)
     {
+        if (ownerPeerId is not null)
+        {
+            var peer = _settings.DesktopPeers.FirstOrDefault(candidate => candidate.Id == ownerPeerId);
+            if (peer is null) return;
+            if (MessageBox.Show($"Excluir a tarefa {task.Title} de {peer.Name}?", "Excluir tarefa remota", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
+            try { await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore)).DeleteRemoteTaskAsync(peer, task.Id); _todoTaskPanel?.RefreshRemoteTasksAsync(); }
+            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or CryptographicException or InvalidOperationException) { MessageBox.Show(exception.Message, "Tarefa remota", MessageBoxButton.OK, MessageBoxImage.Warning); }
+            return;
+        }
         _todoTasks.Remove(task);
         SaveTodoTasks();
         RecordTodoTaskChange("excluída", task, $"Tarefa excluída: {TodoTaskDisplay.Reference(task)} {task.Title}");
         _todoTaskPanel?.Refresh();
+    }
+
+    private async Task UpdateRemoteTaskAsync(string peerId, TodoTask task, Func<DesktopPairedPeer, DesktopTaskApiClient, Task<TodoTaskEntry>> operation)
+    {
+        var peer = _settings.DesktopPeers.FirstOrDefault(candidate => candidate.Id == peerId);
+        if (peer is null) return;
+        try { await operation(peer, _desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore)); _todoTaskPanel?.RefreshRemoteTasksAsync(); }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or CryptographicException or InvalidOperationException)
+        { MessageBox.Show($"Não foi possível atualizar a tarefa em {peer.Name}:\n{exception.Message}", "Tarefa remota", MessageBoxButton.OK, MessageBoxImage.Warning); }
     }
 
     private void UndoTodoTaskActions(IReadOnlyList<TodoTaskEntry> previousTasks)
@@ -3134,7 +3211,7 @@ public partial class MainWindow : Window
             string.Join("\n", errors), "Anexos de tarefas", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
-    private void CheckTodoTaskReminders(object? sender, EventArgs e)
+    private async void CheckTodoTaskReminders(object? sender, EventArgs e)
     {
         // Task reminders are a notification event: outside the configured window,
         // defer both the popup and its sound until the next timer tick in range.
@@ -3151,6 +3228,34 @@ public partial class MainWindow : Window
             Notify("Lembrete de tarefa", $"{TodoTaskDisplay.Reference(task)} {task.Title}", true,
                 displayDuration: TimeSpan.FromSeconds(12), clickTarget: NotificationClickTarget.ForTodoTask(task.Id));
         }
+        if (!_settings.NotifyRemoteTodoTasks || _checkingRemoteTaskReminders || _settings.DesktopPeers.Count == 0 ||
+            DateTime.Now - _lastRemoteTaskReminderCheck < TimeSpan.FromMinutes(1)) return;
+        _checkingRemoteTaskReminders = true;
+        _lastRemoteTaskReminderCheck = DateTime.Now;
+        try
+        {
+            _desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore);
+            var peers = _settings.DesktopPeers.ToArray();
+            var remoteTasks = await Task.WhenAll(peers.Select(async peer =>
+            {
+                try { return (Peer: peer, Tasks: await _desktopTaskApiClient.GetTasksAsync(peer, "open")); }
+                catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or CryptographicException or SocketException or NetworkInformationException or InvalidOperationException or InvalidDataException)
+                { return (Peer: peer, Tasks: (IReadOnlyList<TodoTaskEntry>)[]); }
+            }));
+            foreach (var (peer, tasks) in remoteTasks)
+            foreach (var task in tasks.Where(task => task.CompletedAt is null && task.PausedAt is null && task.ReminderIntervalMinutes is > 0))
+            {
+                var baseline = task.LastReminderAt ?? task.CreatedAt;
+                if (now - baseline < TimeSpan.FromMinutes(task.ReminderIntervalMinutes!.Value)) continue;
+                var key = $"{peer.Id}:{task.Id}:{baseline.UtcTicks}";
+                if (!_remoteTaskReminderNotifications.Add(key)) continue;
+                ActivationSoundService.PlayTaskReminder(_settings.TaskReminderSound);
+                Notify("Lembrete de tarefa de outro JMD", $"{peer.Name} · {TodoTaskDisplay.Reference(FromTodoTaskEntry(task))} {task.Title}", true,
+                    displayDuration: TimeSpan.FromSeconds(12));
+            }
+            if (_remoteTaskReminderNotifications.Count > 5000) _remoteTaskReminderNotifications.Clear();
+        }
+        finally { _checkingRemoteTaskReminders = false; }
     }
 
     private static TodoTaskEntry ToTodoTaskEntry(TodoTask task)
@@ -5600,6 +5705,13 @@ public partial class MainWindow : Window
     {
         if (_loadingNotificationSchedule) return;
         _settings.NotificationScheduleEnabled = NotificationScheduleToggle.IsChecked == true;
+        SaveNotificationSchedule();
+    }
+
+    private void RemoteTaskNotifications_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loadingNotificationSchedule) return;
+        _settings.NotifyRemoteTodoTasks = RemoteTaskNotificationsToggle.IsChecked == true;
         SaveNotificationSchedule();
     }
 

@@ -453,7 +453,7 @@ internal sealed class TodoTaskEditWindow : Window
     public string? TargetPeerId => (_destinationPicker?.SelectedItem as ComboBoxItem)?.Tag as string;
 
     public TodoTaskEditWindow(TodoTask? task = null, string initialDescription = "", string initialUrls = "", string initialAttachments = "",
-        IReadOnlyList<DesktopPairedPeer>? connectedPeers = null)
+        IReadOnlyList<DesktopPairedPeer>? connectedPeers = null, string? selectedPeerId = null)
     {
         Title = task is null ? "Nova tarefa" : "Editar tarefa";
         Width = 440; SizeToContent = SizeToContent.Height; WindowStyle = WindowStyle.None;
@@ -492,7 +492,8 @@ internal sealed class TodoTaskEditWindow : Window
                 var peer = connectedPeers[index];
                 _destinationPicker.Items.Add(CreateDestinationItem(peer.Name, peer.Id, TodoTaskComputerPalette.Remote(index)));
             }
-            _destinationPicker.SelectedIndex = 0;
+            _destinationPicker.SelectedIndex = selectedPeerId is null ? 0 : connectedPeers.ToList().FindIndex(peer => peer.Id == selectedPeerId) + 1;
+            if (_destinationPicker.SelectedIndex < 0) _destinationPicker.SelectedIndex = 0;
             panel.Children.Add(_destinationPicker);
         }
         panel.Children.Add(Label("Checklist (peso de cada etapa no progresso)"));
@@ -952,13 +953,13 @@ internal sealed class TodoTaskPanelWindow : Window
     private readonly ObservableCollection<TodoTask> _tasks;
     private readonly UserSettings _settings;
     private readonly DesktopTaskApiClient _desktopTaskApi;
-    private readonly Action<TodoTask> _complete;
-    private readonly Action<TodoTask> _edit;
-    private readonly Action<TodoTask> _delete;
-    private readonly Action<TodoTask> _reopen;
-    private readonly Action<TodoTask> _pause;
-    private readonly Action<TodoTask> _unpause;
-    private readonly Action<TodoTask, int> _toggleChecklist;
+    private readonly Action<TodoTask, string?> _complete;
+    private readonly Action<TodoTask, string?> _edit;
+    private readonly Action<TodoTask, string?> _delete;
+    private readonly Action<TodoTask, string?> _reopen;
+    private readonly Action<TodoTask, string?> _pause;
+    private readonly Action<TodoTask, string?> _unpause;
+    private readonly Action<TodoTask, int, string?> _toggleChecklist;
     private readonly Func<Task> _create;
     private readonly Action _showReport;
     private readonly Action<IReadOnlyList<TodoTaskEntry>> _undo;
@@ -989,8 +990,8 @@ internal sealed class TodoTaskPanelWindow : Window
     private string? _businessmapError;
     private List<BusinessmapTaskCard> _businessmapTasks = [];
 
-    public TodoTaskPanelWindow(ObservableCollection<TodoTask> tasks, Action<TodoTask> complete, Action<TodoTask> edit,
-        Action<TodoTask> delete, Action<TodoTask> reopen, Action<TodoTask> pause, Action<TodoTask> unpause, Action<TodoTask, int> toggleChecklist,
+    public TodoTaskPanelWindow(ObservableCollection<TodoTask> tasks, Action<TodoTask, string?> complete, Action<TodoTask, string?> edit,
+        Action<TodoTask, string?> delete, Action<TodoTask, string?> reopen, Action<TodoTask, string?> pause, Action<TodoTask, string?> unpause, Action<TodoTask, int, string?> toggleChecklist,
         Func<Task> onCreate, Action showReport, Action<IReadOnlyList<TodoTaskEntry>> undo,
         Func<Task<IReadOnlyList<BusinessmapTaskCard>>> loadBusinessmapTasks, bool businessmapEnabled,
         UserSettings settings, SettingsStore settingsStore)
@@ -1092,9 +1093,10 @@ internal sealed class TodoTaskPanelWindow : Window
             var card = new Border { Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), CornerRadius = new CornerRadius(9), Padding = new Thickness(12), Margin = new Thickness(0, 0, 0, 9) };
             var layout = new StackPanel();
             var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 0, 4) };
-            if (!item.IsRemote && !_showHistory)
+            var peerId = item.IsRemote ? item.PeerId : null;
+            if (!_showHistory)
             {
-                var done = IconButton("\uE73E", "Concluir"); done.Click += (_, _) => RunUndoableAction(() => _complete(task));
+                var done = IconButton("\uE73E", "Concluir"); done.Click += (_, _) => RunUndoableAction(() => _complete(task, peerId));
                 actions.Children.Add(done);
                 if (task.PausedAt is null)
                 {
@@ -1103,25 +1105,22 @@ internal sealed class TodoTaskPanelWindow : Window
                     pauseGlyph.Children.Add(new System.Windows.Shapes.Rectangle { Width = 3, Height = 14, Fill = Brushes.White, Margin = new Thickness(1, 0, 1, 0) });
                     pauseGlyph.Children.Add(new System.Windows.Shapes.Rectangle { Width = 3, Height = 14, Fill = Brushes.White, Margin = new Thickness(1, 0, 1, 0) });
                     pause.Content = pauseGlyph;
-                    pause.Click += (_, _) => RunUndoableAction(() => _pause(task));
+                    pause.Click += (_, _) => RunUndoableAction(() => _pause(task, peerId));
                     actions.Children.Add(pause);
                 }
                 else
                 {
-                    var unpause = IconButton("\uE768", "Destravar tarefa"); unpause.Click += (_, _) => RunUndoableAction(() => _unpause(task));
+                    var unpause = IconButton("\uE768", "Destravar tarefa"); unpause.Click += (_, _) => RunUndoableAction(() => _unpause(task, peerId));
                     actions.Children.Add(unpause);
                 }
             }
-            else if (!item.IsRemote)
+            else
             {
-                var reopen = IconButton("\uE777", "Reabrir tarefa"); reopen.Click += (_, _) => RunUndoableAction(() => _reopen(task)); actions.Children.Add(reopen);
+                var reopen = IconButton("\uE777", "Reabrir tarefa"); reopen.Click += (_, _) => RunUndoableAction(() => _reopen(task, peerId)); actions.Children.Add(reopen);
             }
-            if (!item.IsRemote)
-            {
-                var edit = IconButton("\uE70F", "Editar"); edit.Click += (_, _) => RunUndoableAction(() => _edit(task)); actions.Children.Add(edit);
-                var remove = IconButton("\uE74D", "Excluir"); remove.Click += (_, _) => RunUndoableAction(() => _delete(task)); actions.Children.Add(remove);
-                layout.Children.Add(actions);
-            }
+            var edit = IconButton("\uE70F", "Editar"); edit.Click += (_, _) => RunUndoableAction(() => _edit(task, peerId)); actions.Children.Add(edit);
+            var remove = IconButton("\uE74D", "Excluir"); remove.Click += (_, _) => RunUndoableAction(() => _delete(task, peerId)); actions.Children.Add(remove);
+            layout.Children.Add(actions);
             var body = new StackPanel();
             body.Children.Add(new TextBlock { Text = TodoTaskDisplay.Reference(task), Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 10, Margin = new Thickness(0, 0, 0, 3) });
             body.Children.Add(new Border { Background = item.IsRemote ? new SolidColorBrush(Color.FromRgb(75, 65, 105)) : new SolidColorBrush(Color.FromRgb(53, 70, 48)), CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 2, 6, 2), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 5), Child = new TextBlock { Text = item.ComputerName, Foreground = Brushes.White, FontSize = 9 }, ToolTip = item.IsRemote ? $"Tarefa do computador {item.ComputerName}" : "Tarefa deste computador" });
@@ -1153,7 +1152,7 @@ internal sealed class TodoTaskPanelWindow : Window
                         new SolidColorBrush(Color.FromRgb(190, 194, 204)), 11, FontWeights.Normal);
                     checklistText.MaxWidth = 240;
                     var itemIndex = index;
-                    check.Click += (_, _) => RunUndoableAction(() => _toggleChecklist(task, itemIndex));
+                    check.Click += (_, _) => RunUndoableAction(() => _toggleChecklist(task, itemIndex, peerId));
                     checklistRow.Children.Add(check);
                     checklistRow.Children.Add(checklistText);
                     body.Children.Add(checklistRow);
