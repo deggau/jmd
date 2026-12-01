@@ -697,7 +697,7 @@ internal sealed class TodoTaskEditWindow : Window
         }
     }
 
-    private void AddChecklistRow(string title, decimal weight, bool completed)
+    private void AddChecklistRow(string title, decimal weight, bool completed, int? insertIndex = null)
     {
         var titleBox = new TextBox
         {
@@ -706,11 +706,13 @@ internal sealed class TodoTaskEditWindow : Window
             AcceptsReturn = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto
         };
         StyleBox(titleBox); titleBox.FontSize = 12; titleBox.Padding = new Thickness(6); titleBox.Text = title;
+        titleBox.PreviewKeyDown += ChecklistField_PreviewKeyDown;
         var weightBox = new TextBox { Width = 66, Height = 31, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0), ToolTip = "Peso percentual" };
         StyleBox(weightBox); weightBox.FontSize = 12; weightBox.Padding = new Thickness(5, 4, 5, 4);
         weightBox.Text = weight.ToString("0.##", System.Globalization.CultureInfo.CurrentCulture);
         (TextBox Title, TextBox Weight, bool Completed) row = (titleBox, weightBox, completed);
-        _checklistRows.Add(row);
+        var rowPosition = insertIndex is { } requestedIndex ? Math.Clamp(requestedIndex, 0, _checklistRows.Count) : _checklistRows.Count;
+        _checklistRows.Insert(rowPosition, row);
         var line = new Grid { Margin = new Thickness(0, 0, 0, 5) };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -720,7 +722,7 @@ internal sealed class TodoTaskEditWindow : Window
         Grid.SetColumn(weightBox, 1); line.Children.Add(weightBox);
         var percentLabel = new TextBlock { Text = "%", Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
         Grid.SetColumn(percentLabel, 2); line.Children.Add(percentLabel);
-        _checklistPanel.Children.Add(line);
+        _checklistPanel.Children.Insert(rowPosition, line);
         titleBox.TextChanged += (_, _) =>
         {
             if (_updatingChecklistRows) return;
@@ -734,6 +736,7 @@ internal sealed class TodoTaskEditWindow : Window
             }
         };
         weightBox.LostFocus += (_, _) => CommitChecklistWeight(weightBox);
+        weightBox.PreviewKeyDown += ChecklistField_PreviewKeyDown;
         weightBox.KeyDown += (_, e) =>
         {
             if (e.Key != Key.Enter) return;
@@ -743,6 +746,74 @@ internal sealed class TodoTaskEditWindow : Window
     }
 
     private bool _updatingChecklistRows;
+
+    private void ChecklistField_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (sender is not TextBox currentBox) return;
+        if (e.Key is Key.Up or Key.Down)
+        {
+            var currentIndex = _checklistRows.FindIndex(row => ReferenceEquals(row.Title, currentBox) || ReferenceEquals(row.Weight, currentBox));
+            var targetIndex = currentIndex + (e.Key == Key.Up ? -1 : 1);
+            if (currentIndex >= 0)
+            {
+                e.Handled = true;
+                if (targetIndex >= 0 && targetIndex < _checklistRows.Count)
+                {
+                    var isWeight = ReferenceEquals(_checklistRows[currentIndex].Weight, currentBox);
+                    var targetBox = isWeight ? _checklistRows[targetIndex].Weight : _checklistRows[targetIndex].Title;
+                    targetBox.Focus();
+                    targetBox.CaretIndex = targetBox.Text.Length;
+                }
+            }
+            return;
+        }
+
+        var titleRowIndex = _checklistRows.FindIndex(row => ReferenceEquals(row.Title, currentBox));
+        if (titleRowIndex < 0) return;
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            if (titleRowIndex + 1 >= _checklistRows.Count && !string.IsNullOrWhiteSpace(currentBox.Text))
+                AddChecklistRow("", 0, false);
+            if (titleRowIndex + 1 < _checklistRows.Count)
+            {
+                _checklistRows[titleRowIndex + 1].Title.Focus();
+                _checklistRows[titleRowIndex + 1].Title.CaretIndex = _checklistRows[titleRowIndex + 1].Title.Text.Length;
+            }
+            return;
+        }
+
+        if (e.Key != Key.V || !Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) return;
+        try
+        {
+            if (!System.Windows.Clipboard.ContainsText()) return;
+            var pastedLines = System.Windows.Clipboard.GetText().Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            if (pastedLines.Length < 2) return;
+
+            var rowIndex = titleRowIndex;
+            var prefix = currentBox.Text[..currentBox.SelectionStart];
+            var suffix = currentBox.Text[(currentBox.SelectionStart + currentBox.SelectionLength)..];
+            _updatingChecklistRows = true;
+            currentBox.Text = prefix + pastedLines[0];
+            for (var index = 1; index < pastedLines.Length; index++)
+                AddChecklistRow(pastedLines[index], 0, false, rowIndex + index);
+            var insertedRows = pastedLines.Length - 1;
+            var suffixTarget = _checklistRows[rowIndex + insertedRows].Title;
+            suffixTarget.Text += suffix;
+            _updatingChecklistRows = false;
+
+            RedistributeChecklistWeights();
+            var nextRow = Math.Min(rowIndex + insertedRows + 1, _checklistRows.Count - 1);
+            _checklistRows[nextRow].Title.Focus();
+            _checklistRows[nextRow].Title.CaretIndex = _checklistRows[nextRow].Title.Text.Length;
+            e.Handled = true;
+        }
+        catch (Exception exception) when (exception is ExternalException or InvalidOperationException)
+        {
+            // Let the TextBox handle paste if the clipboard is temporarily unavailable.
+        }
+    }
+
     private void RedistributeChecklistWeights()
     {
         var active = _checklistRows.Where(row => !string.IsNullOrWhiteSpace(row.Title.Text)).ToList();
