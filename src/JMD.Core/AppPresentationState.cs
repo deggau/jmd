@@ -407,6 +407,11 @@ public static class VoiceModelIdlePolicy
 public static class VoiceWakeWordPolicy
 {
     public const int AmbiguousLetterConfidenceFloorPercent = 80;
+    public const int PcmBytesPerSecond = VoiceDictationPolicy.PcmBytesPerSecond;
+    public static readonly TimeSpan MaximumUnfinishedUtteranceDuration = TimeSpan.FromSeconds(30);
+
+    public static bool ShouldResetUnfinishedUtterance(int pcmByteLength)
+        => pcmByteLength >= MaximumUnfinishedUtteranceDuration.TotalSeconds * PcmBytesPerSecond;
 
     public static string[] ParseAdditionalWakeWords(string? value)
         => (value ?? string.Empty)

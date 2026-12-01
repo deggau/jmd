@@ -198,6 +198,16 @@ internal sealed class VoiceWakeWordService : IDisposable
         var wakeWordFinalized = _recognizer.AcceptWaveform(buffer, buffer.Length);
         if (!wakeWordFinalized)
         {
+            if (VoiceWakeWordPolicy.ShouldResetUnfinishedUtterance(checked((int)_utteranceAudio.Length)))
+            {
+                _recognizer.Reset();
+                _utteranceAudio.SetLength(0);
+                _utteranceAudio.Capacity = 0;
+                _utteranceCapturedAt = null;
+                _utteranceStartSeconds = _recognizerAudioBytesFed / (double)VoiceWakeWordPolicy.PcmBytesPerSecond;
+                _lastWakeWordDebugPartial = string.Empty;
+                return;
+            }
             if (_wakeWordDebugEnabled)
                 ReportWakeWordRecognition(_recognizer.PartialResult(), isFinal: false, wakeWordDetected: null,
                     confidence: null, confidenceAccepted: false,

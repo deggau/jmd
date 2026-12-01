@@ -438,6 +438,7 @@ internal sealed class TodoTaskEditWindow : Window
     private readonly ComboBox? _destinationPicker;
     private readonly List<(TextBox Title, TextBox Weight, bool Completed)> _checklistRows = [];
     private readonly Dictionary<string, Button> _categoryButtons = new(StringComparer.Ordinal);
+    private readonly List<UIElement> _tabOrderTail = [];
     private string _categoryColor = "Verde";
     public string TaskTitle => _title.Text.Trim();
     public string Description => _description.Text.Trim();
@@ -543,6 +544,7 @@ internal sealed class TodoTaskEditWindow : Window
             };
             System.Windows.Automation.AutomationProperties.SetName(choice, $"Prioridade {category}");
             choice.Click += (_, _) => SelectCategory(category);
+            choice.PreviewKeyDown += PriorityButton_PreviewKeyDown;
             _categoryButtons.Add(category, choice);
             categories.Children.Add(choice);
         }
@@ -587,6 +589,8 @@ internal sealed class TodoTaskEditWindow : Window
             DialogResult = true; Close();
         };
         buttons.Children.Add(cancel); buttons.Children.Add(save); panel.Children.Add(buttons); Content = panel;
+        _tabOrderTail.AddRange([resources, _urls, _attachments, addAttachment, cancel, save]);
+        ApplyTaskTabOrder();
         SelectCategory(task?.CategoryColor ?? "Verde");
         Loaded += (_, _) =>
         {
@@ -723,6 +727,7 @@ internal sealed class TodoTaskEditWindow : Window
         var percentLabel = new TextBlock { Text = "%", Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
         Grid.SetColumn(percentLabel, 2); line.Children.Add(percentLabel);
         _checklistPanel.Children.Insert(rowPosition, line);
+        ApplyTaskTabOrder();
         titleBox.TextChanged += (_, _) =>
         {
             if (_updatingChecklistRows) return;
@@ -756,15 +761,38 @@ internal sealed class TodoTaskEditWindow : Window
             var targetIndex = currentIndex + (e.Key == Key.Up ? -1 : 1);
             if (currentIndex >= 0)
             {
-                e.Handled = true;
                 if (targetIndex >= 0 && targetIndex < _checklistRows.Count)
                 {
+                    e.Handled = true;
                     var isWeight = ReferenceEquals(_checklistRows[currentIndex].Weight, currentBox);
                     var targetBox = isWeight ? _checklistRows[targetIndex].Weight : _checklistRows[targetIndex].Title;
                     targetBox.Focus();
                     targetBox.CaretIndex = targetBox.Text.Length;
                 }
+                else
+                {
+                    e.Handled = NavigateVertical(e.Key == Key.Up ? -1 : 1, currentBox);
+                }
             }
+            return;
+        }
+
+        if (e.Key == Key.Right && _checklistRows.Any(row => ReferenceEquals(row.Title, currentBox)) &&
+            currentBox.SelectionLength == 0 && currentBox.CaretIndex >= currentBox.Text.Length)
+        {
+            var row = _checklistRows.First(row => ReferenceEquals(row.Title, currentBox));
+            e.Handled = true;
+            row.Weight.Focus();
+            row.Weight.SelectAll();
+            return;
+        }
+        if (e.Key == Key.Left && _checklistRows.Any(row => ReferenceEquals(row.Weight, currentBox)) &&
+            currentBox.SelectionLength == 0 && currentBox.CaretIndex == 0)
+        {
+            var row = _checklistRows.First(row => ReferenceEquals(row.Weight, currentBox));
+            e.Handled = true;
+            row.Title.Focus();
+            row.Title.CaretIndex = row.Title.Text.Length;
             return;
         }
 
@@ -851,6 +879,11 @@ internal sealed class TodoTaskEditWindow : Window
         }
 
         if (e.Key is not (Key.Up or Key.Down)) return;
+        if (Keyboard.FocusedElement is ComboBox comboBox && ReferenceEquals(comboBox, _destinationPicker))
+        {
+            e.Handled = NavigateVertical(e.Key == Key.Up ? -1 : 1, comboBox);
+            return;
+        }
         if (Keyboard.FocusedElement is TextBox { AcceptsReturn: true } textBox)
         {
             var currentLine = textBox.GetLineIndexFromCharacterIndex(textBox.CaretIndex);
@@ -858,8 +891,66 @@ internal sealed class TodoTaskEditWindow : Window
             if (!atBoundary) return;
         }
 
-        var direction = e.Key == Key.Up ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next;
-        if (MoveFocus(new TraversalRequest(direction))) e.Handled = true;
+        e.Handled = NavigateVertical(e.Key == Key.Up ? -1 : 1, Keyboard.FocusedElement as UIElement);
+    }
+
+    private bool NavigateVertical(int direction, UIElement? current)
+    {
+        if (current is null) return false;
+        UIElement? target = null;
+        if (ReferenceEquals(current, _title))
+            target = direction > 0 ? _description : null;
+        else if (ReferenceEquals(current, _description))
+            target = direction > 0 ? (UIElement?)_destinationPicker ?? _checklistRows.FirstOrDefault().Title : _title;
+        else if (_destinationPicker is not null && ReferenceEquals(current, _destinationPicker))
+            target = direction > 0 ? _checklistRows.FirstOrDefault().Title : _description;
+        else if (_checklistRows.Any(row => ReferenceEquals(row.Title, current) || ReferenceEquals(row.Weight, current)))
+            target = direction > 0 ? _categoryButtons["Vermelho"] : (_destinationPicker is not null ? _destinationPicker : _description);
+        else if (_categoryButtons.Values.Any(button => ReferenceEquals(button, current)))
+            target = direction > 0 ? _reminderInterval : _checklistRows.LastOrDefault().Title;
+        else if (ReferenceEquals(current, _reminderInterval))
+            target = direction < 0 ? _categoryButtons["Vermelho"] : null;
+
+        if (target is null) return false;
+        target.Focus();
+        if (target is TextBox textBox) textBox.CaretIndex = direction > 0 ? 0 : textBox.Text.Length;
+        return true;
+    }
+
+    private void ApplyTaskTabOrder()
+    {
+        if (_categoryButtons.Count != 4 || _tabOrderTail.Count == 0) return;
+        var ordered = new List<UIElement> { _title, _description };
+        if (_destinationPicker is not null) ordered.Add(_destinationPicker);
+        foreach (var row in _checklistRows)
+        {
+            ordered.Add(row.Title);
+            ordered.Add(row.Weight);
+        }
+        ordered.AddRange([_categoryButtons["Vermelho"], _categoryButtons["Laranja"], _categoryButtons["Amarelo"], _categoryButtons["Verde"], _reminderInterval]);
+        ordered.AddRange(_tabOrderTail);
+        for (var index = 0; index < ordered.Count; index++)
+            KeyboardNavigation.SetTabIndex(ordered[index], index);
+    }
+
+    private void PriorityButton_PreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (sender is not Button current) return;
+        var categories = new[] { "Vermelho", "Laranja", "Amarelo", "Verde" };
+        var index = Array.FindIndex(categories, category => ReferenceEquals(_categoryButtons[category], current));
+        if (e.Key is Key.Left or Key.Right && index >= 0)
+        {
+            var nextIndex = index + (e.Key == Key.Left ? -1 : 1);
+            if (nextIndex >= 0 && nextIndex < categories.Length)
+            {
+                e.Handled = true;
+                SelectCategory(categories[nextIndex]);
+                _categoryButtons[categories[nextIndex]].Focus();
+            }
+            return;
+        }
+        if (e.Key is Key.Up or Key.Down)
+            e.Handled = NavigateVertical(e.Key == Key.Up ? -1 : 1, current);
     }
 
     private static TextBlock Label(string text) => new() { Text = text, Foreground = new SolidColorBrush(Color.FromRgb(190, 194, 204)), FontSize = 12 };

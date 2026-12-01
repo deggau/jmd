@@ -397,6 +397,13 @@ public sealed class AppPresentationStateTests
     public void Wake_word_policy_accepts_jey_jay_and_the_confidence_gated_letter_j(string token, bool expected)
         => Assert.Equal(expected, VoiceWakeWordPolicy.IsWakeWordToken(token));
 
+    [Theory]
+    [InlineData(959999, false)]
+    [InlineData(960000, true)]
+    [InlineData(1920000, true)]
+    public void Wake_word_audio_buffer_is_reset_after_thirty_seconds(int pcmBytes, bool expected)
+        => Assert.Equal(expected, VoiceWakeWordPolicy.ShouldResetUnfinishedUtterance(pcmBytes));
+
     [Fact]
     public void Additional_wake_words_are_parsed_from_multiple_lines_and_accepted_case_insensitively()
     {
