@@ -18,6 +18,7 @@ using System.Windows.Data;
 using System.Windows.Interop;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Navigation;
 using JMD.Core;
 using JMD.Tools;
 using JMD.Windows;
@@ -6041,6 +6042,12 @@ public partial class MainWindow : Window
         Activate();
     }
 
+    private void AboutProjectLink_RequestNavigate(object sender, RequestNavigateEventArgs e)
+    {
+        Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true });
+        e.Handled = true;
+    }
+
     private static string GetInstalledVersion()
         => GetInformationalVersion().Split('+')[0];
 
@@ -6376,7 +6383,7 @@ public partial class MainWindow : Window
             }
             var selected = CommandsList.SelectedItem as CommandRow;
             if (selected is null || !selected.Visible)
-                selected = _commands.FirstOrDefault(command => command.Visible);
+                selected = GetFirstVisibleCommand();
             if (selected is not null)
             {
                 _ = ExecuteCommandAsync(selected.Id);
@@ -6385,7 +6392,7 @@ public partial class MainWindow : Window
         }
         else if (e.Key == Key.Down && SearchBox.IsKeyboardFocusWithin && _commands.Count > 0)
         {
-            var first = _commands.FirstOrDefault(command => command.Visible);
+            var first = GetFirstVisibleCommand();
             if (first is not null)
             {
                 CommandsList.SelectedItem = first;
@@ -6395,12 +6402,16 @@ public partial class MainWindow : Window
         }
         else if (e.Key == Key.Up && CommandsList.IsKeyboardFocusWithin &&
                  CommandsList.SelectedItem is CommandRow selected &&
-                 ReferenceEquals(selected, _commands.FirstOrDefault(command => command.Visible)))
+                 ReferenceEquals(selected, GetFirstVisibleCommand()))
         {
             SearchBox.Focus();
             Keyboard.Focus(SearchBox);
         }
     }
+
+    private CommandRow? GetFirstVisibleCommand()
+        => _commandView?.Cast<CommandRow>().FirstOrDefault()
+            ?? _commands.FirstOrDefault(command => command.Visible);
 
     private async Task ExecuteCommandAsync(string id, IReadOnlyDictionary<string, string>? dynamicVariables = null, string? matchedPhrase = null)
     {
