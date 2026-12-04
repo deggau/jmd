@@ -20,6 +20,10 @@ public sealed class WorkflowAutomationPoliciesTests
     [InlineData("Click")]
     [InlineData("PositionWindow")]
     [InlineData("Speak")]
+    [InlineData("PromptVariable")]
+    [InlineData("SetVariable")]
+    [InlineData("CopyText")]
+    [InlineData("CopyHyperlink")]
     public void Workflow_step_action_policy_preserves_old_actions_and_accepts_new_actions(string action)
         => Assert.True(WorkflowStepActionPolicy.IsSupported(action));
 

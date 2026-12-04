@@ -470,6 +470,8 @@ internal sealed class CustomWorkflowStep
 {
     public string Action { get; set; } = "";
     public string Value { get; set; } = "";
+    public string VariableName { get; set; } = "";
+    public string DisplayText { get; set; } = "";
     public int DelayMilliseconds { get; set; }
     public int RepeatCount { get; set; } = 1;
     public int TimeoutMilliseconds { get; set; } = 10000;

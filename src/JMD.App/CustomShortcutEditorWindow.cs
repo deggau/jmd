@@ -65,6 +65,8 @@ internal sealed class CustomShortcutEditorWindow : Window
             {
                 Action = step.Action,
                 Value = step.Value,
+                VariableName = step.VariableName,
+                DisplayText = step.DisplayText,
                 DelayMilliseconds = step.DelayMilliseconds,
                 RepeatCount = step.RepeatCount,
                 TimeoutMilliseconds = step.TimeoutMilliseconds,
@@ -93,7 +95,8 @@ internal sealed class CustomShortcutEditorWindow : Window
             if (existing.Steps.Count > 0)
                 _steps.AddRange(existing.Steps.Select(step => new StepDraft(step.Action, step.Value,
                     step.DelayMilliseconds, step.RepeatCount, step.TimeoutMilliseconds, step.MonitorDeviceName,
-                    step.ControlCondition, step.SkipStepsWhenFalse, step.MouseAction, step.ChromeProfileDirectory)));
+                    step.ControlCondition, step.SkipStepsWhenFalse, step.MouseAction, step.ChromeProfileDirectory,
+                    step.VariableName, step.DisplayText)));
             else if (!string.IsNullOrWhiteSpace(existing.Target))
                 _steps.Add(new StepDraft("Open", existing.Target, 0));
         }
@@ -264,11 +267,11 @@ internal sealed class CustomShortcutEditorWindow : Window
         workflowHeading.Children.Add(new TextBlock { Text = "Etapas do workflow", Foreground = Brushes.White, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         form.Children.Add(workflowHeading);
         form.Children.Add(_testStatus);
-        form.Children.Add(new TextBlock { Text = "As etapas são executadas na ordem abaixo. Ao abrir um programa ou endereço, o JMD aguarda um instante antes de continuar.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 8) });
+        form.Children.Add(new TextBlock { Text = "As etapas são executadas na ordem abaixo. Use Solicitar valor para pedir um dado ao iniciar, Definir variável para montar um texto com {{variaveis}}, e depois Copiar texto ou Copiar hiperlink para a área de transferência.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 8) });
         var availableVariables = variableNames?.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray() ?? [];
         form.Children.Add(new TextBlock { Text = availableVariables.Length == 0
-                ? "Para preencher dados reutilizáveis, cadastre variáveis globais em Gerenciar atalhos e use {{nome}} no texto."
-                : $"Variáveis disponíveis no texto: {string.Join(", ", availableVariables.Select(name => $"{{{{{name}}}}}"))}",
+                ? "Também pode usar {{nome}} para valores de frases de voz ou variáveis globais. Variáveis definidas em etapas anteriores ficam disponíveis nas etapas seguintes."
+                : $"Variáveis globais disponíveis: {string.Join(", ", availableVariables.Select(name => $"{{{{{name}}}}}"))}. Variáveis definidas em etapas anteriores também podem ser usadas.",
             Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 8) });
         form.Children.Add(_stepsPanel);
         var addStep = MakeButton("+ Adicionar etapa", false);
@@ -329,17 +332,30 @@ internal sealed class CustomShortcutEditorWindow : Window
             var type = new ComboBox { Margin = new Thickness(0, 8, 0, 5), Padding = new Thickness(6, 4, 6, 4), ItemsSource = new[]
             {
                 "Abrir programa", "Abrir URL", "Pressionar tecla", "Digitar texto", "Aguardar", "Focar campo ou botão",
-                "Aguardar janela", "Aguardar controle", "Se controle corresponder", "Clique na janela", "Reposicionar janela", "Falar texto em voz alta"
+                "Aguardar janela", "Aguardar controle", "Se controle corresponder", "Clique na janela", "Reposicionar janela", "Falar texto em voz alta",
+                "Solicitar valor", "Definir variável", "Copiar texto", "Copiar hiperlink"
             } };
             type.SelectedIndex = step.Action switch
             {
                 "Open" => WorkflowLaunchTargetPolicy.IsUrlTarget(step.Value) ? 1 : 0,
                 "OpenProgram" => 0, "OpenUrl" => 1, "Key" => 2, "Type" => 3, "Wait" => 4, "Focus" => 5,
-                "WaitWindow" => 6, "WaitControl" => 7, "IfControl" => 8, "Click" => 9, "PositionWindow" => 10, "Speak" => 11, _ => 3
+                "WaitWindow" => 6, "WaitControl" => 7, "IfControl" => 8, "Click" => 9, "PositionWindow" => 10, "Speak" => 11,
+                "PromptVariable" => 12, "SetVariable" => 13, "CopyText" => 14, "CopyHyperlink" => 15, _ => 3
             };
             body.Children.Add(type);
-            var value = CreateBox(step.Action == "Type" ? 68 : 36, multiline: step.Action == "Type");
+            var value = CreateBox(step.Action is "Type" or "Speak" ? 68 : 36, multiline: step.Action is "Type" or "Speak");
             value.Text = step.Value;
+            var variableName = CreateBox(34);
+            variableName.Text = step.VariableName;
+            var variablePanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+            var variableLabel = new TextBlock { Text = "Nome da variável", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 0, 2, 2) };
+            variablePanel.Children.Add(variableLabel);
+            variablePanel.Children.Add(variableName);
+            var displayText = CreateBox(34);
+            displayText.Text = step.DisplayText;
+            var displayTextPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+            displayTextPanel.Children.Add(new TextBlock { Text = "Texto visível do hiperlink", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 0, 2, 2) });
+            displayTextPanel.Children.Add(displayText);
             var chromeProfiles = ChromeProfileService.GetProfiles().ToList();
             if (!string.IsNullOrWhiteSpace(step.ChromeProfileDirectory) &&
                 chromeProfiles.All(profile => profile.DirectoryName != step.ChromeProfileDirectory))
@@ -400,6 +416,8 @@ internal sealed class CustomShortcutEditorWindow : Window
             var delayLabel = new TextBlock { Text = "Pausa após a etapa (ms, opcional)", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 6, 2, 3) };
             body.Children.Add(valueLabel);
             body.Children.Add(value);
+            body.Children.Add(variablePanel);
+            body.Children.Add(displayTextPanel);
             body.Children.Add(chromeProfilePanel);
             body.Children.Add(repeatPanel);
             body.Children.Add(timeoutPanel);
@@ -481,6 +499,32 @@ internal sealed class CustomShortcutEditorWindow : Window
                         value.TextWrapping = TextWrapping.Wrap;
                         delayLabel.Text = "Pausa após falar (ms, opcional)";
                         break;
+                    case 12:
+                        valueLabel.Text = "Pergunta exibida ao executar";
+                        value.ToolTip = "Ex.: Digite o número da tarefa";
+                        value.Height = 36; value.AcceptsReturn = false; value.TextWrapping = TextWrapping.NoWrap;
+                        delayLabel.Text = "";
+                        variableLabel.Text = "Guardar resposta na variável";
+                        break;
+                    case 13:
+                        valueLabel.Text = "Valor para guardar (use {{variavel}} para compor textos)";
+                        value.ToolTip = "Ex.: https://exemplo.com/tasks/{{taskId}}";
+                        value.Height = 50; value.AcceptsReturn = false; value.TextWrapping = TextWrapping.Wrap;
+                        delayLabel.Text = "";
+                        variableLabel.Text = "Nome da variável";
+                        break;
+                    case 14:
+                        valueLabel.Text = "Texto para copiar (use {{variavel}})";
+                        value.ToolTip = "O texto expandido será colocado na área de transferência.";
+                        value.Height = 50; value.AcceptsReturn = false; value.TextWrapping = TextWrapping.Wrap;
+                        delayLabel.Text = "";
+                        break;
+                    case 15:
+                        valueLabel.Text = "Endereço do hiperlink (use {{variavel}})";
+                        value.ToolTip = "Será copiado como link formatado, com o texto visível escolhido abaixo.";
+                        value.Height = 50; value.AcceptsReturn = false; value.TextWrapping = TextWrapping.Wrap;
+                        delayLabel.Text = "";
+                        break;
                     default:
                         valueLabel.Text = "Título da janela ou process:nome-do-processo (vazio = janela ativa)";
                         value.ToolTip = "Move e centraliza a janela no monitor selecionado, mantendo seu tamanho.";
@@ -490,10 +534,14 @@ internal sealed class CustomShortcutEditorWindow : Window
                 }
                 delayLabel.Visibility = type.SelectedIndex == 4 ? Visibility.Collapsed : Visibility.Visible;
                 delay.Visibility = type.SelectedIndex == 4 ? Visibility.Collapsed : Visibility.Visible;
+                if (type.SelectedIndex is 12 or 13 or 14 or 15) { delayLabel.Visibility = Visibility.Collapsed; delay.Visibility = Visibility.Collapsed; }
+                variablePanel.Visibility = type.SelectedIndex is 12 or 13 ? Visibility.Visible : Visibility.Collapsed;
+                displayTextPanel.Visibility = type.SelectedIndex == 15 ? Visibility.Visible : Visibility.Collapsed;
                 repeatPanel.Visibility = type.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
                 timeoutPanel.Visibility = type.SelectedIndex is 6 or 7 ? Visibility.Visible : Visibility.Collapsed;
                 monitorPanel.Visibility = type.SelectedIndex is 0 or 1 or 10 ? Visibility.Visible : Visibility.Collapsed;
                 chromeProfilePanel.Visibility = type.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
+                if (type.SelectedIndex is 12 or 13 or 14 or 15) chromeProfilePanel.Visibility = Visibility.Collapsed;
                 conditionPanel.Visibility = type.SelectedIndex == 8 ? Visibility.Visible : Visibility.Collapsed;
                 skipPanel.Visibility = type.SelectedIndex == 8 ? Visibility.Visible : Visibility.Collapsed;
                 mousePanel.Visibility = type.SelectedIndex == 9 ? Visibility.Visible : Visibility.Collapsed;
@@ -503,6 +551,8 @@ internal sealed class CustomShortcutEditorWindow : Window
             _stepsPanel.Children.Add(card);
             step.TypeBox = type;
             step.ValueBox = value;
+            step.VariableNameBox = variableName;
+            step.DisplayTextBox = displayText;
             step.DelayBox = delay;
             step.RepeatCountBox = repeatCount;
             step.TimeoutBox = timeout;
@@ -538,9 +588,12 @@ internal sealed class CustomShortcutEditorWindow : Window
                 step.Action = step.TypeBox.SelectedIndex switch
                 {
                     0 => "OpenProgram", 1 => "OpenUrl", 2 => "Key", 3 => "Type", 4 => "Wait", 5 => "Focus",
-                    6 => "WaitWindow", 7 => "WaitControl", 8 => "IfControl", 9 => "Click", 10 => "PositionWindow", 11 => "Speak", _ => "Type"
+                    6 => "WaitWindow", 7 => "WaitControl", 8 => "IfControl", 9 => "Click", 10 => "PositionWindow", 11 => "Speak",
+                    12 => "PromptVariable", 13 => "SetVariable", 14 => "CopyText", 15 => "CopyHyperlink", _ => "Type"
                 };
             if (step.ValueBox is not null) step.Value = step.ValueBox.Text;
+            if (step.VariableNameBox is not null) step.VariableName = step.VariableNameBox.Text.Trim();
+            if (step.DisplayTextBox is not null) step.DisplayText = step.DisplayTextBox.Text;
             if (step.ChromeProfileBox?.SelectedItem is ChromeProfileOption chromeProfile) step.ChromeProfileDirectory = chromeProfile.DirectoryName;
             if (step.DelayBox is not null)
                 step.DelayMilliseconds = int.TryParse(step.DelayBox.Text, out var milliseconds) ? milliseconds : -1;
@@ -568,10 +621,13 @@ internal sealed class CustomShortcutEditorWindow : Window
 
     private sealed class StepDraft(string action, string value, int delayMilliseconds, int repeatCount = 1,
         int timeoutMilliseconds = 10000, string monitorDeviceName = "", string controlCondition = "Exists",
-        int skipStepsWhenFalse = 1, string mouseAction = "LeftClick", string chromeProfileDirectory = "")
+        int skipStepsWhenFalse = 1, string mouseAction = "LeftClick", string chromeProfileDirectory = "",
+        string variableName = "", string displayText = "")
     {
         public string Action { get; set; } = action;
         public string Value { get; set; } = value;
+        public string VariableName { get; set; } = variableName;
+        public string DisplayText { get; set; } = displayText;
         public int DelayMilliseconds { get; set; } = delayMilliseconds;
         public int RepeatCount { get; set; } = repeatCount;
         public int TimeoutMilliseconds { get; set; } = timeoutMilliseconds;
@@ -582,6 +638,8 @@ internal sealed class CustomShortcutEditorWindow : Window
         public string ChromeProfileDirectory { get; set; } = chromeProfileDirectory;
         public ComboBox? TypeBox { get; set; }
         public TextBox? ValueBox { get; set; }
+        public TextBox? VariableNameBox { get; set; }
+        public TextBox? DisplayTextBox { get; set; }
         public TextBox? DelayBox { get; set; }
         public TextBox? RepeatCountBox { get; set; }
         public TextBox? TimeoutBox { get; set; }

@@ -557,14 +557,21 @@ internal sealed class TodoTaskEditWindow : Window
         };
         var resourceFields = new StackPanel { Margin = new Thickness(16, 8, 0, 0) };
         resourceFields.Children.Add(Label("URLs (uma por linha)"));
-        StyleBox(_urls); _urls.Text = task?.Urls ?? initialUrls; _urls.Height = 36; _urls.AcceptsReturn = true; _urls.TextWrapping = TextWrapping.Wrap; _urls.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        StyleBox(_urls); _urls.FontSize = 11; _urls.Text = task?.Urls ?? initialUrls; _urls.Height = 36; _urls.AcceptsReturn = true; _urls.TextWrapping = TextWrapping.Wrap; _urls.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         _urls.Margin = new Thickness(0, 4, 0, 8); resourceFields.Children.Add(_urls);
-        resourceFields.Children.Add(Label("Anexos"));
-        StyleBox(_attachments); _attachments.Height = 32; _attachments.AcceptsReturn = true; _attachments.TextWrapping = TextWrapping.Wrap; _attachments.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        var attachmentsHeader = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        attachmentsHeader.Children.Add(Label("Anexos"));
+        var addAttachment = CreateButton("+");
+        addAttachment.Width = 24; addAttachment.Height = 22; addAttachment.Padding = new Thickness(0);
+        addAttachment.Margin = new Thickness(8, 0, 0, 0); addAttachment.FontSize = 14;
+        addAttachment.ToolTip = "Adicionar arquivo";
+        System.Windows.Automation.AutomationProperties.SetName(addAttachment, "Adicionar arquivo");
+        attachmentsHeader.Children.Add(addAttachment);
+        resourceFields.Children.Add(attachmentsHeader);
+        StyleBox(_attachments); _attachments.FontSize = 11; _attachments.Height = 32; _attachments.AcceptsReturn = true; _attachments.TextWrapping = TextWrapping.Wrap; _attachments.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         _attachments.ToolTip = "Copie arquivos no Explorador e pressione Ctrl+V aqui para adicionar os caminhos.";
         _attachments.Text = task?.Attachments ?? initialAttachments; _attachments.Margin = new Thickness(0, 4, 0, 5); resourceFields.Children.Add(_attachments);
         _attachments.PreviewKeyDown += Attachments_PreviewKeyDown;
-        var addAttachment = CreateButton("Adicionar arquivo"); addAttachment.Height = 28; addAttachment.Margin = new Thickness(0, 0, 0, 4); addAttachment.HorizontalAlignment = HorizontalAlignment.Left;
         addAttachment.Click += (_, _) =>
         {
             var picker = new Microsoft.Win32.OpenFileDialog { Multiselect = true, Title = "Selecionar anexos" };
@@ -573,7 +580,6 @@ internal sealed class TodoTaskEditWindow : Window
             paths.AddRange(picker.FileNames.Where(path => !paths.Contains(path, StringComparer.OrdinalIgnoreCase)));
             _attachments.Text = string.Join(Environment.NewLine, paths);
         };
-        resourceFields.Children.Add(addAttachment);
         resources.Content = resourceFields;
         resourcesPanel.Children.Add(resources);
         panel.Children.Add(resourcesPanel);
@@ -634,7 +640,7 @@ internal sealed class TodoTaskEditWindow : Window
             DialogResult = true; Close();
         };
         buttons.Children.Add(cancel); buttons.Children.Add(save); panel.Children.Add(buttons); Content = panel;
-        _tabOrderTail.AddRange([resources, _urls, _attachments, addAttachment, cancel, save]);
+        _tabOrderTail.AddRange([resources, _urls, addAttachment, _attachments, cancel, save]);
         ApplyTaskTabOrder();
         SelectCategory(task?.CategoryColor ?? "Verde");
         Loaded += (_, _) =>
@@ -657,11 +663,10 @@ internal sealed class TodoTaskEditWindow : Window
             var row = new StackPanel { Orientation = Orientation.Horizontal };
             var select = new Button
             {
-                Content = tag, Padding = new Thickness(9, 4, 9, 4), Background = selected
-                    ? new SolidColorBrush(Color.FromArgb(70, color.R, color.G, color.B))
-                    : new SolidColorBrush(Color.FromRgb(36, 39, 48)),
+                Content = tag, Padding = new Thickness(9, 4, 9, 4), Background = Brushes.Transparent,
                 Foreground = new SolidColorBrush(selected ? color : Color.FromRgb(190, 194, 204)),
-                BorderThickness = new Thickness(0), FontSize = 11, Cursor = System.Windows.Input.Cursors.Hand
+                BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0),
+                FocusVisualStyle = null, FontSize = 11, Cursor = System.Windows.Input.Cursors.Hand
             };
             select.Click += (_, _) =>
             {
@@ -671,7 +676,8 @@ internal sealed class TodoTaskEditWindow : Window
             var remove = new Button
             {
                 Content = "×", Padding = new Thickness(5, 3, 5, 3), Background = Brushes.Transparent,
-                Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), BorderThickness = new Thickness(0),
+                Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)),
+                BorderBrush = Brushes.Transparent, BorderThickness = new Thickness(0), FocusVisualStyle = null,
                 FontSize = 11, Cursor = System.Windows.Input.Cursors.Hand, ToolTip = $"Remover {tag} das sugestões"
             };
             remove.Click += (_, _) =>
@@ -686,7 +692,9 @@ internal sealed class TodoTaskEditWindow : Window
             {
                 Child = row, CornerRadius = new CornerRadius(12),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(170, color.R, color.G, color.B)),
-                BorderThickness = new Thickness(1), Background = new SolidColorBrush(Color.FromRgb(36, 39, 48)),
+                BorderThickness = new Thickness(1), Background = selected
+                    ? new SolidColorBrush(Color.FromArgb(70, color.R, color.G, color.B))
+                    : new SolidColorBrush(Color.FromRgb(36, 39, 48)),
                 Margin = new Thickness(0, 0, 6, 5), ClipToBounds = true
             });
         }
@@ -1267,6 +1275,12 @@ internal sealed class TodoTaskPanelWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer _undoTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly TextBlock _title;
     private readonly StackPanel _list = new();
+    private readonly StackPanel _tagFilterContainer = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
+    private readonly WrapPanel _tagFilterOptions = new();
+    private readonly HashSet<string> _selectedTagFilters = new(StringComparer.OrdinalIgnoreCase);
+    private string _tagFilterOptionsKey = string.Empty;
+    private readonly TextBox _historySearchBox = new() { Height = 32, Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed, ToolTip = "Buscar no título, descrição ou tags" };
+    private readonly TextBlock _historySearchLabel = new() { Text = "Buscar no histórico", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(0, 0, 0, 3), Visibility = Visibility.Collapsed };
     private readonly ComboBox _computerFilter = new() { Height = 36, Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
     private readonly Button _refreshRemoteButton = new() { Content = "Atualizar", Padding = new Thickness(9, 5, 9, 5), Margin = new Thickness(8, 0, 0, 8), Visibility = Visibility.Collapsed, Background = new SolidColorBrush(Color.FromRgb(49, 53, 63)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
     private readonly System.Windows.Threading.DispatcherTimer _remoteRefreshTimer = new() { Interval = TimeSpan.FromSeconds(30) };
@@ -1330,9 +1344,10 @@ internal sealed class TodoTaskPanelWindow : Window
         bottomActions.Children.Add(_undoButton);
         bottomActions.Children.Add(_newTaskButton);
         DockPanel.SetDock(bottomActions, Dock.Bottom); content.Children.Add(bottomActions);
-        var filterRow = new DockPanel();
+        var filterRow = new StackPanel();
+        var computerFilterRow = new DockPanel();
         _refreshRemoteButton.Click += async (_, _) => await RefreshRemoteTasksAsync();
-        DockPanel.SetDock(_refreshRemoteButton, Dock.Right); filterRow.Children.Add(_refreshRemoteButton);
+        DockPanel.SetDock(_refreshRemoteButton, Dock.Right); computerFilterRow.Children.Add(_refreshRemoteButton);
         _computerFilter.SelectionChanged += (_, _) =>
         {
             if (_computerFilter.SelectedItem is ComboBoxItem option && option.Tag is string id)
@@ -1341,7 +1356,27 @@ internal sealed class TodoTaskPanelWindow : Window
                 Refresh();
             }
         };
-        filterRow.Children.Add(_computerFilter);
+        computerFilterRow.Children.Add(_computerFilter);
+        filterRow.Children.Add(computerFilterRow);
+        _tagFilterContainer.Children.Add(new TextBlock
+        {
+            Text = "Filtrar por tags", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)),
+            FontSize = 10, Margin = new Thickness(0, 0, 0, 3)
+        });
+        _tagFilterContainer.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 58, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _tagFilterOptions
+        });
+        filterRow.Children.Add(_tagFilterContainer);
+        _historySearchBox.Padding = new Thickness(9, 5, 9, 5);
+        _historySearchBox.FontSize = 12;
+        _historySearchBox.Foreground = Brushes.White;
+        _historySearchBox.Background = new SolidColorBrush(Color.FromRgb(36, 39, 48));
+        _historySearchBox.BorderBrush = new SolidColorBrush(Color.FromRgb(58, 62, 72));
+        filterRow.Children.Add(_historySearchLabel);
+        _historySearchBox.TextChanged += (_, _) => Refresh();
+        filterRow.Children.Add(_historySearchBox);
         DockPanel.SetDock(filterRow, Dock.Top); content.Children.Add(filterRow);
         content.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _list }); root.Children.Add(content);
         Content = root; UpdateComputerFilter(); Refresh();
@@ -1367,12 +1402,22 @@ internal sealed class TodoTaskPanelWindow : Window
         var localTasks = _tasks.Where(task => _showHistory ? task.CompletedAt is not null : task.CompletedAt is null)
             .Select(task => new RemoteTodoTask(task, Environment.MachineName, false, string.Empty));
         var remoteTasks = _remoteTasks.Where(item => _showHistory ? item.Task.CompletedAt is not null : item.Task.CompletedAt is null);
+        UpdateTagFilterOptions(localTasks.Concat(remoteTasks).SelectMany(item => item.Task.Tags).Distinct(StringComparer.OrdinalIgnoreCase));
         var entries = _selectedComputerId switch
         {
             AllComputersFilter => localTasks.Concat(remoteTasks).ToList(),
             LocalComputerFilter => localTasks.ToList(),
             _ => remoteTasks.Where(item => item.PeerId == _selectedComputerId).ToList()
         };
+        if (_selectedTagFilters.Count > 0)
+            entries = entries.Where(item => _selectedTagFilters.All(selectedTag => item.Task.Tags.Contains(selectedTag, StringComparer.OrdinalIgnoreCase))).ToList();
+        _historySearchBox.Visibility = _showHistory ? Visibility.Visible : Visibility.Collapsed;
+        _historySearchLabel.Visibility = _showHistory ? Visibility.Visible : Visibility.Collapsed;
+        var search = _historySearchBox.Text.Trim();
+        if (_showHistory && search.Length > 0)
+            entries = entries.Where(item => item.Task.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+                || item.Task.Description.Contains(search, StringComparison.CurrentCultureIgnoreCase)
+                || item.Task.Tags.Any(tag => tag.Contains(search, StringComparison.CurrentCultureIgnoreCase))).ToList();
         if (_loadingRemoteTasks && _selectedComputerId != LocalComputerFilter)
             _list.Children.Add(new TextBlock { Text = "Consultando computadores pareados…", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 12, Margin = new Thickness(0, 0, 0, 8) });
         if (!string.IsNullOrWhiteSpace(_remoteTaskError) && _selectedComputerId != LocalComputerFilter)
@@ -1418,23 +1463,20 @@ internal sealed class TodoTaskPanelWindow : Window
             layout.Children.Add(actions);
             var body = new StackPanel();
             body.Children.Add(new TextBlock { Text = TodoTaskDisplay.Reference(task), Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 10, Margin = new Thickness(0, 0, 0, 3) });
-            body.Children.Add(new Border { Background = item.IsRemote ? new SolidColorBrush(Color.FromRgb(75, 65, 105)) : new SolidColorBrush(Color.FromRgb(53, 70, 48)), CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 2, 6, 2), HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 5), Child = new TextBlock { Text = item.ComputerName, Foreground = Brushes.White, FontSize = 9 }, ToolTip = item.IsRemote ? $"Tarefa do computador {item.ComputerName}" : "Tarefa deste computador" });
+            var taskBadges = new WrapPanel { Margin = new Thickness(0, 0, 0, 4), VerticalAlignment = VerticalAlignment.Center };
+            taskBadges.Children.Add(new Border { Background = item.IsRemote ? new SolidColorBrush(Color.FromRgb(75, 65, 105)) : new SolidColorBrush(Color.FromRgb(53, 70, 48)), CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(0, 0, 5, 3), Child = new TextBlock { Text = item.ComputerName, Foreground = Brushes.White, FontSize = 9 }, ToolTip = item.IsRemote ? $"Tarefa do computador {item.ComputerName}" : "Tarefa deste computador" });
+            foreach (var tag in task.Tags)
+            {
+                var color = TodoTaskTagPalette.ColorFor(tag);
+                taskBadges.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(45, color.R, color.G, color.B)), BorderBrush = new SolidColorBrush(Color.FromArgb(150, color.R, color.G, color.B)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(6), Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(0, 0, 5, 3), Child = new TextBlock { Text = tag, Foreground = new SolidColorBrush(color), FontSize = 9 }, ToolTip = tag });
+            }
+            body.Children.Add(taskBadges);
             var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
             titleRow.Children.Add(new Border { Width = 10, Height = 10, Background = TodoTaskEditWindow.CategoryBrush(task.CategoryColor), CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 4, 7, 0), ToolTip = $"Prioridade {task.CategoryColor}" });
             var selectableTitle = CreateSelectableTaskText(task.Title, Brushes.White, 14, FontWeights.SemiBold);
             selectableTitle.MaxWidth = 280;
             titleRow.Children.Add(selectableTitle);
             body.Children.Add(titleRow);
-            if (task.Tags.Count > 0)
-            {
-                var tagsRow = new WrapPanel { Margin = new Thickness(0, 4, 0, 2) };
-                foreach (var tag in task.Tags)
-                {
-                    var color = TodoTaskTagPalette.ColorFor(tag);
-                    tagsRow.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(45, color.R, color.G, color.B)), BorderBrush = new SolidColorBrush(Color.FromArgb(150, color.R, color.G, color.B)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(0, 0, 5, 4), Child = new TextBlock { Text = tag, Foreground = new SolidColorBrush(color), FontSize = 10 } });
-                }
-                body.Children.Add(tagsRow);
-            }
             if (task.Checklist.Count > 0)
             {
                 var progress = TodoTaskChecklistWeightPolicy.CompletedPercent(task.Checklist);
@@ -1492,6 +1534,32 @@ internal sealed class TodoTaskPanelWindow : Window
             }
         }
         if (entries.Count == 0 && !_loadingRemoteTasks) _list.Children.Add(new TextBlock { Text = _showHistory ? "Nenhuma tarefa concluída." : "Nenhuma tarefa em aberto.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 13, Margin = new Thickness(0, 10, 0, 0) });
+    }
+
+    private void UpdateTagFilterOptions(IEnumerable<string> tags)
+    {
+        var availableTags = tags.Where(tag => !string.IsNullOrWhiteSpace(tag))
+            .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(tag => tag, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        var key = string.Join("\u001f", availableTags);
+        if (string.Equals(key, _tagFilterOptionsKey, StringComparison.Ordinal)) return;
+        _tagFilterOptionsKey = key;
+        _selectedTagFilters.RemoveWhere(selected => !availableTags.Contains(selected, StringComparer.OrdinalIgnoreCase));
+        _tagFilterOptions.Children.Clear();
+        _tagFilterContainer.Visibility = availableTags.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var tag in availableTags)
+        {
+            var color = TodoTaskTagPalette.ColorFor(tag);
+            var option = new System.Windows.Controls.CheckBox
+            {
+                Content = tag, IsChecked = _selectedTagFilters.Contains(tag),
+                Foreground = new SolidColorBrush(color), FontSize = 10,
+                Margin = new Thickness(0, 0, 9, 3), VerticalContentAlignment = VerticalAlignment.Center,
+                ToolTip = $"Filtrar tarefas pela tag {tag}"
+            };
+            option.Checked += (_, _) => { _selectedTagFilters.Add(tag); Refresh(); };
+            option.Unchecked += (_, _) => { _selectedTagFilters.Remove(tag); Refresh(); };
+            _tagFilterOptions.Children.Add(option);
+        }
     }
 
     public IReadOnlyList<DesktopPairedPeer> OnlineDesktopPeers => _onlinePeers.ToArray();

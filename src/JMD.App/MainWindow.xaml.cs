@@ -1224,7 +1224,7 @@ public partial class MainWindow : Window
                 existing.IconTarget, existing.IconDataUrl,
                 existing.Steps.Select(step => new CustomWorkflowStep
                 {
-                    Action = step.Action, Value = step.Value, DelayMilliseconds = step.DelayMilliseconds,
+                    Action = step.Action, Value = step.Value, VariableName = step.VariableName, DisplayText = step.DisplayText, DelayMilliseconds = step.DelayMilliseconds,
                     RepeatCount = step.RepeatCount, TimeoutMilliseconds = step.TimeoutMilliseconds,
                     MonitorDeviceName = step.MonitorDeviceName, ControlCondition = step.ControlCondition,
                     SkipStepsWhenFalse = step.SkipStepsWhenFalse, MouseAction = step.MouseAction,
@@ -1425,12 +1425,24 @@ public partial class MainWindow : Window
         var dynamicNames = dialog.VoicePhrases
             .SelectMany(phrase => Regex.Matches(phrase, "\\{\\{([A-Za-z][A-Za-z0-9_]{0,39})\\}\\}").Select(match => match.Groups[1].Value))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var token in steps.Where(step => step.Action is "Open" or "OpenProgram" or "OpenUrl" or "Type" or "Focus" or "WaitWindow" or "WaitControl" or "IfControl" or "PositionWindow" or "Speak")
-                     .SelectMany(step => Regex.Matches(step.Value, "\\{\\{([A-Za-z][A-Za-z0-9_]{0,39})\\}\\}").Select(match => match.Groups[1].Value)))
+        var availableAtRuntime = new HashSet<string>(dynamicNames, StringComparer.OrdinalIgnoreCase);
+        availableAtRuntime.UnionWith(_settings.WorkflowVariables.Select(variable => variable.Name));
+        foreach (var step in steps)
         {
-            if (!WorkflowSpeechTemplatePolicy.IsBuiltInVariable(token) &&
-                !_settings.WorkflowVariables.Any(variable => variable.Name.Equals(token, StringComparison.OrdinalIgnoreCase)) && !dynamicNames.Contains(token))
-                return $"A variável {{{{{token}}}}} não está cadastrada nem definida como trecho variável em uma frase de voz.";
+            if ((step.Action is "PromptVariable" or "SetVariable") && !Regex.IsMatch(step.VariableName, "^[A-Za-z][A-Za-z0-9_]{0,39}$"))
+                return "Informe um nome de variável começando por letra e usando apenas letras, números ou sublinhado (até 40 caracteres).";
+            if (step.Action == "PromptVariable" && string.IsNullOrWhiteSpace(step.Value)) return "Informe a pergunta para solicitar o valor.";
+            if (step.Action == "SetVariable" && string.IsNullOrWhiteSpace(step.Value)) return "Informe o texto ou valor para guardar na variável.";
+            if (step.Action == "CopyText" && string.IsNullOrEmpty(step.Value)) return "Informe o texto que será copiado.";
+            if (step.Action == "CopyHyperlink" && (string.IsNullOrWhiteSpace(step.Value) || string.IsNullOrWhiteSpace(step.DisplayText)))
+                return "Informe o endereço do hiperlink e o texto visível.";
+            var templates = step.Action == "CopyHyperlink" ? new[] { step.Value, step.DisplayText } : new[] { step.Value };
+            foreach (var token in templates.SelectMany(template => Regex.Matches(template, "\\{\\{([A-Za-z][A-Za-z0-9_]{0,39})\\}\\}").Select(match => match.Groups[1].Value)))
+            {
+                if (!WorkflowSpeechTemplatePolicy.IsBuiltInVariable(token) && !availableAtRuntime.Contains(token))
+                    return $"A variável {{{{{token}}}}} precisa ser capturada por uma frase de voz, cadastrada globalmente ou definida em uma etapa anterior.";
+            }
+            if (step.Action is "PromptVariable" or "SetVariable") availableAtRuntime.Add(step.VariableName);
         }
         if (shortcutText.Length > 0 && !ShortcutParser.TryParse(shortcutText, out _, out var shortcutError)) return shortcutError ?? "Atalho inválido.";
         if (shortcutText.Length > 0 && HasShortcutConflict(shortcutText, exceptId)) return "Essa combinação de teclas já está associada a outro comando.";
@@ -2025,6 +2037,8 @@ public partial class MainWindow : Window
                 steps = [new CustomWorkflowStep { Action = "Open", Value = shortcut.Target }];
             if (steps.Count == 0)
                 throw new InvalidOperationException($"O workflow {shortcut.Name} não tem etapas.");
+            var workflowVariables = (voiceCommand?.Variables ?? dynamicVariables ?? new Dictionary<string, string>())
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
 
             var firstLaunch = true;
             var hasTypingOrKeys = steps.Any(step => step.Action is "Key" or "Type" or "Focus" or "Click" or "WaitControl" or "IfControl");
@@ -2047,6 +2061,10 @@ public partial class MainWindow : Window
                     "OpenProgram" => "Abrir programa",
                     "OpenUrl" => "Abrir URL",
                     "Speak" => "Falar texto em voz alta",
+                    "PromptVariable" => "Solicitar valor",
+                    "SetVariable" => "Definir variável",
+                    "CopyText" => "Copiar texto",
+                    "CopyHyperlink" => "Copiar hiperlink",
                     "Key" => "Pressionar tecla",
                     "Type" => "Digitar texto",
                     "Focus" => "Focar controle",
@@ -2060,10 +2078,34 @@ public partial class MainWindow : Window
                 };
                 switch (step.Action)
                 {
+                    case "PromptVariable":
+                        var prompt = ExpandWorkflowVariables(step.Value, workflowVariables);
+                        var enteredValue = PromptWorkflowValue(shortcut.Name, prompt);
+                        if (enteredValue is null)
+                            throw new OperationCanceledException("A solicitação de valor foi cancelada; o workflow foi interrompido.");
+                        workflowVariables[step.VariableName] = enteredValue;
+                        break;
+                    case "SetVariable":
+                        workflowVariables[step.VariableName] = ExpandWorkflowVariables(step.Value, workflowVariables);
+                        break;
+                    case "CopyText":
+                        System.Windows.Clipboard.SetText(ExpandWorkflowVariables(step.Value, workflowVariables));
+                        break;
+                    case "CopyHyperlink":
+                        var hyperlinkUrl = ExpandWorkflowVariables(step.Value, workflowVariables);
+                        if (!Uri.TryCreate(hyperlinkUrl, UriKind.Absolute, out var hyperlinkUri) || hyperlinkUri.Scheme is not ("http" or "https"))
+                            throw new InvalidOperationException($"O endereço do hiperlink não é uma URL http ou https válida: {hyperlinkUrl}");
+                        var hyperlinkLabel = ExpandWorkflowVariables(step.DisplayText, workflowVariables);
+                        var clipboardData = new System.Windows.DataObject();
+                        clipboardData.SetText(hyperlinkLabel, System.Windows.TextDataFormat.UnicodeText);
+                        var htmlLink = $"<a href=\"{System.Net.WebUtility.HtmlEncode(hyperlinkUri.AbsoluteUri)}\">{System.Net.WebUtility.HtmlEncode(hyperlinkLabel)}</a>";
+                        clipboardData.SetData(System.Windows.DataFormats.Html, SnippetEditorWindow.BuildClipboardHtml(htmlLink));
+                        System.Windows.Clipboard.SetDataObject(clipboardData, true);
+                        break;
                     case "Open":
                     case "OpenProgram":
                     case "OpenUrl":
-                        var commandVariables = voiceCommand?.Variables ?? dynamicVariables;
+                        var commandVariables = workflowVariables;
                         var expectedUrl = step.Action == "OpenUrl" ||
                             step.Action == "Open" && WorkflowLaunchTargetPolicy.IsUrlTarget(step.Value);
                         var openTarget = ExpandWorkflowVariables(step.Value, commandVariables,
@@ -2193,16 +2235,16 @@ public partial class MainWindow : Window
                         }
                         break;
                     case "Type":
-                        var textToType = ExpandWorkflowVariables(step.Value, voiceCommand?.Variables ?? dynamicVariables);
+                        var textToType = ExpandWorkflowVariables(step.Value, workflowVariables);
                         if (string.IsNullOrEmpty(textToType) || !_keyboard.SendUnicodeText(textToType))
                             throw new InvalidOperationException("Não foi possível digitar o texto da etapa.");
                         break;
                     case "Speak":
-                        var textToSpeak = ExpandWorkflowVariables(step.Value, voiceCommand?.Variables ?? dynamicVariables);
+                        var textToSpeak = ExpandWorkflowVariables(step.Value, workflowVariables);
                         await WorkflowSpeechService.SpeakAsync(textToSpeak);
                         break;
                     case "Focus":
-                        var controlName = ExpandWorkflowVariables(step.Value, voiceCommand?.Variables ?? dynamicVariables);
+                        var controlName = ExpandWorkflowVariables(step.Value, workflowVariables);
                         if (activeWorkflowWindow != IntPtr.Zero) WorkflowWindowAutomation.Activate(activeWorkflowWindow);
                         if (!_focusedText.FocusControlByName(controlName, activeWorkflowWindow))
                             throw new InvalidOperationException($"Não encontrei um campo ou botão acessível com o nome ou AutomationId ‘{controlName}’. Se o inspetor mostrar apenas Chrome Legacy Window, o aplicativo não expôs os controles internos à Automação do Windows; nesse caso, avance até o campo usando etapas Pressionar tecla (Tab/Shift+Tab).");
@@ -2213,7 +2255,7 @@ public partial class MainWindow : Window
                         await Task.Delay(waitMilliseconds);
                         break;
                     case "WaitWindow":
-                        var windowTarget = ExpandWorkflowVariables(step.Value, voiceCommand?.Variables ?? dynamicVariables);
+                        var windowTarget = ExpandWorkflowVariables(step.Value, workflowVariables);
                         var foundWindow = await WorkflowWindowAutomation.WaitForWindowAsync(windowTarget, step.TimeoutMilliseconds);
                         if (foundWindow is null)
                             throw new TimeoutException($"A janela ‘{windowTarget}’ não apareceu em {step.TimeoutMilliseconds} ms.");
@@ -2221,13 +2263,13 @@ public partial class MainWindow : Window
                         WorkflowWindowAutomation.Activate(activeWorkflowWindow);
                         break;
                     case "WaitControl":
-                        var controlIdentifier = ExpandWorkflowVariables(step.Value, voiceCommand?.Variables ?? dynamicVariables);
+                        var controlIdentifier = ExpandWorkflowVariables(step.Value, workflowVariables);
                         activeWorkflowWindow = GetWorkflowWindow(activeWorkflowWindow);
                         if (activeWorkflowWindow == IntPtr.Zero || !await WaitForWorkflowControlAsync(controlIdentifier, activeWorkflowWindow, step.TimeoutMilliseconds))
                             throw new TimeoutException($"O controle ‘{controlIdentifier}’ não apareceu em {step.TimeoutMilliseconds} ms.");
                         break;
                     case "IfControl":
-                        var conditionalIdentifier = ExpandWorkflowVariables(step.Value, voiceCommand?.Variables ?? dynamicVariables);
+                        var conditionalIdentifier = ExpandWorkflowVariables(step.Value, workflowVariables);
                         activeWorkflowWindow = GetWorkflowWindow(activeWorkflowWindow);
                         Enum.TryParse<WorkflowControlCondition>(step.ControlCondition, true, out var condition);
                         var observation = activeWorkflowWindow == IntPtr.Zero ? null : _focusedText.FindControlObservation(conditionalIdentifier, activeWorkflowWindow);
@@ -2246,7 +2288,7 @@ public partial class MainWindow : Window
                             throw new InvalidOperationException("Não foi possível clicar na posição da janela ativa.");
                         break;
                     case "PositionWindow":
-                        var repositionTarget = ExpandWorkflowVariables(step.Value, voiceCommand?.Variables ?? dynamicVariables);
+                        var repositionTarget = ExpandWorkflowVariables(step.Value, workflowVariables);
                         WorkflowWindow? targetWindow;
                         if (string.IsNullOrWhiteSpace(repositionTarget))
                         {
@@ -2344,6 +2386,33 @@ public partial class MainWindow : Window
         if (result <= 0 || result > ushort.MaxValue) return false;
         virtualKey = (ushort)result;
         return true;
+    }
+
+    private string? PromptWorkflowValue(string workflowName, string prompt)
+    {
+        var window = new Window
+        {
+            Title = workflowName, Owner = this, Width = 420, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner, WindowStyle = WindowStyle.ToolWindow,
+            ResizeMode = ResizeMode.NoResize, Background = new SolidColorBrush(Color.FromRgb(23, 25, 31)),
+            ShowInTaskbar = false, Topmost = true
+        };
+        var panel = new StackPanel { Margin = new Thickness(18) };
+        panel.Children.Add(new TextBlock { Text = prompt, Foreground = Brushes.White, FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+        var value = new System.Windows.Controls.TextBox
+        {
+            MinWidth = 360, Padding = new Thickness(9, 6, 9, 6), FontSize = 13, Foreground = Brushes.White,
+            Background = new SolidColorBrush(Color.FromRgb(36, 39, 48)), BorderBrush = new SolidColorBrush(Color.FromRgb(58, 62, 72))
+        };
+        panel.Children.Add(value);
+        var buttons = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
+        var cancel = new Button { Content = "Cancelar", Padding = new Thickness(12, 6, 12, 6), Margin = new Thickness(0, 0, 8, 0), Background = new SolidColorBrush(Color.FromRgb(49, 53, 63)), Foreground = Brushes.White, BorderThickness = new Thickness(0), IsCancel = true };
+        var accept = new Button { Content = "Continuar", Padding = new Thickness(12, 6, 12, 6), Background = new SolidColorBrush(Color.FromRgb(180, 243, 106)), Foreground = new SolidColorBrush(Color.FromRgb(23, 25, 31)), BorderThickness = new Thickness(0), IsDefault = true, IsCancel = false };
+        accept.Click += (_, _) => { window.DialogResult = true; window.Close(); };
+        buttons.Children.Add(cancel); buttons.Children.Add(accept); panel.Children.Add(buttons);
+        window.Content = panel;
+        window.Loaded += (_, _) => value.Focus();
+        return window.ShowDialog() == true ? value.Text : null;
     }
 
     private string ExpandWorkflowVariables(string text, IReadOnlyDictionary<string, string>? commandVariables = null,
