@@ -13,7 +13,8 @@ public sealed record TodoTaskApiTaskInput(
     DateTimeOffset? LastReminderAt = null,
     DateTimeOffset? PausedAt = null,
     string PauseReason = "",
-    string PausedBy = "");
+    string PausedBy = "",
+    IReadOnlyList<string>? Tags = null);
 
 public sealed record TodoTaskApiChecklistCompletion(bool IsCompleted);
 public sealed record TodoTaskApiPauseInput(string Reason = "", string Responsible = "");
@@ -63,7 +64,8 @@ public sealed class TodoTaskApiService
                 LastReminderAt = input.LastReminderAt,
                 PausedAt = input.PausedAt,
                 PauseReason = input.PauseReason,
-                PausedBy = input.PausedBy
+                PausedBy = input.PausedBy,
+                Tags = NormalizeTags(input.Tags)
             };
             _tasks.SaveAll(_tasks.GetAll().Select(existing => existing.Id == task.Id ? task : existing));
             Record("criada", task, string.Empty, TaskSummary("Tarefa criada", task), source, deviceName);
@@ -77,7 +79,7 @@ public sealed class TodoTaskApiService
         if (string.IsNullOrWhiteSpace(input.Id) || input.Id.Length > 80)
             throw new ArgumentException("O identificador da tarefa transferida é inválido.", nameof(input));
         Validate(new TodoTaskApiTaskInput(input.Title, input.Description, input.ReminderIntervalMinutes, input.CategoryColor,
-            input.Urls, input.Attachments, input.Checklist));
+            input.Urls, input.Attachments, input.Checklist, Tags: input.Tags));
         lock (_sync)
         {
             var tasks = _tasks.GetAll().ToList();
@@ -99,7 +101,7 @@ public sealed class TodoTaskApiService
                 PausedAt = input.PausedAt,
                 PauseReason = input.PauseReason,
                 PausedBy = input.PausedBy,
-                Checklist = input.Checklist?.ToList() ?? []
+                Checklist = input.Checklist?.ToList() ?? [], Tags = NormalizeTags(input.Tags)
             };
             tasks.Add(imported);
             _tasks.SaveAll(tasks.Where(task => task.Id != allocated.Id));
@@ -125,7 +127,7 @@ public sealed class TodoTaskApiService
                 LastReminderAt = input.ReminderIntervalMinutes is null ? null
                     : previous.ReminderIntervalMinutes != input.ReminderIntervalMinutes ? _now() : previous.LastReminderAt,
                 CategoryColor = input.CategoryColor, Urls = input.Urls, Attachments = input.Attachments,
-                Checklist = input.Checklist?.ToList() ?? []
+                Checklist = input.Checklist?.ToList() ?? [], Tags = input.Tags is null ? previous.Tags : NormalizeTags(input.Tags)
             };
             if (EditableFieldsEqual(previous, updated)) return previous;
             tasks[index] = updated;
@@ -305,6 +307,7 @@ public sealed class TodoTaskApiService
         => left.Title == right.Title && left.Description == right.Description &&
            left.ReminderIntervalMinutes == right.ReminderIntervalMinutes && left.CategoryColor == right.CategoryColor &&
            left.Urls == right.Urls && left.Attachments == right.Attachments &&
+           (left.Tags ?? []).SequenceEqual(right.Tags ?? [], StringComparer.OrdinalIgnoreCase) &&
            (left.Checklist ?? []).SequenceEqual(right.Checklist ?? []);
 
     private static string DescribeTaskChanges(TodoTaskEntry before, TodoTaskEntry after)
@@ -352,8 +355,14 @@ public sealed class TodoTaskApiService
             throw new ArgumentException("Informe uma prioridade válida.", nameof(input));
         if (input.ReminderIntervalMinutes is <= 0 or > 10080)
             throw new ArgumentException("O intervalo do lembrete deve estar entre 1 e 10080 minutos.", nameof(input));
+        var tags = input.Tags ?? [];
+        if (tags.Count > 20 || tags.Any(tag => string.IsNullOrWhiteSpace(tag) || tag.Trim().Length > 40))
+            throw new ArgumentException("Informe até 20 tags com no máximo 40 caracteres cada.", nameof(input));
         var checklist = input.Checklist ?? [];
         if (checklist.Count > 100 || checklist.Any(item => item is null || string.IsNullOrWhiteSpace(item.Title) || item.Title.Length > 300 || item.Weight is < 0 or > 100) || checklist.Sum(item => item.Weight) > 100)
             throw new ArgumentException("A lista de etapas deve conter até 100 itens, com título e pesos cuja soma não ultrapasse 100%.", nameof(input));
     }
+
+    private static List<string> NormalizeTags(IEnumerable<string>? tags) => (tags ?? [])
+        .Where(tag => !string.IsNullOrWhiteSpace(tag)).Select(tag => tag.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToList();
 }

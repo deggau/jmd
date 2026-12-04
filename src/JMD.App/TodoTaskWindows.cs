@@ -40,12 +40,13 @@ internal sealed class TodoTask
     public string PauseReason { get; set; } = "";
     public string PausedBy { get; set; } = "";
     public List<TodoTaskChecklistEntry> Checklist { get; set; } = [];
+    public List<string> Tags { get; set; } = [];
 }
 
 internal sealed class TodoTaskReportWindow : Window
 {
     private const string AllComputersFilter = "__all__";
-    private readonly IReadOnlyList<TodoTaskReportComputer> _computers;
+    private IReadOnlyList<TodoTaskReportComputer> _computers;
     private readonly Grid _calendar = new() { Width = 300, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly WrapPanel _calendarLegend = new() { Width = 300, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 5, 0, 0) };
     private readonly StackPanel _report = new();
@@ -90,27 +91,24 @@ internal sealed class TodoTaskReportWindow : Window
         _executedOnly.Unchecked += (_, _) => RefreshReport();
         var filters = new StackPanel { HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         filters.Children.Add(_executedOnly);
-        if (_computers.Count > 1)
+        _computerFilter.Style = (Style)System.Windows.Application.Current.FindResource("JeyModelComboBoxStyle");
+        _computerFilter.ToolTip = "Filtrar relatório e calendário por computador";
+        foreach (var computer in _computers)
+            _computerFilter.Items.Add(CreateComputerFilterItem(computer));
+        _computerFilter.Items.Add(new ComboBoxItem
         {
-            _computerFilter.Style = (Style)System.Windows.Application.Current.FindResource("JeyModelComboBoxStyle");
-            _computerFilter.ToolTip = "Filtrar relatório e calendário por computador";
-            foreach (var computer in _computers)
-                _computerFilter.Items.Add(CreateComputerFilterItem(computer));
-            _computerFilter.Items.Add(new ComboBoxItem
+            Tag = AllComputersFilter,
+            Content = new TextBlock { Text = "Todos os computadores", VerticalAlignment = VerticalAlignment.Center }
+        });
+        _computerFilter.SelectionChanged += (_, _) =>
+        {
+            if (_computerFilter.SelectedItem is ComboBoxItem option && option.Tag is string id)
             {
-                Tag = AllComputersFilter,
-                Content = new TextBlock { Text = "Todos os computadores", VerticalAlignment = VerticalAlignment.Center }
-            });
-            _computerFilter.SelectionChanged += (_, _) =>
-            {
-                if (_computerFilter.SelectedItem is ComboBoxItem option && option.Tag is string id)
-                {
-                    _selectedComputerId = id;
-                    RefreshReport();
-                }
-            };
-            filters.Children.Add(_computerFilter);
-        }
+                _selectedComputerId = id;
+                RefreshReport();
+            }
+        };
+        filters.Children.Add(_computerFilter);
         Grid.SetColumn(filters, 0);
         calendarPanel.Children.Add(filters);
         var calendarControlsPanel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right };
@@ -236,6 +234,23 @@ internal sealed class TodoTaskReportWindow : Window
             _report.Children.Add(columns);
         }
         if (visible.Count == 0) _report.Children.Add(new TextBlock { Text = "Nenhuma atividade de tarefa neste período.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 13, Margin = new Thickness(0, 16, 0, 0) });
+    }
+
+    public void UpdateComputers(IReadOnlyList<TodoTaskReportComputer> computers)
+    {
+        _computers = computers.ToArray();
+        var selected = _selectedComputerId;
+        _computerFilter.Items.Clear();
+        if (_computers.Count > 1)
+        {
+            foreach (var computer in _computers) _computerFilter.Items.Add(CreateComputerFilterItem(computer));
+            _computerFilter.Items.Add(new ComboBoxItem { Content = "Todos os computadores", Tag = AllComputersFilter });
+            var index = Enumerable.Range(0, _computerFilter.Items.Count)
+                .FirstOrDefault(i => (_computerFilter.Items[i] as ComboBoxItem)?.Tag as string == selected);
+            _computerFilter.SelectedIndex = index;
+        }
+        _selectedComputerId = selected;
+        RefreshReport();
     }
 
     private static bool IsCompletionEvent(ConversionHistoryEntry entry)
@@ -434,6 +449,9 @@ internal sealed class TodoTaskEditWindow : Window
     private readonly TextBox _reminderInterval = new();
     private readonly TextBox _urls = new();
     private readonly TextBox _attachments = new();
+    private readonly TextBox _tags = new();
+    private readonly WrapPanel _tagSuggestions = new();
+    private readonly Action<string>? _hideTagSuggestion;
     private readonly StackPanel _checklistPanel = new();
     private readonly ComboBox? _destinationPicker;
     private readonly List<(TextBox Title, TextBox Weight, bool Completed)> _checklistRows = [];
@@ -446,6 +464,8 @@ internal sealed class TodoTaskEditWindow : Window
     public string CategoryColor => _categoryColor;
     public string Urls => _urls.Text.Trim();
     public string Attachments => _attachments.Text.Trim();
+    public IReadOnlyList<string> Tags => _tags.Text.Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToArray();
     public IReadOnlyList<TodoTaskChecklistEntry> Checklist => _checklistRows
         .Where(row => !string.IsNullOrWhiteSpace(row.Title.Text))
         .Select(row => new TodoTaskChecklistEntry(row.Title.Text.Trim(),
@@ -454,8 +474,10 @@ internal sealed class TodoTaskEditWindow : Window
     public string? TargetPeerId => (_destinationPicker?.SelectedItem as ComboBoxItem)?.Tag as string;
 
     public TodoTaskEditWindow(TodoTask? task = null, string initialDescription = "", string initialUrls = "", string initialAttachments = "",
-        IReadOnlyList<DesktopPairedPeer>? connectedPeers = null, string? selectedPeerId = null)
+        IReadOnlyList<DesktopPairedPeer>? connectedPeers = null, string? selectedPeerId = null,
+        IReadOnlyList<string>? suggestedTags = null, Action<string>? hideTagSuggestion = null)
     {
+        _hideTagSuggestion = hideTagSuggestion;
         Title = task is null ? "Nova tarefa" : "Editar tarefa";
         Width = 440; SizeToContent = SizeToContent.Height; WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true;
@@ -478,6 +500,11 @@ internal sealed class TodoTaskEditWindow : Window
         panel.Children.Add(Label("Descrição"));
         StyleBox(_description); _description.AcceptsReturn = true; _description.TextWrapping = TextWrapping.Wrap; _description.Height = 112; _description.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         _description.Text = task?.Description ?? initialDescription; _description.Margin = new Thickness(0, 4, 0, 14); panel.Children.Add(_description);
+        panel.Children.Add(Label("Tags (separe por vírgula)"));
+        StyleBox(_tags); _tags.Text = string.Join(", ", task?.Tags ?? []); _tags.Margin = new Thickness(0, 4, 0, 12); panel.Children.Add(_tags);
+        _tagSuggestions.Margin = new Thickness(0, 0, 0, 10);
+        foreach (var tag in suggestedTags ?? []) AddTagSuggestion(tag);
+        if (_tagSuggestions.Children.Count > 0) panel.Children.Add(_tagSuggestions);
         if (connectedPeers is { Count: > 0 })
         {
             panel.Children.Add(Label(task is null ? "Criar em" : "Mover para"));
@@ -600,6 +627,20 @@ internal sealed class TodoTaskEditWindow : Window
         PreviewKeyDown += TodoTaskEditWindow_PreviewKeyDown;
         _title.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; _description.Focus(); } };
         _description.KeyDown += (_, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { e.Handled = true; save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); } };
+    }
+
+    private void AddTagSuggestion(string tag)
+    {
+        if (Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)) return;
+        var row = new StackPanel { Orientation = Orientation.Horizontal };
+        var add = CreateButton(tag); add.Padding = new Thickness(7, 3, 7, 3); add.Height = 26;
+        add.Click += (_, _) => _tags.Text = string.Join(", ", Tags.Append(tag).Distinct(StringComparer.OrdinalIgnoreCase));
+        var hide = CreateButton("×"); hide.Padding = new Thickness(4, 2, 4, 2); hide.Height = 26; hide.ToolTip = $"Remover {tag} das sugestões";
+        hide.Click += (_, _) => _hideTagSuggestion?.Invoke(tag);
+        row.Children.Add(add); row.Children.Add(hide);
+        var chip = new Border { Child = row, Margin = new Thickness(0, 0, 5, 4) };
+        hide.Click += (_, _) => _tagSuggestions.Children.Remove(chip);
+        _tagSuggestions.Children.Add(chip);
     }
 
     public IReadOnlyList<string> AppendCapturedContent(TodoTaskClipboardCapture capture)
@@ -1292,6 +1333,16 @@ internal sealed class TodoTaskPanelWindow : Window
             selectableTitle.MaxWidth = 280;
             titleRow.Children.Add(selectableTitle);
             body.Children.Add(titleRow);
+            if (task.Tags.Count > 0)
+            {
+                var tagsRow = new WrapPanel { Margin = new Thickness(0, 4, 0, 2) };
+                foreach (var tag in task.Tags)
+                {
+                    var color = TagColor(tag);
+                    tagsRow.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(45, color.R, color.G, color.B)), BorderBrush = new SolidColorBrush(Color.FromArgb(150, color.R, color.G, color.B)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(0, 0, 5, 4), Child = new TextBlock { Text = tag, Foreground = new SolidColorBrush(color), FontSize = 10 } });
+                }
+                body.Children.Add(tagsRow);
+            }
             if (task.Checklist.Count > 0)
             {
                 var progress = TodoTaskChecklistWeightPolicy.CompletedPercent(task.Checklist);
@@ -1349,6 +1400,14 @@ internal sealed class TodoTaskPanelWindow : Window
             }
         }
         if (entries.Count == 0 && !_loadingRemoteTasks) _list.Children.Add(new TextBlock { Text = _showHistory ? "Nenhuma tarefa concluída." : "Nenhuma tarefa em aberto.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 13, Margin = new Thickness(0, 10, 0, 0) });
+    }
+
+    private static Color TagColor(string tag)
+    {
+        var colors = new[] { Color.FromRgb(112, 190, 255), Color.FromRgb(255, 159, 122), Color.FromRgb(194, 154, 255), Color.FromRgb(117, 220, 168), Color.FromRgb(255, 211, 105), Color.FromRgb(255, 126, 171) };
+        uint hash = 2166136261;
+        foreach (var character in tag.ToUpperInvariant()) hash = (hash ^ character) * 16777619;
+        return colors[(int)(hash % (uint)colors.Length)];
     }
 
     public IReadOnlyList<DesktopPairedPeer> OnlineDesktopPeers => _onlinePeers.ToArray();
@@ -1443,7 +1502,7 @@ internal sealed class TodoTaskPanelWindow : Window
         => new() { Id = task.Id, Title = task.Title, Description = task.Description, CreatedAt = task.CreatedAt, CompletedAt = task.CompletedAt,
             TaskNumber = task.TaskNumber, ReminderIntervalMinutes = task.ReminderIntervalMinutes, CategoryColor = task.CategoryColor,
             LastReminderAt = task.LastReminderAt, Urls = task.Urls, Attachments = task.Attachments, PausedAt = task.PausedAt,
-            PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [] };
+            PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [] };
 
     private sealed record RemoteTodoTask(TodoTask Task, string ComputerName, bool IsRemote, string PeerId);
 
@@ -1656,7 +1715,7 @@ internal sealed class TodoTaskPanelWindow : Window
     private List<TodoTaskEntry> CaptureTaskSnapshot()
         => _tasks.Select(task => new TodoTaskEntry(task.Id, task.Title, task.Description, task.CreatedAt, task.CompletedAt,
             task.TaskNumber, task.ReminderIntervalMinutes, task.CategoryColor, task.LastReminderAt, task.Urls, task.Attachments,
-            task.PausedAt, task.PauseReason, task.PausedBy, [.. task.Checklist])).ToList();
+            task.PausedAt, task.PauseReason, task.PausedBy, [.. task.Checklist], [.. task.Tags])).ToList();
 
     private static bool TaskSnapshotsEqual(IReadOnlyList<TodoTaskEntry> left, IReadOnlyList<TodoTaskEntry> right)
         => left.Count == right.Count && left.Zip(right).All(pair =>

@@ -2591,7 +2591,8 @@ public partial class MainWindow : Window
         var capture = TodoTaskClipboardCapturePolicy.Resolve(copiedContent?.Text, copiedContent?.Html, selectedFiles);
         var availablePeers = _settings.DesktopPeers.ToArray();
         var dialog = new TodoTaskEditWindow(initialDescription: capture.Description, initialUrls: capture.Urls,
-            initialAttachments: capture.Attachments, connectedPeers: availablePeers);
+            initialAttachments: capture.Attachments, connectedPeers: availablePeers,
+            suggestedTags: _todoTaskStore.GetSuggestedTags(), hideTagSuggestion: _todoTaskStore.HideTagSuggestion);
         if (!ShowTodoTaskDialog(dialog)) return false;
         if (dialog.TargetPeerId is { } targetPeerId)
         {
@@ -2601,7 +2602,7 @@ public partial class MainWindow : Window
             {
                 var remoteTask = await CreateRemoteTodoTaskAsync(peer, new TodoTaskApiTaskInput(dialog.TaskTitle, dialog.Description,
                     dialog.ReminderIntervalMinutes, dialog.CategoryColor, dialog.Urls, string.Empty, dialog.Checklist,
-                    DateTimeOffset.Now), dialog.Attachments);
+                    DateTimeOffset.Now, Tags: dialog.Tags), dialog.Attachments);
                 _todoTaskPanel?.RefreshRemoteTasksAsync();
                 _discoveryStatusForTaskTransfer(peer.Name, remoteTask.Title);
                 return true;
@@ -2615,6 +2616,7 @@ public partial class MainWindow : Window
         var task = FromTodoTaskEntry(_todoTaskStore.Create(dialog.TaskTitle, dialog.Description, DateTimeOffset.Now,
             dialog.ReminderIntervalMinutes, dialog.CategoryColor, dialog.Urls, dialog.Attachments));
         task.Checklist = dialog.Checklist.ToList();
+        task.Tags = dialog.Tags.ToList();
         var attachmentErrors = OrganizeTodoTaskAttachments(task, dialog.Attachments);
         _todoTasks.Add(task);
         SaveTodoTasks();
@@ -2837,17 +2839,25 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void ShowTodoTaskReport()
+    private void ShowTodoTaskReport()
     {
         var panel = _todoTaskPanel;
         if (panel is null) return;
         panel.SetModalChildActive(true);
+        var computers = new List<TodoTaskReportComputer>
+        {
+            new("__local__", Environment.MachineName, TodoTaskComputerPalette.Local, _historyStore?.Search("Tarefa") ?? [])
+        };
+        var report = new TodoTaskReportWindow(computers) { Owner = panel };
+        report.Closed += (_, _) => panel.SetModalChildActive(false);
+        report.Show();
+        _ = LoadRemoteTodoTaskReportAsync(report, computers);
+    }
+
+    private async Task LoadRemoteTodoTaskReportAsync(TodoTaskReportWindow report, List<TodoTaskReportComputer> computers)
+    {
         try
         {
-            var computers = new List<TodoTaskReportComputer>
-            {
-                new("__local__", Environment.MachineName, TodoTaskComputerPalette.Local, _historyStore?.Search("Tarefa") ?? [])
-            };
             var peers = await GetConnectedDesktopPeersAsync();
             _desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore);
             var histories = await Task.WhenAll(peers.Select(async peer =>
@@ -2861,20 +2871,21 @@ public partial class MainWindow : Window
                 var peerIndex = Math.Max(0, _settings.DesktopPeers.FindIndex(candidate => candidate.Id == peer.Id));
                 computers.Add(new TodoTaskReportComputer(peer.Id, peer.Name, TodoTaskComputerPalette.Remote(peerIndex), events!));
             }
+            if (report.IsVisible) report.UpdateComputers(computers);
             var unavailable = histories.Where(result => result.Events is null).Select(result => result.Peer.Name).ToArray();
-            if (unavailable.Length > 0)
+            if (unavailable.Length > 0 && report.IsVisible)
                 MessageBox.Show($"Não foi possível carregar o histórico de: {string.Join(", ", unavailable)}. O relatório continuará com os demais computadores.",
                     "Histórico remoto indisponível", MessageBoxButton.OK, MessageBoxImage.Information);
-            var report = new TodoTaskReportWindow(computers) { Owner = panel };
-            report.ShowDialog();
         }
-        finally { panel.SetModalChildActive(false); }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or CryptographicException or SocketException or NetworkInformationException or InvalidOperationException)
+        { }
     }
 
     private async void EditTodoTask(TodoTask task, string? ownerPeerId = null)
     {
         var availablePeers = _settings.DesktopPeers.ToArray();
-        var dialog = new TodoTaskEditWindow(task, connectedPeers: availablePeers, selectedPeerId: ownerPeerId);
+        var dialog = new TodoTaskEditWindow(task, connectedPeers: availablePeers, selectedPeerId: ownerPeerId,
+            suggestedTags: _todoTaskStore.GetSuggestedTags(), hideTagSuggestion: _todoTaskStore.HideTagSuggestion);
         if (!ShowTodoTaskDialog(dialog)) return;
         if (ownerPeerId is not null)
         {
@@ -2888,7 +2899,7 @@ public partial class MainWindow : Window
                     if (target is null) return;
                     var imported = await ImportRemoteTodoTaskAsync(target, ToTodoTaskEntry(task) with { Title = dialog.TaskTitle,
                         Description = dialog.Description, ReminderIntervalMinutes = dialog.ReminderIntervalMinutes,
-                        CategoryColor = dialog.CategoryColor, Urls = dialog.Urls, Checklist = dialog.Checklist.ToList() }, task.Attachments);
+                        CategoryColor = dialog.CategoryColor, Urls = dialog.Urls, Checklist = dialog.Checklist.ToList(), Tags = dialog.Tags.ToList() }, task.Attachments);
                     await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore)).DeleteRemoteTaskAsync(owner, task.Id);
                 }
                 else
@@ -2896,6 +2907,7 @@ public partial class MainWindow : Window
                     var input = new TodoTaskApiTaskInput(dialog.TaskTitle, dialog.Description, dialog.ReminderIntervalMinutes,
                         dialog.CategoryColor, dialog.Urls, task.Attachments, dialog.Checklist, task.CreatedAt, task.CompletedAt,
                         task.LastReminderAt, task.PausedAt, task.PauseReason, task.PausedBy);
+                    input = input with { Tags = dialog.Tags };
                     await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore)).UpdateTaskAsync(owner, input, task.Id);
                 }
                 _todoTaskPanel?.RefreshRemoteTasksAsync();
@@ -2921,7 +2933,8 @@ public partial class MainWindow : Window
                     LastReminderAt = task.ReminderIntervalMinutes != dialog.ReminderIntervalMinutes
                         ? dialog.ReminderIntervalMinutes is null ? null : DateTimeOffset.Now
                         : task.LastReminderAt,
-                    Checklist = dialog.Checklist.ToList()
+                    Checklist = dialog.Checklist.ToList(),
+                    Tags = dialog.Tags.ToList()
                 }, task.Attachments);
                 _todoTasks.Remove(task);
                 SaveTodoTasks();
@@ -2940,7 +2953,8 @@ public partial class MainWindow : Window
         var attachmentErrors = OrganizeTodoTaskAttachments(task, dialog.Attachments);
         var newChecklist = dialog.Checklist.ToList();
         var checklistChanged = !task.Checklist.SequenceEqual(newChecklist);
-        var changed = task.Title != dialog.TaskTitle || task.Description != dialog.Description || task.Urls != dialog.Urls || task.Attachments != dialog.Attachments || checklistChanged;
+        var tagsChanged = !task.Tags.SequenceEqual(dialog.Tags, StringComparer.OrdinalIgnoreCase);
+        var changed = task.Title != dialog.TaskTitle || task.Description != dialog.Description || task.Urls != dialog.Urls || task.Attachments != dialog.Attachments || checklistChanged || tagsChanged;
         var reminderChanged = task.ReminderIntervalMinutes != dialog.ReminderIntervalMinutes;
         changed |= reminderChanged || task.CategoryColor != dialog.CategoryColor;
         task.Title = dialog.TaskTitle;
@@ -2949,6 +2963,7 @@ public partial class MainWindow : Window
         task.CategoryColor = dialog.CategoryColor;
         task.Urls = dialog.Urls;
         task.Checklist = newChecklist;
+        task.Tags = dialog.Tags.ToList();
         if (reminderChanged) task.LastReminderAt = task.ReminderIntervalMinutes is null ? null : DateTimeOffset.Now;
         SaveTodoTasks();
         if (changed) RecordTodoTaskChange("editada", task, DescribeTodoTaskChanges(previousTask, task));
@@ -3270,13 +3285,13 @@ public partial class MainWindow : Window
     private static TodoTaskEntry ToTodoTaskEntry(TodoTask task)
         => new(task.Id, task.Title, task.Description, task.CreatedAt, task.CompletedAt, task.TaskNumber,
             task.ReminderIntervalMinutes, task.CategoryColor, task.LastReminderAt, task.Urls, task.Attachments,
-            task.PausedAt, task.PauseReason, task.PausedBy, task.Checklist);
+            task.PausedAt, task.PauseReason, task.PausedBy, task.Checklist, task.Tags);
 
     private static TodoTask FromTodoTaskEntry(TodoTaskEntry task)
         => new() { Id = task.Id, Title = task.Title, Description = task.Description, CreatedAt = task.CreatedAt, CompletedAt = task.CompletedAt,
             TaskNumber = task.TaskNumber, ReminderIntervalMinutes = task.ReminderIntervalMinutes, CategoryColor = task.CategoryColor,
             LastReminderAt = task.LastReminderAt, Urls = task.Urls, Attachments = task.Attachments, PausedAt = task.PausedAt,
-            PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [] };
+            PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [] };
 
     private async Task TransformClipboardAsync(VoiceCommandInvocation? voiceCommand = null)
     {

@@ -64,7 +64,8 @@ public sealed record TodoTaskEntry(
     DateTimeOffset? PausedAt = null,
     string PauseReason = "",
     string PausedBy = "",
-    List<TodoTaskChecklistEntry>? Checklist = null);
+    List<TodoTaskChecklistEntry>? Checklist = null,
+    List<string>? Tags = null);
 
 public sealed class TodoTaskStore
 {
@@ -94,7 +95,8 @@ public sealed class TodoTaskStore
                 PausedAtUtc TEXT NULL,
                 PauseReason TEXT NOT NULL DEFAULT '',
                 PausedBy TEXT NOT NULL DEFAULT '',
-                ChecklistJson TEXT NOT NULL DEFAULT ''
+                ChecklistJson TEXT NOT NULL DEFAULT '',
+                TagsJson TEXT NOT NULL DEFAULT '[]'
             );
             CREATE INDEX IF NOT EXISTS IX_TodoTasks_Status_CreatedAtUtc
                 ON TodoTasks (CompletedAtUtc, CreatedAtUtc, Id);
@@ -103,6 +105,7 @@ public sealed class TodoTaskStore
                 LocalDate TEXT PRIMARY KEY,
                 LastNumber INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS TodoTaskHiddenTagSuggestions (Tag TEXT PRIMARY KEY COLLATE NOCASE);
             """;
         command.ExecuteNonQuery();
         EnsureColumn(connection, "CreatedLocalDate", "TEXT NOT NULL DEFAULT ''");
@@ -116,6 +119,7 @@ public sealed class TodoTaskStore
         EnsureColumn(connection, "PauseReason", "TEXT NOT NULL DEFAULT ''");
         EnsureColumn(connection, "PausedBy", "TEXT NOT NULL DEFAULT ''");
         EnsureColumn(connection, "ChecklistJson", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumn(connection, "TagsJson", "TEXT NOT NULL DEFAULT '[]'");
         MigrateTaskNumbers(connection);
     }
 
@@ -124,7 +128,7 @@ public sealed class TodoTaskStore
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, Title, Description, CreatedAtUtc, CompletedAtUtc, TaskNumber, ReminderIntervalMinutes, CategoryColor, LastReminderAtUtc, Urls, Attachments, PausedAtUtc, PauseReason, PausedBy, ChecklistJson
+            SELECT Id, Title, Description, CreatedAtUtc, CompletedAtUtc, TaskNumber, ReminderIntervalMinutes, CategoryColor, LastReminderAtUtc, Urls, Attachments, PausedAtUtc, PauseReason, PausedBy, ChecklistJson, TagsJson
             FROM TodoTasks
             ORDER BY CreatedAtUtc, Id;
             """;
@@ -141,9 +145,31 @@ public sealed class TodoTaskStore
                 reader.GetString(9), reader.GetString(10),
                 reader.IsDBNull(11) ? null : DateTimeOffset.Parse(reader.GetString(11), System.Globalization.CultureInfo.InvariantCulture),
                 reader.GetString(12), reader.GetString(13),
-                string.IsNullOrWhiteSpace(reader.GetString(14)) || reader.GetString(14) == "[]" ? null : System.Text.Json.JsonSerializer.Deserialize<List<TodoTaskChecklistEntry>>(reader.GetString(14))));
+                string.IsNullOrWhiteSpace(reader.GetString(14)) || reader.GetString(14) == "[]" ? null : System.Text.Json.JsonSerializer.Deserialize<List<TodoTaskChecklistEntry>>(reader.GetString(14)),
+                string.IsNullOrWhiteSpace(reader.GetString(15)) || reader.GetString(15) == "[]" ? null : System.Text.Json.JsonSerializer.Deserialize<List<string>>(reader.GetString(15))));
         }
         return tasks;
+    }
+
+    public IReadOnlyList<string> GetSuggestedTags()
+    {
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT DISTINCT value FROM TodoTasks, json_each(TodoTasks.TagsJson) WHERE value <> '' AND lower(value) NOT IN (SELECT lower(Tag) FROM TodoTaskHiddenTagSuggestions) ORDER BY value COLLATE NOCASE;";
+        using var reader = command.ExecuteReader();
+        var result = new List<string>();
+        while (reader.Read()) result.Add(reader.GetString(0));
+        return result;
+    }
+
+    public void HideTagSuggestion(string tag)
+    {
+        if (string.IsNullOrWhiteSpace(tag)) return;
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "INSERT OR IGNORE INTO TodoTaskHiddenTagSuggestions (Tag) VALUES ($tag);";
+        command.Parameters.AddWithValue("$tag", tag.Trim());
+        command.ExecuteNonQuery();
     }
 
     public void SaveAll(IEnumerable<TodoTaskEntry> tasks)
@@ -163,8 +189,8 @@ public sealed class TodoTaskStore
             using var insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                INSERT INTO TodoTasks (Id, Title, Description, CreatedAtUtc, CompletedAtUtc, CreatedLocalDate, TaskNumber, ReminderIntervalMinutes, CategoryColor, LastReminderAtUtc, Urls, Attachments, PausedAtUtc, PauseReason, PausedBy, ChecklistJson)
-                VALUES ($id, $title, $description, $createdAt, $completedAt, $localDate, $taskNumber, $reminderInterval, $categoryColor, $lastReminderAt, $urls, $attachments, $pausedAt, $pauseReason, $pausedBy, $checklist);
+                INSERT INTO TodoTasks (Id, Title, Description, CreatedAtUtc, CompletedAtUtc, CreatedLocalDate, TaskNumber, ReminderIntervalMinutes, CategoryColor, LastReminderAtUtc, Urls, Attachments, PausedAtUtc, PauseReason, PausedBy, ChecklistJson, TagsJson)
+                VALUES ($id, $title, $description, $createdAt, $completedAt, $localDate, $taskNumber, $reminderInterval, $categoryColor, $lastReminderAt, $urls, $attachments, $pausedAt, $pauseReason, $pausedBy, $checklist, $tags);
                 """;
             insert.Parameters.AddWithValue("$id", task.Id);
             insert.Parameters.AddWithValue("$title", task.Title);
@@ -182,6 +208,7 @@ public sealed class TodoTaskStore
             insert.Parameters.AddWithValue("$pauseReason", task.PauseReason);
             insert.Parameters.AddWithValue("$pausedBy", task.PausedBy);
             insert.Parameters.AddWithValue("$checklist", System.Text.Json.JsonSerializer.Serialize(task.Checklist ?? []));
+            insert.Parameters.AddWithValue("$tags", System.Text.Json.JsonSerializer.Serialize(task.Tags ?? []));
             insert.ExecuteNonQuery();
             UpdateSequence(connection, transaction, localDate, taskNumber);
         }
