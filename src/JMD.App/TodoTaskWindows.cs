@@ -43,6 +43,22 @@ internal sealed class TodoTask
     public List<string> Tags { get; set; } = [];
 }
 
+internal static class TodoTaskTagPalette
+{
+    private static readonly Color[] Colors =
+    [
+        Color.FromRgb(112, 190, 255), Color.FromRgb(255, 159, 122), Color.FromRgb(194, 154, 255),
+        Color.FromRgb(117, 220, 168), Color.FromRgb(255, 211, 105), Color.FromRgb(255, 126, 171)
+    ];
+
+    public static Color ColorFor(string tag)
+    {
+        uint hash = 2166136261;
+        foreach (var character in tag.ToUpperInvariant()) hash = (hash ^ character) * 16777619;
+        return Colors[(int)(hash % (uint)Colors.Length)];
+    }
+}
+
 internal sealed class TodoTaskReportWindow : Window
 {
     private const string AllComputersFilter = "__all__";
@@ -449,9 +465,11 @@ internal sealed class TodoTaskEditWindow : Window
     private readonly TextBox _reminderInterval = new();
     private readonly TextBox _urls = new();
     private readonly TextBox _attachments = new();
-    private readonly TextBox _tags = new();
-    private readonly WrapPanel _tagSuggestions = new();
+    private readonly WrapPanel _tagOptions = new();
     private readonly Action<string>? _hideTagSuggestion;
+    private readonly List<string> _selectedTags = [];
+    private readonly List<string> _availableTags = [];
+    private TextBox? _newTagInput;
     private readonly StackPanel _checklistPanel = new();
     private readonly ComboBox? _destinationPicker;
     private readonly List<(TextBox Title, TextBox Weight, bool Completed)> _checklistRows = [];
@@ -464,8 +482,7 @@ internal sealed class TodoTaskEditWindow : Window
     public string CategoryColor => _categoryColor;
     public string Urls => _urls.Text.Trim();
     public string Attachments => _attachments.Text.Trim();
-    public IReadOnlyList<string> Tags => _tags.Text.Split([',', ';', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-        .Distinct(StringComparer.OrdinalIgnoreCase).Take(20).ToArray();
+    public IReadOnlyList<string> Tags => _selectedTags.ToArray();
     public IReadOnlyList<TodoTaskChecklistEntry> Checklist => _checklistRows
         .Where(row => !string.IsNullOrWhiteSpace(row.Title.Text))
         .Select(row => new TodoTaskChecklistEntry(row.Title.Text.Trim(),
@@ -479,7 +496,7 @@ internal sealed class TodoTaskEditWindow : Window
     {
         _hideTagSuggestion = hideTagSuggestion;
         Title = task is null ? "Nova tarefa" : "Editar tarefa";
-        Width = 440; SizeToContent = SizeToContent.Height; WindowStyle = WindowStyle.None;
+        Width = 410; SizeToContent = SizeToContent.Height; WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true;
         Background = new SolidColorBrush(Color.FromRgb(23, 25, 31)); WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var panel = new StackPanel { Margin = new Thickness(18) };
@@ -498,13 +515,14 @@ internal sealed class TodoTaskEditWindow : Window
         panel.Children.Add(Label("Título"));
         StyleBox(_title); _title.Text = task?.Title ?? ""; _title.Margin = new Thickness(0, 4, 0, 12); panel.Children.Add(_title);
         panel.Children.Add(Label("Descrição"));
-        StyleBox(_description); _description.AcceptsReturn = true; _description.TextWrapping = TextWrapping.Wrap; _description.Height = 112; _description.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-        _description.Text = task?.Description ?? initialDescription; _description.Margin = new Thickness(0, 4, 0, 14); panel.Children.Add(_description);
-        panel.Children.Add(Label("Tags (separe por vírgula)"));
-        StyleBox(_tags); _tags.Text = string.Join(", ", task?.Tags ?? []); _tags.Margin = new Thickness(0, 4, 0, 12); panel.Children.Add(_tags);
-        _tagSuggestions.Margin = new Thickness(0, 0, 0, 10);
-        foreach (var tag in suggestedTags ?? []) AddTagSuggestion(tag);
-        if (_tagSuggestions.Children.Count > 0) panel.Children.Add(_tagSuggestions);
+        StyleBox(_description); _description.AcceptsReturn = true; _description.TextWrapping = TextWrapping.Wrap; _description.Height = 100; _description.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
+        _description.Text = task?.Description ?? initialDescription; _description.Margin = new Thickness(0, 4, 0, 10); panel.Children.Add(_description);
+        panel.Children.Add(Label("Tags"));
+        _selectedTags.AddRange((task?.Tags ?? []).Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.OrdinalIgnoreCase));
+        _availableTags.AddRange((suggestedTags ?? []).Concat(_selectedTags).Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.OrdinalIgnoreCase));
+        _tagOptions.Margin = new Thickness(0, 5, 0, 10);
+        RenderTagOptions();
+        panel.Children.Add(_tagOptions);
         if (connectedPeers is { Count: > 0 })
         {
             panel.Children.Add(Label(task is null ? "Criar em" : "Mover para"));
@@ -629,18 +647,92 @@ internal sealed class TodoTaskEditWindow : Window
         _description.KeyDown += (_, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { e.Handled = true; save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); } };
     }
 
-    private void AddTagSuggestion(string tag)
+    private void RenderTagOptions()
     {
-        if (Tags.Contains(tag, StringComparer.OrdinalIgnoreCase)) return;
-        var row = new StackPanel { Orientation = Orientation.Horizontal };
-        var add = CreateButton(tag); add.Padding = new Thickness(7, 3, 7, 3); add.Height = 26;
-        add.Click += (_, _) => _tags.Text = string.Join(", ", Tags.Append(tag).Distinct(StringComparer.OrdinalIgnoreCase));
-        var hide = CreateButton("×"); hide.Padding = new Thickness(4, 2, 4, 2); hide.Height = 26; hide.ToolTip = $"Remover {tag} das sugestões";
-        hide.Click += (_, _) => _hideTagSuggestion?.Invoke(tag);
-        row.Children.Add(add); row.Children.Add(hide);
-        var chip = new Border { Child = row, Margin = new Thickness(0, 0, 5, 4) };
-        hide.Click += (_, _) => _tagSuggestions.Children.Remove(chip);
-        _tagSuggestions.Children.Add(chip);
+        _tagOptions.Children.Clear();
+        foreach (var tag in _availableTags.ToArray())
+        {
+            var color = TodoTaskTagPalette.ColorFor(tag);
+            var selected = _selectedTags.Contains(tag, StringComparer.OrdinalIgnoreCase);
+            var row = new StackPanel { Orientation = Orientation.Horizontal };
+            var select = new Button
+            {
+                Content = tag, Padding = new Thickness(9, 4, 9, 4), Background = selected
+                    ? new SolidColorBrush(Color.FromArgb(70, color.R, color.G, color.B))
+                    : new SolidColorBrush(Color.FromRgb(36, 39, 48)),
+                Foreground = new SolidColorBrush(selected ? color : Color.FromRgb(190, 194, 204)),
+                BorderThickness = new Thickness(0), FontSize = 11, Cursor = System.Windows.Input.Cursors.Hand
+            };
+            select.Click += (_, _) =>
+            {
+                if (!_selectedTags.Remove(tag)) _selectedTags.Add(tag);
+                RenderTagOptions();
+            };
+            var remove = new Button
+            {
+                Content = "×", Padding = new Thickness(5, 3, 5, 3), Background = Brushes.Transparent,
+                Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), BorderThickness = new Thickness(0),
+                FontSize = 11, Cursor = System.Windows.Input.Cursors.Hand, ToolTip = $"Remover {tag} das sugestões"
+            };
+            remove.Click += (_, _) =>
+            {
+                _availableTags.RemoveAll(existing => string.Equals(existing, tag, StringComparison.OrdinalIgnoreCase));
+                _hideTagSuggestion?.Invoke(tag);
+                RenderTagOptions();
+            };
+            row.Children.Add(select);
+            row.Children.Add(remove);
+            _tagOptions.Children.Add(new Border
+            {
+                Child = row, CornerRadius = new CornerRadius(12),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(170, color.R, color.G, color.B)),
+                BorderThickness = new Thickness(1), Background = new SolidColorBrush(Color.FromRgb(36, 39, 48)),
+                Margin = new Thickness(0, 0, 6, 5), ClipToBounds = true
+            });
+        }
+
+        if (_newTagInput is null)
+        {
+            var add = new Button
+            {
+                Content = "+ Nova tag", Padding = new Thickness(10, 5, 10, 5),
+                Background = new SolidColorBrush(Color.FromRgb(36, 39, 48)),
+                Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(75, 85, 66)), BorderThickness = new Thickness(1),
+                FontSize = 11, Cursor = System.Windows.Input.Cursors.Hand
+            };
+            add.Click += (_, _) =>
+            {
+                _newTagInput = new TextBox { Width = 115, Height = 28, Padding = new Thickness(7, 3, 7, 3),
+                    Background = new SolidColorBrush(Color.FromRgb(36, 39, 48)), Foreground = Brushes.White,
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(75, 85, 66)), FontSize = 11,
+                    ToolTip = "Digite o nome da tag e pressione Enter" };
+                _newTagInput.KeyDown += (_, e) =>
+                {
+                    if (e.Key == Key.Enter) { e.Handled = true; AddNewTag(); }
+                    else if (e.Key == Key.Escape) { _newTagInput = null; RenderTagOptions(); }
+                };
+                RenderTagOptions();
+                _newTagInput?.Focus();
+            };
+            _tagOptions.Children.Add(new Border { Child = add, CornerRadius = new CornerRadius(12), ClipToBounds = true, Margin = new Thickness(0, 0, 6, 5) });
+        }
+        else
+        {
+            _tagOptions.Children.Add(new Border { Child = _newTagInput, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 6, 5) });
+        }
+    }
+
+    private void AddNewTag()
+    {
+        var tag = _newTagInput?.Text.Trim();
+        if (string.IsNullOrWhiteSpace(tag) || tag.Length > 40 || tag.Contains(',') || tag.Contains(';') || tag.Contains('\n')) return;
+        var existing = _availableTags.FirstOrDefault(candidate => string.Equals(candidate, tag, StringComparison.OrdinalIgnoreCase));
+        tag = existing ?? tag;
+        if (!_selectedTags.Contains(tag, StringComparer.OrdinalIgnoreCase) && _selectedTags.Count < 20) _selectedTags.Add(tag);
+        if (!_availableTags.Contains(tag, StringComparer.OrdinalIgnoreCase)) _availableTags.Add(tag);
+        _newTagInput = null;
+        RenderTagOptions();
     }
 
     public IReadOnlyList<string> AppendCapturedContent(TodoTaskClipboardCapture capture)
@@ -1338,7 +1430,7 @@ internal sealed class TodoTaskPanelWindow : Window
                 var tagsRow = new WrapPanel { Margin = new Thickness(0, 4, 0, 2) };
                 foreach (var tag in task.Tags)
                 {
-                    var color = TagColor(tag);
+                    var color = TodoTaskTagPalette.ColorFor(tag);
                     tagsRow.Children.Add(new Border { Background = new SolidColorBrush(Color.FromArgb(45, color.R, color.G, color.B)), BorderBrush = new SolidColorBrush(Color.FromArgb(150, color.R, color.G, color.B)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(0, 0, 5, 4), Child = new TextBlock { Text = tag, Foreground = new SolidColorBrush(color), FontSize = 10 } });
                 }
                 body.Children.Add(tagsRow);
@@ -1400,14 +1492,6 @@ internal sealed class TodoTaskPanelWindow : Window
             }
         }
         if (entries.Count == 0 && !_loadingRemoteTasks) _list.Children.Add(new TextBlock { Text = _showHistory ? "Nenhuma tarefa concluída." : "Nenhuma tarefa em aberto.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 13, Margin = new Thickness(0, 10, 0, 0) });
-    }
-
-    private static Color TagColor(string tag)
-    {
-        var colors = new[] { Color.FromRgb(112, 190, 255), Color.FromRgb(255, 159, 122), Color.FromRgb(194, 154, 255), Color.FromRgb(117, 220, 168), Color.FromRgb(255, 211, 105), Color.FromRgb(255, 126, 171) };
-        uint hash = 2166136261;
-        foreach (var character in tag.ToUpperInvariant()) hash = (hash ^ character) * 16777619;
-        return colors[(int)(hash % (uint)colors.Length)];
     }
 
     public IReadOnlyList<DesktopPairedPeer> OnlineDesktopPeers => _onlinePeers.ToArray();
