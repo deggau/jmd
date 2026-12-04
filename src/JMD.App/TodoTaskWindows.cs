@@ -1358,11 +1358,6 @@ internal sealed class TodoTaskPanelWindow : Window
         };
         computerFilterRow.Children.Add(_computerFilter);
         filterRow.Children.Add(computerFilterRow);
-        _tagFilterContainer.Children.Add(new TextBlock
-        {
-            Text = "Filtrar por tags", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)),
-            FontSize = 10, Margin = new Thickness(0, 0, 0, 3)
-        });
         _tagFilterContainer.Children.Add(new ScrollViewer
         {
             MaxHeight = 58, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
@@ -1544,21 +1539,42 @@ internal sealed class TodoTaskPanelWindow : Window
         if (string.Equals(key, _tagFilterOptionsKey, StringComparison.Ordinal)) return;
         _tagFilterOptionsKey = key;
         _selectedTagFilters.RemoveWhere(selected => !availableTags.Contains(selected, StringComparer.OrdinalIgnoreCase));
-        _tagFilterOptions.Children.Clear();
         _tagFilterContainer.Visibility = availableTags.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var tag in availableTags)
+        RenderTagFilterOptions(availableTags);
+    }
+
+    private void RenderTagFilterOptions(IEnumerable<string> tags)
+    {
+        _tagFilterOptions.Children.Clear();
+        foreach (var tag in tags)
         {
             var color = TodoTaskTagPalette.ColorFor(tag);
-            var option = new System.Windows.Controls.CheckBox
+            var selected = _selectedTagFilters.Contains(tag);
+            var option = new Button
             {
-                Content = tag, IsChecked = _selectedTagFilters.Contains(tag),
-                Foreground = new SolidColorBrush(color), FontSize = 10,
-                Margin = new Thickness(0, 0, 9, 3), VerticalContentAlignment = VerticalAlignment.Center,
+                Content = tag, Foreground = Brushes.Black, FontSize = 10,
+                Padding = new Thickness(9, 4, 9, 4), Margin = new Thickness(0, 0, 6, 5),
+                Background = new SolidColorBrush(selected
+                    ? Color.FromRgb((byte)Math.Min(255, color.R + 28), (byte)Math.Min(255, color.G + 28), (byte)Math.Min(255, color.B + 28))
+                    : Color.FromArgb(190, color.R, color.G, color.B)),
+                BorderBrush = new SolidColorBrush(selected ? Color.FromRgb(255, 255, 255) : Color.FromArgb(210, color.R, color.G, color.B)),
+                BorderThickness = new Thickness(selected ? 2 : 1),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Cursor = System.Windows.Input.Cursors.Hand,
+                FocusVisualStyle = null,
                 ToolTip = $"Filtrar tarefas pela tag {tag}"
             };
-            option.Checked += (_, _) => { _selectedTagFilters.Add(tag); Refresh(); };
-            option.Unchecked += (_, _) => { _selectedTagFilters.Remove(tag); Refresh(); };
-            _tagFilterOptions.Children.Add(option);
+            option.Click += (_, _) =>
+            {
+                if (!_selectedTagFilters.Add(tag)) _selectedTagFilters.Remove(tag);
+                Refresh();
+                RenderTagFilterOptions(tags);
+            };
+            _tagFilterOptions.Children.Add(new Border
+            {
+                Child = option, CornerRadius = new CornerRadius(12),
+                Margin = new Thickness(0, 0, 6, 5), ClipToBounds = true
+            });
         }
     }
 
