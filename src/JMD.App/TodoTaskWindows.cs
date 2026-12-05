@@ -1536,9 +1536,11 @@ internal sealed class TodoTaskPanelWindow : Window
         var availableTags = tags.Where(tag => !string.IsNullOrWhiteSpace(tag))
             .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(tag => tag, StringComparer.CurrentCultureIgnoreCase).ToArray();
         var key = string.Join("\u001f", availableTags);
-        if (string.Equals(key, _tagFilterOptionsKey, StringComparison.Ordinal)) return;
-        _tagFilterOptionsKey = key;
-        _selectedTagFilters.RemoveWhere(selected => !availableTags.Contains(selected, StringComparer.OrdinalIgnoreCase));
+        if (!string.Equals(key, _tagFilterOptionsKey, StringComparison.Ordinal))
+        {
+            _tagFilterOptionsKey = key;
+            _selectedTagFilters.RemoveWhere(selected => !availableTags.Contains(selected, StringComparer.OrdinalIgnoreCase));
+        }
         _tagFilterContainer.Visibility = availableTags.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         RenderTagFilterOptions(availableTags);
     }

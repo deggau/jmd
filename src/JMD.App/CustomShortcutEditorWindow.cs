@@ -267,7 +267,7 @@ internal sealed class CustomShortcutEditorWindow : Window
         workflowHeading.Children.Add(new TextBlock { Text = "Etapas do workflow", Foreground = Brushes.White, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         form.Children.Add(workflowHeading);
         form.Children.Add(_testStatus);
-        form.Children.Add(new TextBlock { Text = "As etapas são executadas na ordem abaixo. Use Solicitar valor para pedir um dado ao iniciar, Definir variável para montar um texto com {{variaveis}}, e depois Copiar texto ou Copiar hiperlink para a área de transferência.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 8) });
+        form.Children.Add(new TextBlock { Text = "As etapas são executadas na ordem abaixo. Use Solicitar valor para pedir um dado ao iniciar, Definir variável para montar um texto com {{variaveis}}, Copiar texto ou Copiar hiperlink e Colar área de transferência.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 8) });
         var availableVariables = variableNames?.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray() ?? [];
         form.Children.Add(new TextBlock { Text = availableVariables.Length == 0
                 ? "Também pode usar {{nome}} para valores de frases de voz ou variáveis globais. Variáveis definidas em etapas anteriores ficam disponíveis nas etapas seguintes."
@@ -333,14 +333,14 @@ internal sealed class CustomShortcutEditorWindow : Window
             {
                 "Abrir programa", "Abrir URL", "Pressionar tecla", "Digitar texto", "Aguardar", "Focar campo ou botão",
                 "Aguardar janela", "Aguardar controle", "Se controle corresponder", "Clique na janela", "Reposicionar janela", "Falar texto em voz alta",
-                "Solicitar valor", "Definir variável", "Copiar texto", "Copiar hiperlink"
+                "Solicitar valor", "Definir variável", "Copiar texto", "Copiar hiperlink", "Colar área de transferência"
             } };
             type.SelectedIndex = step.Action switch
             {
                 "Open" => WorkflowLaunchTargetPolicy.IsUrlTarget(step.Value) ? 1 : 0,
                 "OpenProgram" => 0, "OpenUrl" => 1, "Key" => 2, "Type" => 3, "Wait" => 4, "Focus" => 5,
                 "WaitWindow" => 6, "WaitControl" => 7, "IfControl" => 8, "Click" => 9, "PositionWindow" => 10, "Speak" => 11,
-                "PromptVariable" => 12, "SetVariable" => 13, "CopyText" => 14, "CopyHyperlink" => 15, _ => 3
+                "PromptVariable" => 12, "SetVariable" => 13, "CopyText" => 14, "CopyHyperlink" => 15, "PasteClipboard" => 16, _ => 3
             };
             body.Children.Add(type);
             var value = CreateBox(step.Action is "Type" or "Speak" ? 68 : 36, multiline: step.Action is "Type" or "Speak");
@@ -429,6 +429,8 @@ internal sealed class CustomShortcutEditorWindow : Window
             body.Children.Add(delay);
             void UpdateKind()
             {
+                valueLabel.Visibility = Visibility.Visible;
+                value.Visibility = Visibility.Visible;
                 switch (type.SelectedIndex)
                 {
                     case 0:
@@ -525,6 +527,13 @@ internal sealed class CustomShortcutEditorWindow : Window
                         value.Height = 50; value.AcceptsReturn = false; value.TextWrapping = TextWrapping.Wrap;
                         delayLabel.Text = "";
                         break;
+                    case 16:
+                        valueLabel.Text = "";
+                        value.ToolTip = "Cola o conteúdo atual da área de transferência na janela ativa.";
+                        valueLabel.Visibility = Visibility.Collapsed;
+                        value.Visibility = Visibility.Collapsed;
+                        delayLabel.Text = "";
+                        break;
                     default:
                         valueLabel.Text = "Título da janela ou process:nome-do-processo (vazio = janela ativa)";
                         value.ToolTip = "Move e centraliza a janela no monitor selecionado, mantendo seu tamanho.";
@@ -534,14 +543,14 @@ internal sealed class CustomShortcutEditorWindow : Window
                 }
                 delayLabel.Visibility = type.SelectedIndex == 4 ? Visibility.Collapsed : Visibility.Visible;
                 delay.Visibility = type.SelectedIndex == 4 ? Visibility.Collapsed : Visibility.Visible;
-                if (type.SelectedIndex is 12 or 13 or 14 or 15) { delayLabel.Visibility = Visibility.Collapsed; delay.Visibility = Visibility.Collapsed; }
+                if (type.SelectedIndex is 12 or 13 or 14 or 15 or 16) { delayLabel.Visibility = Visibility.Collapsed; delay.Visibility = Visibility.Collapsed; }
                 variablePanel.Visibility = type.SelectedIndex is 12 or 13 ? Visibility.Visible : Visibility.Collapsed;
                 displayTextPanel.Visibility = type.SelectedIndex == 15 ? Visibility.Visible : Visibility.Collapsed;
                 repeatPanel.Visibility = type.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
                 timeoutPanel.Visibility = type.SelectedIndex is 6 or 7 ? Visibility.Visible : Visibility.Collapsed;
                 monitorPanel.Visibility = type.SelectedIndex is 0 or 1 or 10 ? Visibility.Visible : Visibility.Collapsed;
                 chromeProfilePanel.Visibility = type.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-                if (type.SelectedIndex is 12 or 13 or 14 or 15) chromeProfilePanel.Visibility = Visibility.Collapsed;
+                if (type.SelectedIndex is 12 or 13 or 14 or 15 or 16) chromeProfilePanel.Visibility = Visibility.Collapsed;
                 conditionPanel.Visibility = type.SelectedIndex == 8 ? Visibility.Visible : Visibility.Collapsed;
                 skipPanel.Visibility = type.SelectedIndex == 8 ? Visibility.Visible : Visibility.Collapsed;
                 mousePanel.Visibility = type.SelectedIndex == 9 ? Visibility.Visible : Visibility.Collapsed;
@@ -589,7 +598,7 @@ internal sealed class CustomShortcutEditorWindow : Window
                 {
                     0 => "OpenProgram", 1 => "OpenUrl", 2 => "Key", 3 => "Type", 4 => "Wait", 5 => "Focus",
                     6 => "WaitWindow", 7 => "WaitControl", 8 => "IfControl", 9 => "Click", 10 => "PositionWindow", 11 => "Speak",
-                    12 => "PromptVariable", 13 => "SetVariable", 14 => "CopyText", 15 => "CopyHyperlink", _ => "Type"
+                    12 => "PromptVariable", 13 => "SetVariable", 14 => "CopyText", 15 => "CopyHyperlink", 16 => "PasteClipboard", _ => "Type"
                 };
             if (step.ValueBox is not null) step.Value = step.ValueBox.Text;
             if (step.VariableNameBox is not null) step.VariableName = step.VariableNameBox.Text.Trim();

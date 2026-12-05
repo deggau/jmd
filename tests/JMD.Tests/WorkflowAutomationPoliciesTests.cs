@@ -24,6 +24,7 @@ public sealed class WorkflowAutomationPoliciesTests
     [InlineData("SetVariable")]
     [InlineData("CopyText")]
     [InlineData("CopyHyperlink")]
+    [InlineData("PasteClipboard")]
     public void Workflow_step_action_policy_preserves_old_actions_and_accepts_new_actions(string action)
         => Assert.True(WorkflowStepActionPolicy.IsSupported(action));
 

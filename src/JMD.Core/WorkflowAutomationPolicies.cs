@@ -58,7 +58,7 @@ public static class WorkflowStepActionPolicy
     private static readonly HashSet<string> SupportedActions = new(StringComparer.Ordinal)
     {
         "Open", "OpenProgram", "OpenUrl", "Key", "Type", "Wait", "Focus", "WaitWindow", "WaitControl", "IfControl", "Click", "PositionWindow", "Speak",
-        "PromptVariable", "SetVariable", "CopyText", "CopyHyperlink"
+        "PromptVariable", "SetVariable", "CopyText", "CopyHyperlink", "PasteClipboard"
     };
 
     public static bool IsSupported(string? action) => action is not null && SupportedActions.Contains(action);

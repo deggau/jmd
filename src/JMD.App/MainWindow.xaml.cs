@@ -2041,7 +2041,7 @@ public partial class MainWindow : Window
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
 
             var firstLaunch = true;
-            var hasTypingOrKeys = steps.Any(step => step.Action is "Key" or "Type" or "Focus" or "Click" or "WaitControl" or "IfControl");
+            var hasTypingOrKeys = steps.Any(step => step.Action is "Key" or "Type" or "Focus" or "Click" or "WaitControl" or "IfControl" or "PasteClipboard");
             var hasOpenStep = steps.Any(step => IsWorkflowLaunchAction(step.Action));
             if (hasTypingOrKeys && !hasOpenStep && _previousWindow == IntPtr.Zero)
                 throw new InvalidOperationException("Não foi possível identificar a janela que deve receber o texto.");
@@ -2065,6 +2065,7 @@ public partial class MainWindow : Window
                     "SetVariable" => "Definir variável",
                     "CopyText" => "Copiar texto",
                     "CopyHyperlink" => "Copiar hiperlink",
+                    "PasteClipboard" => "Colar área de transferência",
                     "Key" => "Pressionar tecla",
                     "Type" => "Digitar texto",
                     "Focus" => "Focar controle",
@@ -2101,6 +2102,11 @@ public partial class MainWindow : Window
                         var htmlLink = $"<a href=\"{System.Net.WebUtility.HtmlEncode(hyperlinkUri.AbsoluteUri)}\">{System.Net.WebUtility.HtmlEncode(hyperlinkLabel)}</a>";
                         clipboardData.SetData(System.Windows.DataFormats.Html, SnippetEditorWindow.BuildClipboardHtml(htmlLink));
                         System.Windows.Clipboard.SetDataObject(clipboardData, true);
+                        break;
+                    case "PasteClipboard":
+                        if (activeWorkflowWindow != IntPtr.Zero) WorkflowWindowAutomation.Activate(activeWorkflowWindow);
+                        if (!_keyboard.SendPaste())
+                            throw new InvalidOperationException("Não foi possível colar o conteúdo da área de transferência.");
                         break;
                     case "Open":
                     case "OpenProgram":
