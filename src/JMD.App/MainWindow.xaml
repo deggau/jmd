@@ -644,6 +644,16 @@
                 </StackPanel>
               </StackPanel>
             </Border>
+            <TextBlock Text="Tarefas" Foreground="White" FontSize="16" FontWeight="SemiBold" Margin="0,18,0,10" />
+            <Border Background="#FF22252D" BorderBrush="#FF31343D" BorderThickness="1" CornerRadius="10" Padding="14">
+              <StackPanel>
+                <CheckBox x:Name="TodoTaskSolutionDescriptionToggle" Content="Permitir descrição da solução nas tarefas"
+                          Style="{StaticResource CompactToggleCheckBoxStyle}" FontSize="13" FontWeight="SemiBold"
+                          Checked="TodoTaskSolutionDescriptionToggle_Changed" Unchecked="TodoTaskSolutionDescriptionToggle_Changed" />
+                <TextBlock Text="Ao concluir uma tarefa pelo checklist ou pelo botão de relatório, você poderá registrar brevemente o que foi feito."
+                           Foreground="#FF969BA7" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0" />
+              </StackPanel>
+            </Border>
             <TextBlock Text="Sons de sinalização" Foreground="White" FontSize="16" FontWeight="SemiBold" Margin="0,18,0,10" />
             <Border Background="#FF22252D" BorderBrush="#FF31343D" BorderThickness="1" CornerRadius="10" Padding="14">
               <StackPanel>

@@ -360,6 +360,7 @@ internal sealed class UserSettings
     public bool UseJmdNotifications { get; set; }
     public bool NotificationScheduleEnabled { get; set; } = true;
     public bool NotifyRemoteTodoTasks { get; set; }
+    public bool AllowTodoTaskSolutionDescription { get; set; }
     public bool AutomaticBackupsEnabled { get; set; }
     public string BackupDirectory { get; set; } = string.Empty;
     public int BackupIntervalDays { get; set; } = 1;

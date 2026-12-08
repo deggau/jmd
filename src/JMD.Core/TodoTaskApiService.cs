@@ -14,9 +14,11 @@ public sealed record TodoTaskApiTaskInput(
     DateTimeOffset? PausedAt = null,
     string PauseReason = "",
     string PausedBy = "",
-    IReadOnlyList<string>? Tags = null);
+    IReadOnlyList<string>? Tags = null,
+    string? SolutionDescription = null);
 
-public sealed record TodoTaskApiChecklistCompletion(bool IsCompleted);
+public sealed record TodoTaskApiChecklistCompletion(bool IsCompleted, string? SolutionDescription = null);
+public sealed record TodoTaskApiTaskCompletion(string? SolutionDescription = null);
 public sealed record TodoTaskApiPauseInput(string Reason = "", string Responsible = "");
 public sealed record TodoTaskApiPage<T>(IReadOnlyList<T> Items, int TotalCount, int Page, int PageSize);
 
@@ -65,7 +67,8 @@ public sealed class TodoTaskApiService
                 PausedAt = input.PausedAt,
                 PauseReason = input.PauseReason,
                 PausedBy = input.PausedBy,
-                Tags = NormalizeTags(input.Tags)
+                Tags = NormalizeTags(input.Tags),
+                SolutionDescription = input.SolutionDescription ?? string.Empty
             };
             _tasks.SaveAll(_tasks.GetAll().Select(existing => existing.Id == task.Id ? task : existing));
             Record("criada", task, string.Empty, TaskSummary("Tarefa criada", task), source, deviceName);
@@ -101,7 +104,8 @@ public sealed class TodoTaskApiService
                 PausedAt = input.PausedAt,
                 PauseReason = input.PauseReason,
                 PausedBy = input.PausedBy,
-                Checklist = input.Checklist?.ToList() ?? [], Tags = NormalizeTags(input.Tags)
+                Checklist = input.Checklist?.ToList() ?? [], Tags = NormalizeTags(input.Tags),
+                SolutionDescription = input.SolutionDescription ?? string.Empty
             };
             tasks.Add(imported);
             _tasks.SaveAll(tasks.Where(task => task.Id != allocated.Id));
@@ -127,7 +131,8 @@ public sealed class TodoTaskApiService
                 LastReminderAt = input.ReminderIntervalMinutes is null ? null
                     : previous.ReminderIntervalMinutes != input.ReminderIntervalMinutes ? _now() : previous.LastReminderAt,
                 CategoryColor = input.CategoryColor, Urls = input.Urls, Attachments = input.Attachments,
-                Checklist = input.Checklist?.ToList() ?? [], Tags = input.Tags is null ? previous.Tags : NormalizeTags(input.Tags)
+                Checklist = input.Checklist?.ToList() ?? [], Tags = input.Tags is null ? previous.Tags : NormalizeTags(input.Tags),
+                SolutionDescription = input.SolutionDescription ?? previous.SolutionDescription
             };
             if (EditableFieldsEqual(previous, updated)) return previous;
             tasks[index] = updated;
@@ -163,7 +168,7 @@ public sealed class TodoTaskApiService
         }
     }
 
-    public TodoTaskEntry? SetChecklistStep(string taskId, int index, bool isCompleted, string source = "APP", string? deviceName = null)
+    public TodoTaskEntry? SetChecklistStep(string taskId, int index, bool isCompleted, string source = "APP", string? deviceName = null, string? solutionDescription = null)
     {
         lock (_sync)
         {
@@ -190,7 +195,7 @@ public sealed class TodoTaskApiService
                     updated = updated with { PausedAt = null, PauseReason = string.Empty, PausedBy = string.Empty };
                     tasks[taskIndex] = updated;
                 }
-                updated = updated with { CompletedAt = _now() };
+                updated = updated with { CompletedAt = _now(), SolutionDescription = solutionDescription ?? string.Empty };
                 tasks[taskIndex] = updated;
                 historyEvents.Add(("concluída", updated, TaskSummary("Tarefa concluída", updated)));
             }
@@ -201,7 +206,7 @@ public sealed class TodoTaskApiService
         }
     }
 
-    public TodoTaskEntry? SetCompleted(string taskId, bool completed, string source = "APP", string? deviceName = null)
+    public TodoTaskEntry? SetCompleted(string taskId, bool completed, string source = "APP", string? deviceName = null, string? solutionDescription = null)
     {
         lock (_sync)
         {
@@ -215,7 +220,7 @@ public sealed class TodoTaskApiService
                 Record("destravada", task, string.Empty, $"Tarefa destravada: {task.Title}", source, deviceName);
                 task = task with { PausedAt = null, PauseReason = string.Empty, PausedBy = string.Empty };
             }
-            task = task with { CompletedAt = completed ? _now() : null };
+            task = task with { CompletedAt = completed ? _now() : null, SolutionDescription = completed ? solutionDescription ?? string.Empty : task.SolutionDescription };
             tasks[index] = task;
             _tasks.SaveAll(tasks);
             Record(completed ? "concluída" : "reaberta", task, string.Empty,
@@ -301,7 +306,8 @@ public sealed class TodoTaskApiService
     }
 
     private static string TaskSummary(string prefix, TodoTaskEntry task)
-        => $"{prefix}: {task.Title}" + (string.IsNullOrWhiteSpace(task.Description) ? string.Empty : $" — {task.Description}");
+        => $"{prefix}: {task.Title}" + (string.IsNullOrWhiteSpace(task.Description) ? string.Empty : $" — {task.Description}")
+            + (string.IsNullOrWhiteSpace(task.SolutionDescription) ? string.Empty : $" · Solução: {task.SolutionDescription}");
 
     private static bool EditableFieldsEqual(TodoTaskEntry left, TodoTaskEntry right)
         => left.Title == right.Title && left.Description == right.Description &&

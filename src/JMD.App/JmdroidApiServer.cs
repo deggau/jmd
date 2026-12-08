@@ -1450,7 +1450,7 @@ internal sealed class JmdroidApiServer : IAsyncDisposable
             }
             try
             {
-                var task = _todoTaskApi.SetChecklistStep(taskId, Convert.ToInt32(context.Request.RouteValues["index"]), body.IsCompleted, "JMDroid", device.Name);
+                var task = _todoTaskApi.SetChecklistStep(taskId, Convert.ToInt32(context.Request.RouteValues["index"]), body.IsCompleted, "JMDroid", device.Name, body.SolutionDescription);
                 if (task is null) await WriteErrorAsync(context, StatusCodes.Status404NotFound, "task_not_found", "Tarefa inexistente.");
                 else await context.Response.WriteAsJsonAsync(task, JsonOptions, context.RequestAborted);
             }
@@ -1465,7 +1465,8 @@ internal sealed class JmdroidApiServer : IAsyncDisposable
             var device = await AuthorizeTaskApiAsync(context);
             if (device is null) return;
             var taskId = Convert.ToString(context.Request.RouteValues["taskId"]);
-            var task = taskId is null ? null : _todoTaskApi.SetCompleted(taskId, completed, "JMDroid", device.Name);
+            var body = completed ? await ReadJsonBodyAsync<TodoTaskApiTaskCompletion>(context) : new TodoTaskApiTaskCompletion();
+            var task = taskId is null ? null : _todoTaskApi.SetCompleted(taskId, completed, "JMDroid", device.Name, body?.SolutionDescription);
             if (task is null) await WriteErrorAsync(context, StatusCodes.Status404NotFound, "task_not_found", "Tarefa inexistente.");
             else await context.Response.WriteAsJsonAsync(task, JsonOptions, context.RequestAborted);
         }

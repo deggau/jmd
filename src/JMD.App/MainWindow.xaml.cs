@@ -104,6 +104,7 @@ public partial class MainWindow : Window
     private bool _updatingCaptureExclusionToggle;
     private bool _usesRoundedWindowRegion;
     private bool _loadingAdvancedNotificationToggle;
+    private bool _loadingTodoTaskSolutionSetting;
     private bool _loadingNotificationSchedule;
     private bool _loadingAdvancedSoundSettings;
     private bool _showingDialog;
@@ -227,6 +228,9 @@ public partial class MainWindow : Window
         _loadingAdvancedNotificationToggle = true;
         AdvancedNotificationsToggle.IsChecked = _settings.UseJmdNotifications;
         _loadingAdvancedNotificationToggle = false;
+        _loadingTodoTaskSolutionSetting = true;
+        TodoTaskSolutionDescriptionToggle.IsChecked = _settings.AllowTodoTaskSolutionDescription;
+        _loadingTodoTaskSolutionSetting = false;
         _loadingNotificationSchedule = true;
         NotificationScheduleToggle.IsChecked = _settings.NotificationScheduleEnabled;
         RemoteTaskNotificationsToggle.IsChecked = _settings.NotifyRemoteTodoTasks;
@@ -2848,7 +2852,7 @@ public partial class MainWindow : Window
 
     private void ShowTodoTaskPanel()
     {
-        _todoTaskPanel ??= new TodoTaskPanelWindow(_todoTasks, CompleteTodoTask, EditTodoTask, DeleteTodoTask,
+        _todoTaskPanel ??= new TodoTaskPanelWindow(_todoTasks, (task, peerId) => CompleteTodoTask(task, peerId), CompleteTodoTaskWithSolution, EditTodoTask, DeleteTodoTask,
             ReopenTodoTask, PauseTodoTask, UnpauseTodoTask, ToggleTodoTaskChecklist,
             async () => { await CreateTodoTaskAsync(); }, ShowTodoTaskReport, UndoTodoTaskActions, LoadBusinessmapTasksAsync,
             _settings.Businessmap.Enabled, _settings, _settingsStore);
@@ -3101,7 +3105,8 @@ public partial class MainWindow : Window
 
     private static TodoTaskApiTaskInput ToTodoTaskApiInput(TodoTask task, TodoTaskEditWindow dialog)
         => new(dialog.TaskTitle, dialog.Description, dialog.ReminderIntervalMinutes, dialog.CategoryColor, dialog.Urls, string.Empty,
-            dialog.Checklist, task.CreatedAt, task.CompletedAt, task.LastReminderAt, task.PausedAt, task.PauseReason, task.PausedBy);
+            dialog.Checklist, task.CreatedAt, task.CompletedAt, task.LastReminderAt, task.PausedAt, task.PauseReason, task.PausedBy,
+            task.Tags, task.SolutionDescription);
 
     private void _discoveryStatusForTaskTransfer(string computerName, string taskTitle)
     {
@@ -3117,9 +3122,19 @@ public partial class MainWindow : Window
     private async void ToggleTodoTaskChecklist(TodoTask task, int index, string? ownerPeerId = null)
     {
         if (index < 0 || index >= task.Checklist.Count) return;
+        var proposedChecklist = task.Checklist.Select((entry, entryIndex) => entryIndex == index
+            ? entry with { IsCompleted = !entry.IsCompleted } : entry).ToList();
+        var willComplete = task.CompletedAt is null && TodoTaskChecklistWeightPolicy.IsComplete(proposedChecklist);
+        string? solutionDescription = null;
+        if (willComplete && _settings.AllowTodoTaskSolutionDescription)
+        {
+            var solutionDialog = new TodoTaskSolutionWindow($"{TodoTaskDisplay.Reference(task)} {task.Title}");
+            if (!ShowTodoTaskDialog(solutionDialog)) return;
+            solutionDescription = solutionDialog.SolutionDescription;
+        }
         if (ownerPeerId is not null)
         {
-            await UpdateRemoteTaskAsync(ownerPeerId, task, async (peer, api) => await api.SetChecklistStepAsync(peer, task.Id, index, !task.Checklist[index].IsCompleted));
+            await UpdateRemoteTaskAsync(ownerPeerId, task, async (peer, api) => await api.SetChecklistStepAsync(peer, task.Id, index, !task.Checklist[index].IsCompleted, solutionDescription));
             if (!task.Checklist[index].IsCompleted) ActivationSoundService.PlayTaskStepCompleted(_settings.TodoTaskStepCompletedSound);
             return;
         }
@@ -3129,7 +3144,7 @@ public partial class MainWindow : Window
             $"Item \"{task.Checklist[index].Title}\" {(task.Checklist[index].IsCompleted ? "concluído" : "reaberto")} na tarefa {TodoTaskDisplay.Reference(task)} {task.Title} — {completedPercent:0.#}% concluído");
         if (task.CompletedAt is null && TodoTaskChecklistWeightPolicy.IsComplete(task.Checklist))
         {
-            CompleteTodoTask(task);
+            CompleteTodoTask(task, solutionDescription: solutionDescription);
             return;
         }
         if (task.Checklist[index].IsCompleted)
@@ -3138,15 +3153,24 @@ public partial class MainWindow : Window
         _todoTaskPanel?.Refresh();
     }
 
-    private async void CompleteTodoTask(TodoTask task, string? ownerPeerId = null)
+    private void CompleteTodoTaskWithSolution(TodoTask task, string? ownerPeerId = null)
     {
-        if (ownerPeerId is not null) { await UpdateRemoteTaskAsync(ownerPeerId, task, (peer, api) => api.SetTaskStateAsync(peer, task.Id, "complete")); return; }
+        var dialog = new TodoTaskSolutionWindow($"{TodoTaskDisplay.Reference(task)} {task.Title}");
+        if (!ShowTodoTaskDialog(dialog)) return;
+        CompleteTodoTask(task, ownerPeerId, dialog.SolutionDescription);
+    }
+
+    private async void CompleteTodoTask(TodoTask task, string? ownerPeerId = null, string? solutionDescription = null)
+    {
+        if (ownerPeerId is not null) { await UpdateRemoteTaskAsync(ownerPeerId, task, (peer, api) => api.SetTaskStateAsync(peer, task.Id, "complete", new TodoTaskApiTaskCompletion(solutionDescription))); return; }
         if (task.CompletedAt is not null) return;
         if (task.PausedAt is not null) UnpauseTodoTask(task);
         task.CompletedAt = DateTimeOffset.Now;
+        task.SolutionDescription = solutionDescription ?? string.Empty;
         ActivationSoundService.PlayTodoTaskCompleted(_settings.TodoTaskCompletedSound);
         SaveTodoTasks();
-        RecordTodoTaskChange("concluída", task, $"Tarefa concluída: {TodoTaskDisplay.Reference(task)} {task.Title}");
+        RecordTodoTaskChange("concluída", task, $"Tarefa concluída: {TodoTaskDisplay.Reference(task)} {task.Title}" +
+            (string.IsNullOrWhiteSpace(task.SolutionDescription) ? string.Empty : $" · Solução: {task.SolutionDescription}"));
         _todoTaskPanel?.Refresh();
     }
 
@@ -3371,13 +3395,13 @@ public partial class MainWindow : Window
     private static TodoTaskEntry ToTodoTaskEntry(TodoTask task)
         => new(task.Id, task.Title, task.Description, task.CreatedAt, task.CompletedAt, task.TaskNumber,
             task.ReminderIntervalMinutes, task.CategoryColor, task.LastReminderAt, task.Urls, task.Attachments,
-            task.PausedAt, task.PauseReason, task.PausedBy, task.Checklist, task.Tags);
+            task.PausedAt, task.PauseReason, task.PausedBy, task.Checklist, task.Tags, task.SolutionDescription);
 
     private static TodoTask FromTodoTaskEntry(TodoTaskEntry task)
         => new() { Id = task.Id, Title = task.Title, Description = task.Description, CreatedAt = task.CreatedAt, CompletedAt = task.CompletedAt,
             TaskNumber = task.TaskNumber, ReminderIntervalMinutes = task.ReminderIntervalMinutes, CategoryColor = task.CategoryColor,
             LastReminderAt = task.LastReminderAt, Urls = task.Urls, Attachments = task.Attachments, PausedAt = task.PausedAt,
-            PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [] };
+            PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [], SolutionDescription = task.SolutionDescription };
 
     private async Task TransformClipboardAsync(VoiceCommandInvocation? voiceCommand = null)
     {
@@ -6004,6 +6028,24 @@ public partial class MainWindow : Window
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             SetStatus($"Não foi possível salvar a preferência de notificação: {exception.Message}", false);
+        }
+    }
+
+    private void TodoTaskSolutionDescriptionToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loadingTodoTaskSolutionSetting) return;
+        _settings.AllowTodoTaskSolutionDescription = TodoTaskSolutionDescriptionToggle.IsChecked == true;
+        try
+        {
+            _settingsStore.Save(_settings);
+            SetStatus(_settings.AllowTodoTaskSolutionDescription
+                ? "Descrição da solução nas tarefas ativada."
+                : "Descrição da solução nas tarefas desativada.", true);
+            _todoTaskPanel?.Refresh();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            SetStatus($"Não foi possível salvar a preferência de descrição da solução: {exception.Message}", false);
         }
     }
 

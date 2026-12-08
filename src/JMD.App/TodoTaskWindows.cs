@@ -39,6 +39,7 @@ internal sealed class TodoTask
     public DateTimeOffset? PausedAt { get; set; }
     public string PauseReason { get; set; } = "";
     public string PausedBy { get; set; } = "";
+    public string SolutionDescription { get; set; } = "";
     public List<TodoTaskChecklistEntry> Checklist { get; set; } = [];
     public List<string> Tags { get; set; } = [];
 }
@@ -291,6 +292,8 @@ internal sealed class TodoTaskReportWindow : Window
     private static string GetExecutedActionLabel(ConversionHistoryEntry entry)
     {
         if (!entry.CommandName.StartsWith("Tarefa checklist", StringComparison.OrdinalIgnoreCase))
+            if (entry.AfterValue.Contains("Solução:", StringComparison.CurrentCultureIgnoreCase)) return entry.AfterValue.Trim();
+        if (!entry.CommandName.StartsWith("Tarefa checklist", StringComparison.OrdinalIgnoreCase))
             return "Tarefa concluída";
         return string.IsNullOrWhiteSpace(entry.AfterValue) ? "Etapa concluída" : entry.AfterValue.Trim();
     }
@@ -406,26 +409,27 @@ internal sealed class TodoTaskReportWindow : Window
             }
         };
 
-    private static Border ComputerBadge(TodoTaskReportComputer computer, ConversionHistoryEntry entry)
+    private static WrapPanel ComputerBadge(TodoTaskReportComputer computer, ConversionHistoryEntry entry)
     {
-        var content = new WrapPanel { Orientation = Orientation.Horizontal };
-        content.Children.Add(new TextBlock { Text = computer.Name, Foreground = new SolidColorBrush(computer.Color), FontSize = 9, VerticalAlignment = VerticalAlignment.Center });
-        foreach (var tag in GetTaskTags(computer, entry))
-            content.Children.Add(new Border
-            {
-                Background = new SolidColorBrush(Color.FromArgb(46, TodoTaskTagPalette.ColorFor(tag).R, TodoTaskTagPalette.ColorFor(tag).G, TodoTaskTagPalette.ColorFor(tag).B)),
-                BorderBrush = new SolidColorBrush(Color.FromArgb(110, TodoTaskTagPalette.ColorFor(tag).R, TodoTaskTagPalette.ColorFor(tag).G, TodoTaskTagPalette.ColorFor(tag).B)),
-                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(5, 0, 5, 0),
-                Margin = new Thickness(5, 0, 0, 0),
-                Child = new TextBlock { Text = tag, Foreground = new SolidColorBrush(TodoTaskTagPalette.ColorFor(tag)), FontSize = 8, VerticalAlignment = VerticalAlignment.Center }
-            });
-        return new Border
+        var badges = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 5) };
+        badges.Children.Add(new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(38, computer.Color.R, computer.Color.G, computer.Color.B)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(110, computer.Color.R, computer.Color.G, computer.Color.B)),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 1, 6, 1),
-            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 5), Child = content
-        };
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 5, 3),
+            Child = new TextBlock { Text = computer.Name, Foreground = new SolidColorBrush(computer.Color), FontSize = 9, VerticalAlignment = VerticalAlignment.Center }
+        });
+        foreach (var tag in GetTaskTags(computer, entry))
+            badges.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(46, TodoTaskTagPalette.ColorFor(tag).R, TodoTaskTagPalette.ColorFor(tag).G, TodoTaskTagPalette.ColorFor(tag).B)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(110, TodoTaskTagPalette.ColorFor(tag).R, TodoTaskTagPalette.ColorFor(tag).G, TodoTaskTagPalette.ColorFor(tag).B)),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(5, 0, 5, 0),
+                Margin = new Thickness(0, 0, 5, 3),
+                Child = new TextBlock { Text = tag, Foreground = new SolidColorBrush(TodoTaskTagPalette.ColorFor(tag)), FontSize = 8, VerticalAlignment = VerticalAlignment.Center }
+            });
+        return badges;
     }
 
     private static IReadOnlyList<string> GetTaskTags(TodoTaskReportComputer computer, ConversionHistoryEntry entry)
@@ -1276,6 +1280,36 @@ internal sealed class TodoTaskPauseWindow : Window
     private static Button CreateDialogButton(string text) => new() { Content = text, Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(8, 0, 0, 0), Background = new SolidColorBrush(Color.FromRgb(180, 243, 106)), Foreground = new SolidColorBrush(Color.FromRgb(23, 25, 31)), BorderThickness = new Thickness(0) };
 }
 
+internal sealed class TodoTaskSolutionWindow : Window
+{
+    private readonly TextBox _solution = new();
+    public string SolutionDescription => _solution.Text.Trim();
+
+    public TodoTaskSolutionWindow(string taskTitle)
+    {
+        Title = "Registrar solução";
+        Width = 430; SizeToContent = SizeToContent.Height; WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true;
+        Background = new SolidColorBrush(Color.FromRgb(23, 25, 31)); WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        var panel = new StackPanel { Margin = new Thickness(22) };
+        panel.Children.Add(new TextBlock { Text = "O que foi feito?", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 8) });
+        panel.Children.Add(new TextBlock { Text = taskTitle, Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
+        panel.Children.Add(new TextBlock { Text = "Descrição breve da solução (opcional)", Foreground = new SolidColorBrush(Color.FromRgb(190, 194, 204)), FontSize = 12 });
+        _solution.AcceptsReturn = true; _solution.TextWrapping = TextWrapping.Wrap; _solution.MaxLength = 1000; _solution.Height = 90;
+        _solution.Padding = new Thickness(9); _solution.FontSize = 13; _solution.Foreground = Brushes.White;
+        _solution.Background = new SolidColorBrush(Color.FromRgb(36, 39, 48)); _solution.BorderBrush = new SolidColorBrush(Color.FromRgb(58, 62, 72));
+        _solution.Margin = new Thickness(0, 4, 0, 12); panel.Children.Add(_solution);
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var cancel = new Button { Content = "Cancelar", Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(8, 0, 0, 0), Background = new SolidColorBrush(Color.FromRgb(49, 53, 63)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+        cancel.Click += (_, _) => { DialogResult = false; Close(); };
+        var complete = new Button { Content = "Concluir tarefa", Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(8, 0, 0, 0), Background = new SolidColorBrush(Color.FromRgb(180, 243, 106)), Foreground = new SolidColorBrush(Color.FromRgb(23, 25, 31)), BorderThickness = new Thickness(0), IsDefault = true };
+        complete.Click += (_, _) => { DialogResult = true; Close(); };
+        buttons.Children.Add(cancel); buttons.Children.Add(complete); panel.Children.Add(buttons); Content = panel;
+        Loaded += (_, _) => { _solution.Focus(); Keyboard.Focus(_solution); };
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; DialogResult = false; } };
+    }
+}
+
 internal sealed class TodoTaskPanelWindow : Window
 {
     private const string LocalComputerFilter = "__local__";
@@ -1284,6 +1318,7 @@ internal sealed class TodoTaskPanelWindow : Window
     private readonly UserSettings _settings;
     private readonly DesktopTaskApiClient _desktopTaskApi;
     private readonly Action<TodoTask, string?> _complete;
+    private readonly Action<TodoTask, string?> _completeWithSolution;
     private readonly Action<TodoTask, string?> _edit;
     private readonly Action<TodoTask, string?> _delete;
     private readonly Action<TodoTask, string?> _reopen;
@@ -1326,7 +1361,7 @@ internal sealed class TodoTaskPanelWindow : Window
     private string? _businessmapError;
     private List<BusinessmapTaskCard> _businessmapTasks = [];
 
-    public TodoTaskPanelWindow(ObservableCollection<TodoTask> tasks, Action<TodoTask, string?> complete, Action<TodoTask, string?> edit,
+    public TodoTaskPanelWindow(ObservableCollection<TodoTask> tasks, Action<TodoTask, string?> complete, Action<TodoTask, string?> completeWithSolution, Action<TodoTask, string?> edit,
         Action<TodoTask, string?> delete, Action<TodoTask, string?> reopen, Action<TodoTask, string?> pause, Action<TodoTask, string?> unpause, Action<TodoTask, int, string?> toggleChecklist,
         Func<Task> onCreate, Action showReport, Action<IReadOnlyList<TodoTaskEntry>> undo,
         Func<Task<IReadOnlyList<BusinessmapTaskCard>>> loadBusinessmapTasks, bool businessmapEnabled,
@@ -1336,7 +1371,7 @@ internal sealed class TodoTaskPanelWindow : Window
         _desktopTaskApi = new DesktopTaskApiClient(settings, settingsStore);
         _computerFilter.Style = (Style)System.Windows.Application.Current.FindResource("JeyModelComboBoxStyle");
         _computerFilter.ToolTip = "Filtrar tarefas por computador";
-        _tasks = tasks; _complete = complete; _edit = edit; _delete = delete; _reopen = reopen;
+        _tasks = tasks; _complete = complete; _completeWithSolution = completeWithSolution; _edit = edit; _delete = delete; _reopen = reopen;
         _pause = pause; _unpause = unpause; _toggleChecklist = toggleChecklist; _create = onCreate; _showReport = showReport; _undo = undo;
         _loadBusinessmapTasks = loadBusinessmapTasks; _businessmapEnabled = businessmapEnabled;
         Width = 390; Height = SystemParameters.WorkArea.Height; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
@@ -1460,6 +1495,12 @@ internal sealed class TodoTaskPanelWindow : Window
             {
                 var done = IconButton("\uE73E", "Concluir"); done.Click += (_, _) => RunUndoableAction(() => _complete(task, peerId));
                 actions.Children.Add(done);
+                if (_settings.AllowTodoTaskSolutionDescription)
+                {
+                    var doneWithSolution = IconButton("\uE9D2", "Concluir e registrar solução");
+                    doneWithSolution.Click += (_, _) => RunUndoableAction(() => _completeWithSolution(task, peerId));
+                    actions.Children.Add(doneWithSolution);
+                }
                 if (task.PausedAt is null)
                 {
                     var pause = IconButton("", "Pausar tarefa");
@@ -1536,6 +1577,8 @@ internal sealed class TodoTaskPanelWindow : Window
                 body.Children.Add(description);
             }
             body.Children.Add(new TextBlock { Text = $"Criada {task.CreatedAt.LocalDateTime:g}" + (task.CompletedAt is null ? "" : $" · Concluída {task.CompletedAt.Value.LocalDateTime:g}") + (task.PausedAt is null ? "" : $" · Pausada {task.PausedAt.Value.LocalDateTime:g}"), Foreground = new SolidColorBrush(Color.FromRgb(135, 140, 151)), FontSize = 10 });
+            if (_showHistory && !string.IsNullOrWhiteSpace(task.SolutionDescription))
+                body.Children.Add(new TextBlock { Text = $"Solução: {task.SolutionDescription}", Foreground = new SolidColorBrush(Color.FromRgb(190, 194, 204)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
             if (task.PausedAt is not null && (!string.IsNullOrWhiteSpace(task.PausedBy) || !string.IsNullOrWhiteSpace(task.PauseReason)))
                 body.Children.Add(new TextBlock { Text = string.Join(" · ", new[] { string.IsNullOrWhiteSpace(task.PausedBy) ? null : $"Responsável: {task.PausedBy}", string.IsNullOrWhiteSpace(task.PauseReason) ? null : $"Motivo: {task.PauseReason}" }.Where(value => value is not null)), Foreground = new SolidColorBrush(Color.FromRgb(255, 204, 0)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
             if (task.ReminderIntervalMinutes is not null) body.Children.Add(new TextBlock { Text = TodoTaskDisplay.ReminderLabel(task), Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 10, Margin = new Thickness(0, 3, 0, 0) });
@@ -1699,7 +1742,7 @@ internal sealed class TodoTaskPanelWindow : Window
         => new() { Id = task.Id, Title = task.Title, Description = task.Description, CreatedAt = task.CreatedAt, CompletedAt = task.CompletedAt,
             TaskNumber = task.TaskNumber, ReminderIntervalMinutes = task.ReminderIntervalMinutes, CategoryColor = task.CategoryColor,
             LastReminderAt = task.LastReminderAt, Urls = task.Urls, Attachments = task.Attachments, PausedAt = task.PausedAt,
-            PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [] };
+            PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [], SolutionDescription = task.SolutionDescription };
 
     private sealed record RemoteTodoTask(TodoTask Task, string ComputerName, bool IsRemote, string PeerId);
 
@@ -1912,7 +1955,7 @@ internal sealed class TodoTaskPanelWindow : Window
     private List<TodoTaskEntry> CaptureTaskSnapshot()
         => _tasks.Select(task => new TodoTaskEntry(task.Id, task.Title, task.Description, task.CreatedAt, task.CompletedAt,
             task.TaskNumber, task.ReminderIntervalMinutes, task.CategoryColor, task.LastReminderAt, task.Urls, task.Attachments,
-            task.PausedAt, task.PauseReason, task.PausedBy, [.. task.Checklist], [.. task.Tags])).ToList();
+            task.PausedAt, task.PauseReason, task.PausedBy, [.. task.Checklist], [.. task.Tags], task.SolutionDescription)).ToList();
 
     private static bool TaskSnapshotsEqual(IReadOnlyList<TodoTaskEntry> left, IReadOnlyList<TodoTaskEntry> right)
         => left.Count == right.Count && left.Zip(right).All(pair =>

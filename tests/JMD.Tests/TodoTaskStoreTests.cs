@@ -15,7 +15,8 @@ public sealed class TodoTaskStoreTests : IDisposable
         var created = new DateTimeOffset(2026, 10, 21, 11, 30, 0, TimeSpan.FromHours(-3));
         var completed = created.AddHours(2);
         var lastReminder = completed.AddMinutes(-15);
-        var task = new TodoTaskEntry("task-1", "Revisar PR", "Verificar os comentários", created, completed, 4, 30, "Laranja", lastReminder);
+        var task = new TodoTaskEntry("task-1", "Revisar PR", "Verificar os comentários", created, completed, 4, 30, "Laranja", lastReminder,
+            SolutionDescription: "Ajustei o tratamento dos comentários.");
         var store = new TodoTaskStore(DatabasePath);
 
         store.SaveAll([task]);

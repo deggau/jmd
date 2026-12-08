@@ -81,8 +81,8 @@ internal sealed class DesktopTaskApiClient
         => await SendJsonAsync<TodoTaskEntry>(peer, HttpMethod.Put, $"/api/v1/tasks/{Uri.EscapeDataString(taskId)}", input, cancellationToken)
             ?? throw new InvalidDataException("O outro JMD não retornou a tarefa atualizada.");
 
-    public async Task<TodoTaskEntry> SetChecklistStepAsync(DesktopPairedPeer peer, string taskId, int index, bool completed, CancellationToken cancellationToken = default)
-        => await SendJsonAsync<TodoTaskEntry>(peer, HttpMethod.Put, $"/api/v1/tasks/{Uri.EscapeDataString(taskId)}/checklist/{index}", new TodoTaskApiChecklistCompletion(completed), cancellationToken)
+    public async Task<TodoTaskEntry> SetChecklistStepAsync(DesktopPairedPeer peer, string taskId, int index, bool completed, string? solutionDescription = null, CancellationToken cancellationToken = default)
+        => await SendJsonAsync<TodoTaskEntry>(peer, HttpMethod.Put, $"/api/v1/tasks/{Uri.EscapeDataString(taskId)}/checklist/{index}", new TodoTaskApiChecklistCompletion(completed, solutionDescription), cancellationToken)
             ?? throw new InvalidDataException("O outro JMD não retornou a tarefa atualizada.");
 
     public async Task<TodoTaskEntry> SetTaskStateAsync(DesktopPairedPeer peer, string taskId, string action, object? body = null, CancellationToken cancellationToken = default)

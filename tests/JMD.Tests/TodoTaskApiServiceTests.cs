@@ -35,6 +35,22 @@ public sealed class TodoTaskApiServiceTests : IDisposable
     }
 
     [Fact]
+    public void Solution_description_is_optional_and_returned_by_task_queries()
+    {
+        var task = _service.Create(new TodoTaskApiTaskInput("Resolver", Description: "Falha no cadastro"));
+        _service.SetCompleted(task.Id, true, solutionDescription: "Corrigi a validação do cadastro.");
+
+        Assert.Equal(string.Empty, task.SolutionDescription);
+        var listed = Assert.Single(_service.GetTasks("completed"));
+        Assert.Equal("Corrigi a validação do cadastro.", listed.SolutionDescription);
+        Assert.Equal(listed.SolutionDescription, _service.GetTask(task.Id)!.SolutionDescription);
+
+        var json = System.Text.Json.JsonSerializer.Serialize(listed, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        using var document = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal("Corrigi a validação do cadastro.", document.RootElement.GetProperty("solutionDescription").GetString());
+    }
+
+    [Fact]
     public void Update_task_and_checklist_step_are_persisted_and_record_device_origin()
     {
         var task = _service.Create(new TodoTaskApiTaskInput("Título", Checklist:
