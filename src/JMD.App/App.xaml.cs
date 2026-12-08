@@ -377,6 +377,7 @@ internal sealed class UserSettings
     public string TodoTaskStepCompletedSound { get; set; } = ActivationSoundService.Fanfare;
     public string TodoTaskCompletedSound { get; set; } = ActivationSoundService.Celebration;
     public bool SilentUpdatesEnabled { get; set; }
+    public DateTimeOffset? GitHubReleaseRateLimitRetryAtUtc { get; set; }
     public bool VoiceWakeWordEnabled { get; set; } = true;
     public bool VoiceDebugEnabled { get; set; }
     public bool VoiceWakeRecognitionDebugEnabled { get; set; }

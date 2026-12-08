@@ -1582,16 +1582,17 @@ public partial class MainWindow : Window
         }
     }
 
-    private void EditSnippet(SnippetEntry? existing, RichClipboardContent? captured)
+    private SnippetEntry? EditSnippet(SnippetEntry? existing, RichClipboardContent? captured, Window? owner = null)
     {
         var dialog = new SnippetEditorWindow(existing, captured);
         PrepareWindowForCaptureExclusion(dialog);
-        if (IsVisible) dialog.Owner = this;
+        if (owner is not null) dialog.Owner = owner;
+        else if (IsVisible) dialog.Owner = this;
         _showingDialog = true;
         bool accepted;
         try { accepted = dialog.ShowDialog() == true; }
         finally { _showingDialog = false; }
-        if (!accepted || dialog.Result is not { } edited) return;
+        if (!accepted || dialog.Result is not { } edited) return null;
         var index = _settings.Snippets.FindIndex(item => item.Id == edited.Id);
         var original = index >= 0 ? _settings.Snippets[index] : null;
         if (index < 0) _settings.Snippets.Add(edited);
@@ -1600,7 +1601,9 @@ public partial class MainWindow : Window
         {
             if (index < 0) _settings.Snippets.RemoveAll(item => item.Id == edited.Id);
             else _settings.Snippets[index] = original!;
+            return null;
         }
+        return edited;
     }
 
     private void DeleteSnippet(SnippetEntry snippet)
@@ -1698,7 +1701,7 @@ public partial class MainWindow : Window
             return;
         }
         var sourceWindow = _previousWindow;
-        var picker = new SnippetPickerWindow(_settings.Snippets);
+        var picker = new SnippetPickerWindow(_settings.Snippets, (snippet, owner) => EditSnippet(snippet, null, owner));
         PrepareWindowForCaptureExclusion(picker);
         if (IsVisible) picker.Owner = this;
         var wasShowingDialog = _showingDialog;
@@ -2921,7 +2924,8 @@ public partial class MainWindow : Window
         panel.SetModalChildActive(true);
         var computers = new List<TodoTaskReportComputer>
         {
-            new("__local__", Environment.MachineName, TodoTaskComputerPalette.Local, _historyStore?.Search("Tarefa") ?? [])
+            new("__local__", Environment.MachineName, TodoTaskComputerPalette.Local, _historyStore?.Search("Tarefa") ?? [],
+                _todoTasks.Select(ToTodoTaskEntry).ToArray())
         };
         var report = new TodoTaskReportWindow(computers) { Owner = panel };
         report.Closed += (_, _) => panel.SetModalChildActive(false);
@@ -2937,14 +2941,21 @@ public partial class MainWindow : Window
             _desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore);
             var histories = await Task.WhenAll(peers.Select(async peer =>
             {
-                try { return (Peer: peer, Events: await _desktopTaskApiClient.GetTaskHistoryAsync(peer), Error: (string?)null); }
+                try
+                {
+                    var events = await _desktopTaskApiClient.GetTaskHistoryAsync(peer);
+                    IReadOnlyList<TodoTaskEntry> tasks = [];
+                    try { tasks = await _desktopTaskApiClient.GetTasksAsync(peer, "all"); }
+                    catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or CryptographicException or SocketException or NetworkInformationException or InvalidOperationException) { }
+                    return (Peer: peer, Events: (IReadOnlyList<ConversionHistoryEntry>?)events, Tasks: tasks, Error: (string?)null);
+                }
                 catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or CryptographicException or SocketException or NetworkInformationException or InvalidOperationException)
-                { return (Peer: peer, Events: (IReadOnlyList<ConversionHistoryEntry>?)null, Error: exception.Message); }
+                { return (Peer: peer, Events: (IReadOnlyList<ConversionHistoryEntry>?)null, Tasks: (IReadOnlyList<TodoTaskEntry>)[], Error: exception.Message); }
             }));
-            foreach (var (peer, events, _) in histories.Where(result => result.Events is not null))
+            foreach (var (peer, events, tasks, _) in histories.Where(result => result.Events is not null))
             {
                 var peerIndex = Math.Max(0, _settings.DesktopPeers.FindIndex(candidate => candidate.Id == peer.Id));
-                computers.Add(new TodoTaskReportComputer(peer.Id, peer.Name, TodoTaskComputerPalette.Remote(peerIndex), events!));
+                computers.Add(new TodoTaskReportComputer(peer.Id, peer.Name, TodoTaskComputerPalette.Remote(peerIndex), events!, tasks));
             }
             if (report.IsVisible) report.UpdateComputers(computers);
             var unavailable = histories.Where(result => result.Events is null).Select(result => result.Peer.Name).ToArray();
@@ -6157,6 +6168,7 @@ public partial class MainWindow : Window
 
     private async Task CheckForUpdatesAsync(bool installWhenAvailable)
     {
+        if (TryShowGitHubRateLimitWait()) return;
         if (_checkingUpdates) return;
         _checkingUpdates = true;
         var shouldInstall = false;
@@ -6168,8 +6180,11 @@ public partial class MainWindow : Window
             using var client = new HttpClient();
             client.DefaultRequestHeaders.UserAgent.ParseAdd("JMD-App");
             using var response = await client.GetAsync("https://api.github.com/repos/deggau/jmd/releases/latest");
+            var responseBody = await response.Content.ReadAsStringAsync();
+            if (HandleGitHubRateLimitResponse(response, responseBody)) return;
             response.EnsureSuccessStatusCode();
-            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            ClearGitHubRateLimitRetryAt();
+            using var json = JsonDocument.Parse(responseBody);
             var latestTag = json.RootElement.GetProperty("tag_name").GetString()?.TrimStart('v', 'V');
             var installed = Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
                             ?? Assembly.GetEntryAssembly()?.GetName().Version?.ToString();
@@ -6210,6 +6225,7 @@ public partial class MainWindow : Window
 
     private async Task InstallUpdateAsync()
     {
+        if (TryShowGitHubRateLimitWait()) return;
         if (_checkingUpdates) return;
         _checkingUpdates = true;
         InstallUpdateButton.IsEnabled = false;
@@ -6221,8 +6237,11 @@ public partial class MainWindow : Window
             using var client = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
             client.DefaultRequestHeaders.UserAgent.ParseAdd("JMD-App");
             using var releaseResponse = await client.GetAsync("https://api.github.com/repos/deggau/jmd/releases/latest");
+            var responseBody = await releaseResponse.Content.ReadAsStringAsync();
+            if (HandleGitHubRateLimitResponse(releaseResponse, responseBody)) return;
             releaseResponse.EnsureSuccessStatusCode();
-            using var release = JsonDocument.Parse(await releaseResponse.Content.ReadAsStringAsync());
+            ClearGitHubRateLimitRetryAt();
+            using var release = JsonDocument.Parse(responseBody);
 
             var root = release.RootElement;
             var tag = root.GetProperty("tag_name").GetString();
@@ -6341,6 +6360,66 @@ public partial class MainWindow : Window
         {
             UpdateStatusText.Text = $"A preferência de atualização silenciosa não pôde ser salva: {exception.Message}";
         }
+    }
+
+    private bool TryShowGitHubRateLimitWait()
+    {
+        var retryAtUtc = _settings.GitHubReleaseRateLimitRetryAtUtc;
+        if (retryAtUtc is null) return false;
+        if (retryAtUtc <= DateTimeOffset.UtcNow)
+        {
+            ClearGitHubRateLimitRetryAt();
+            return false;
+        }
+
+        InstallUpdateButton.Visibility = Visibility.Collapsed;
+        SilentUpdateToggle.Visibility = Visibility.Collapsed;
+        UpdateStatusText.Text = FormatGitHubRateLimitWait(retryAtUtc.Value);
+        return true;
+    }
+
+    private bool HandleGitHubRateLimitResponse(HttpResponseMessage response, string responseBody)
+    {
+        var hasNoRequestsRemaining = response.Headers.TryGetValues("X-RateLimit-Remaining", out var remainingValues) &&
+                                     string.Equals(remainingValues.FirstOrDefault(), "0", StringComparison.Ordinal);
+        var isRateLimited = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests ||
+                            responseBody.Contains("rate limit", StringComparison.OrdinalIgnoreCase) ||
+                            response.StatusCode == System.Net.HttpStatusCode.Forbidden && hasNoRequestsRemaining;
+        if (!isRateLimited)
+            return false;
+
+        var retryAtUtc = GetGitHubRateLimitRetryAt(response) ?? DateTimeOffset.UtcNow.AddMinutes(1);
+        _settings.GitHubReleaseRateLimitRetryAtUtc = retryAtUtc;
+        try { _settingsStore.Save(_settings); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+        UpdateStatusText.Text = FormatGitHubRateLimitWait(retryAtUtc);
+        return true;
+    }
+
+    private static DateTimeOffset? GetGitHubRateLimitRetryAt(HttpResponseMessage response)
+    {
+        var retryAfter = response.Headers.RetryAfter;
+        if (retryAfter?.Date is { } retryDate) return retryDate.ToUniversalTime();
+        if (retryAfter?.Delta is { } retryDelay) return DateTimeOffset.UtcNow.Add(retryDelay);
+
+        if (response.Headers.TryGetValues("X-RateLimit-Reset", out var values) &&
+            long.TryParse(values.FirstOrDefault(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var unixSeconds))
+        {
+            try { return DateTimeOffset.FromUnixTimeSeconds(unixSeconds); }
+            catch (ArgumentOutOfRangeException) { }
+        }
+        return null;
+    }
+
+    private static string FormatGitHubRateLimitWait(DateTimeOffset retryAtUtc)
+        => $"O limite de consultas do GitHub foi atingido. Tente novamente após {retryAtUtc.ToLocalTime().ToString("dd/MM/yyyy 'às' HH:mm:ss", CultureInfo.CurrentCulture)}.";
+
+    private void ClearGitHubRateLimitRetryAt()
+    {
+        if (_settings.GitHubReleaseRateLimitRetryAtUtc is null) return;
+        _settings.GitHubReleaseRateLimitRetryAtUtc = null;
+        try { _settingsStore.Save(_settings); }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
     }
 
     private static Uri GetGitHubAssetUri(JsonElement asset)

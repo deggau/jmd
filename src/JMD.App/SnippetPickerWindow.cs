@@ -15,13 +15,15 @@ internal sealed class SnippetPickerWindow : Window
 {
     private readonly TextBox _search = new();
     private readonly ListBox _results = new();
-    private readonly IReadOnlyList<SnippetEntry> _snippets;
+    private readonly List<SnippetEntry> _snippets;
+    private readonly Func<SnippetEntry, Window, SnippetEntry?> _editSnippet;
 
     public SnippetEntry? SelectedSnippet { get; private set; }
 
-    public SnippetPickerWindow(IEnumerable<SnippetEntry> snippets)
+    public SnippetPickerWindow(IEnumerable<SnippetEntry> snippets, Func<SnippetEntry, Window, SnippetEntry?> editSnippet)
     {
-        _snippets = snippets.OrderBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        _snippets = snippets.OrderBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
+        _editSnippet = editSnippet;
         Width = 600;
         Height = 400;
         MinWidth = 440;
@@ -109,14 +111,45 @@ internal sealed class SnippetPickerWindow : Window
         _results.Items.Clear();
         foreach (var snippet in _snippets.Where(item => MatchesQuery(item.Title, queryTerms)))
         {
-            var label = new TextBlock
+            var row = new DockPanel { LastChildFill = true };
+            var edit = new System.Windows.Controls.Button
+            {
+                Content = "\uE70F",
+                FontFamily = new System.Windows.Media.FontFamily("Segoe MDL2 Assets"),
+                FontSize = 13,
+                Width = 34,
+                Height = 32,
+                Margin = new Thickness(4, 0, 3, 0),
+                Padding = new Thickness(0),
+                Background = new SolidColorBrush(Color.FromRgb(48, 52, 62)),
+                Foreground = Brushes.White,
+                BorderThickness = new Thickness(0),
+                Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = $"Editar ‘{snippet.Title}’",
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            DockPanel.SetDock(edit, Dock.Right);
+            row.Children.Add(edit);
+            row.Children.Add(new TextBlock
             {
                 Text = snippet.Title,
                 Foreground = Brushes.White,
                 FontSize = 14,
-                Padding = new Thickness(10, 12, 10, 12)
+                Padding = new Thickness(10, 12, 10, 12),
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            var item = new ListBoxItem { Content = row, Tag = snippet, Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), Margin = new Thickness(0, 0, 0, 5) };
+            edit.Click += (_, e) =>
+            {
+                e.Handled = true;
+                var updated = _editSnippet(snippet, this);
+                if (updated is null) return;
+                var index = _snippets.FindIndex(candidate => candidate.Id == updated.Id);
+                if (index >= 0) _snippets[index] = updated;
+                RefreshResults();
             };
-            _results.Items.Add(new ListBoxItem { Content = label, Tag = snippet, Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), Margin = new Thickness(0, 0, 0, 5) });
+            _results.Items.Add(item);
         }
         if (_results.Items.Count > 0) _results.SelectedIndex = 0;
     }

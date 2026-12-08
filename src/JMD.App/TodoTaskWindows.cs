@@ -109,13 +109,6 @@ internal sealed class TodoTaskReportWindow : Window
         filters.Children.Add(_executedOnly);
         _computerFilter.Style = (Style)System.Windows.Application.Current.FindResource("JeyModelComboBoxStyle");
         _computerFilter.ToolTip = "Filtrar relatório e calendário por computador";
-        foreach (var computer in _computers)
-            _computerFilter.Items.Add(CreateComputerFilterItem(computer));
-        _computerFilter.Items.Add(new ComboBoxItem
-        {
-            Tag = AllComputersFilter,
-            Content = new TextBlock { Text = "Todos os computadores", VerticalAlignment = VerticalAlignment.Center }
-        });
         _computerFilter.SelectionChanged += (_, _) =>
         {
             if (_computerFilter.SelectedItem is ComboBoxItem option && option.Tag is string id)
@@ -160,7 +153,7 @@ internal sealed class TodoTaskReportWindow : Window
         DockPanel.SetDock(calendarPanel, Dock.Top); root.Children.Add(calendarPanel);
         root.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _report });
         Content = root;
-        if (_computerFilter.Items.Count > 0) _computerFilter.SelectedIndex = 0;
+        UpdateComputers(_computers);
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
         RefreshReport();
     }
@@ -212,7 +205,7 @@ internal sealed class TodoTaskReportWindow : Window
                         var latest = orderedActions[^1];
                         var card = new Border { Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), CornerRadius = new CornerRadius(6), Padding = new Thickness(10), Margin = new Thickness(0, 0, 0, 5) };
                         var content = new StackPanel();
-                        content.Children.Add(ComputerBadge(latest.Computer));
+                        content.Children.Add(ComputerBadge(latest.Computer, latest.Entry));
                         content.Children.Add(new TextBlock { Text = GetExecutedTaskLabel(latest.Entry), Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
                         foreach (var action in orderedActions)
                         {
@@ -236,7 +229,7 @@ internal sealed class TodoTaskReportWindow : Window
                     {
                         var card = new Border { Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), CornerRadius = new CornerRadius(6), Padding = new Thickness(10), Margin = new Thickness(0, 0, 0, 5) };
                         var content = new StackPanel();
-                        content.Children.Add(ComputerBadge(item.Computer));
+                        content.Children.Add(ComputerBadge(item.Computer, item.Entry));
                         content.Children.Add(new TextBlock { Text = $"{item.LocalTime:HH:mm}  ·  {item.Entry.CommandName}", Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
                         if (!string.IsNullOrWhiteSpace(item.Entry.AfterValue))
                             content.Children.Add(new TextBlock { Text = item.Entry.AfterValue, Foreground = new SolidColorBrush(Color.FromRgb(190, 194, 204)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
@@ -254,18 +247,19 @@ internal sealed class TodoTaskReportWindow : Window
 
     public void UpdateComputers(IReadOnlyList<TodoTaskReportComputer> computers)
     {
-        _computers = computers.ToArray();
+        var localComputer = computers.FirstOrDefault(computer => computer.Id == "__local__")
+            ?? new TodoTaskReportComputer("__local__", Environment.MachineName, TodoTaskComputerPalette.Local, []);
+        _computers = [localComputer, .. computers.Where(computer => computer.Id != "__local__")];
         var selected = _selectedComputerId;
         _computerFilter.Items.Clear();
+        foreach (var computer in _computers) _computerFilter.Items.Add(CreateComputerFilterItem(computer));
         if (_computers.Count > 1)
-        {
-            foreach (var computer in _computers) _computerFilter.Items.Add(CreateComputerFilterItem(computer));
             _computerFilter.Items.Add(new ComboBoxItem { Content = "Todos os computadores", Tag = AllComputersFilter });
-            var index = Enumerable.Range(0, _computerFilter.Items.Count)
-                .FirstOrDefault(i => (_computerFilter.Items[i] as ComboBoxItem)?.Tag as string == selected);
-            _computerFilter.SelectedIndex = index;
-        }
-        _selectedComputerId = selected;
+
+        var selectedOption = _computerFilter.Items.OfType<ComboBoxItem>()
+            .FirstOrDefault(option => string.Equals(option.Tag as string, selected, StringComparison.Ordinal));
+        _computerFilter.SelectedItem = selectedOption ?? _computerFilter.Items[0];
+        _selectedComputerId = (_computerFilter.SelectedItem as ComboBoxItem)?.Tag as string ?? "__local__";
         RefreshReport();
     }
 
@@ -412,20 +406,53 @@ internal sealed class TodoTaskReportWindow : Window
             }
         };
 
-    private static Border ComputerBadge(TodoTaskReportComputer computer)
-        => new()
+    private static Border ComputerBadge(TodoTaskReportComputer computer, ConversionHistoryEntry entry)
+    {
+        var content = new WrapPanel { Orientation = Orientation.Horizontal };
+        content.Children.Add(new TextBlock { Text = computer.Name, Foreground = new SolidColorBrush(computer.Color), FontSize = 9, VerticalAlignment = VerticalAlignment.Center });
+        foreach (var tag in GetTaskTags(computer, entry))
+            content.Children.Add(new Border
+            {
+                Background = new SolidColorBrush(Color.FromArgb(46, TodoTaskTagPalette.ColorFor(tag).R, TodoTaskTagPalette.ColorFor(tag).G, TodoTaskTagPalette.ColorFor(tag).B)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(110, TodoTaskTagPalette.ColorFor(tag).R, TodoTaskTagPalette.ColorFor(tag).G, TodoTaskTagPalette.ColorFor(tag).B)),
+                BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(5, 0, 5, 0),
+                Margin = new Thickness(5, 0, 0, 0),
+                Child = new TextBlock { Text = tag, Foreground = new SolidColorBrush(TodoTaskTagPalette.ColorFor(tag)), FontSize = 8, VerticalAlignment = VerticalAlignment.Center }
+            });
+        return new Border
         {
             Background = new SolidColorBrush(Color.FromArgb(38, computer.Color.R, computer.Color.G, computer.Color.B)),
             BorderBrush = new SolidColorBrush(Color.FromArgb(110, computer.Color.R, computer.Color.G, computer.Color.B)),
             BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 1, 6, 1),
-            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 5),
-            Child = new TextBlock { Text = computer.Name, Foreground = new SolidColorBrush(computer.Color), FontSize = 9 }
+            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 5), Child = content
         };
+    }
+
+    private static IReadOnlyList<string> GetTaskTags(TodoTaskReportComputer computer, ConversionHistoryEntry entry)
+    {
+        if (computer.Tasks is not { Count: > 0 }) return [];
+        var candidates = new List<string>();
+        var commandSeparator = entry.CommandName.IndexOf(" — ", StringComparison.Ordinal);
+        if (commandSeparator >= 0) candidates.Add(entry.CommandName[(commandSeparator + 3)..].Trim());
+        var colonSeparator = entry.CommandName.IndexOf(": ", StringComparison.Ordinal);
+        if (colonSeparator >= 0) candidates.Add(entry.CommandName[(colonSeparator + 2)..].Trim());
+        var afterSeparator = entry.AfterValue.IndexOf(": ", StringComparison.Ordinal);
+        if (afterSeparator >= 0) candidates.Add(entry.AfterValue[(afterSeparator + 2)..].Trim());
+
+        var task = computer.Tasks
+            .Where(task => !string.IsNullOrWhiteSpace(task.Title))
+            .OrderByDescending(task => task.Title.Length)
+            .FirstOrDefault(task => candidates.Any(candidate =>
+                string.Equals(candidate, task.Title, StringComparison.CurrentCultureIgnoreCase) ||
+                candidate.EndsWith(task.Title, StringComparison.CurrentCultureIgnoreCase) ||
+                candidate.StartsWith(task.Title + " — ", StringComparison.CurrentCultureIgnoreCase)));
+        return task?.Tags?.Where(tag => !string.IsNullOrWhiteSpace(tag)).Distinct(StringComparer.CurrentCultureIgnoreCase).ToArray() ?? [];
+    }
 
     private static Button ReportButton(string text) => new() { Content = text, Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(4, 0, 0, 0), Background = new SolidColorBrush(Color.FromRgb(49, 53, 63)), Foreground = Brushes.White, BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand };
 }
 
-internal sealed record TodoTaskReportComputer(string Id, string Name, Color Color, IReadOnlyList<ConversionHistoryEntry> Events);
+internal sealed record TodoTaskReportComputer(string Id, string Name, Color Color, IReadOnlyList<ConversionHistoryEntry> Events, IReadOnlyList<TodoTaskEntry>? Tasks = null);
 
 internal static class TodoTaskComputerPalette
 {
