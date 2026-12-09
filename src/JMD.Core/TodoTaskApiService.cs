@@ -299,10 +299,21 @@ public sealed class TodoTaskApiService
         return new TodoTaskApiPage<ConversionHistoryEntry>(_history.SearchTaskPage(query, pageSize, page), total, page, pageSize);
     }
 
+    public TodoTaskApiPage<ConversionHistoryEntry>? GetTaskHistoryForTask(string taskId, int page, int pageSize)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(page);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
+        var task = GetTask(taskId);
+        if (task is null) return null;
+        var total = _history.CountTaskHistory(task.Id, task.Title, null);
+        return new TodoTaskApiPage<ConversionHistoryEntry>(_history.GetTaskHistory(task.Id, task.Title, null, pageSize, page), total, page, pageSize);
+    }
+
     private void Record(string action, TodoTaskEntry task, string before, string after, string source, string? deviceName)
     {
         var normalizedSource = string.Equals(source, "JMDroid", StringComparison.OrdinalIgnoreCase) ? "JMDroid" : "APP";
-        _history.Add($"Tarefa {action} — {task.Title}", before, after, origin: normalizedSource, sourceDeviceName: normalizedSource == "JMDroid" ? deviceName : null);
+        _history.Add($"Tarefa {action} — {task.Title}", before, after, origin: normalizedSource,
+            sourceDeviceName: normalizedSource == "JMDroid" ? deviceName : null, taskId: task.Id);
     }
 
     private static string TaskSummary(string prefix, TodoTaskEntry task)

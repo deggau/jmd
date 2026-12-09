@@ -1272,6 +1272,30 @@ internal sealed class JmdroidApiServer : IAsyncDisposable
             await context.Response.WriteAsJsonAsync(task, JsonOptions, context.RequestAborted);
         });
 
+        app.MapGet("/api/v1/tasks/{taskId}/history", async context =>
+        {
+            if (await AuthorizeTaskApiAsync(context) is null) return;
+            var taskId = Convert.ToString(context.Request.RouteValues["taskId"]);
+            var pageProvided = context.Request.Query.ContainsKey("page");
+            var sizeProvided = context.Request.Query.ContainsKey("pageSize");
+            var pageValid = int.TryParse(context.Request.Query["page"], out var page);
+            var sizeValid = int.TryParse(context.Request.Query["pageSize"], out var pageSize);
+            if (!pageProvided) page = 0;
+            if (!sizeProvided) pageSize = 30;
+            if ((pageProvided && !pageValid) || (sizeProvided && !sizeValid) || page < 0 || pageSize is < 1 or > 100)
+            {
+                await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "invalid_input", "Use page >= 0 e pageSize entre 1 e 100.");
+                return;
+            }
+            var result = taskId is null ? null : _todoTaskApi.GetTaskHistoryForTask(taskId, page, pageSize);
+            if (result is null)
+            {
+                await WriteErrorAsync(context, StatusCodes.Status404NotFound, "task_not_found", "Tarefa inexistente.");
+                return;
+            }
+            await context.Response.WriteAsJsonAsync(result, JsonOptions, context.RequestAborted);
+        });
+
         app.MapPost("/api/v1/tasks", async context =>
         {
             var device = await AuthorizeTaskApiAsync(context);

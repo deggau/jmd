@@ -21,7 +21,8 @@ public sealed record ConversionHistoryEntry(
     bool IsFailure = false,
     string? FailureDetails = null,
     string Source = "APP",
-    string? SourceDeviceName = null);
+    string? SourceDeviceName = null,
+    string? TaskId = null);
 
 public sealed record DraftHistoryEntry(long HistoryId, DateTimeOffset OccurredAt, string CommandName, string Text);
 
@@ -67,6 +68,7 @@ public sealed class ConversionHistoryStore
         EnsureColumn(connection, "FailureDetails");
         EnsureColumn(connection, "Source", "TEXT NOT NULL DEFAULT 'APP'");
         EnsureColumn(connection, "SourceDeviceName");
+        EnsureColumn(connection, "TaskId");
         using var draftSchema = connection.CreateCommand();
         draftSchema.CommandText = """
             CREATE TABLE IF NOT EXISTS DraftHistory (
@@ -121,13 +123,14 @@ public sealed class ConversionHistoryStore
         bool isFailure = false,
         string? failureDetails = null,
         string origin = "APP",
-        string? sourceDeviceName = null)
+        string? sourceDeviceName = null,
+        string? taskId = null)
     {
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO ConversionHistory (OccurredAtUtc, CommandName, BeforeValue, AfterValue, ApplicationName, WindowTitle, IsVoiceTriggered, VoiceTranscript, VoiceAudioWav, VoiceDurationMilliseconds, VoiceCutMilliseconds, VoiceTranscriptionAudioWav, PortugueseTranscriptionTimeMilliseconds, EnglishTranscriptionTimeMilliseconds, IsFailure, FailureDetails, Source, SourceDeviceName)
-            VALUES ($occurredAt, $commandName, $beforeValue, $afterValue, $applicationName, $windowTitle, $isVoiceTriggered, $voiceTranscript, $voiceAudioWav, $voiceDurationMilliseconds, $voiceCutMilliseconds, $voiceTranscriptionAudioWav, $portugueseTranscriptionTimeMilliseconds, $englishTranscriptionTimeMilliseconds, $isFailure, $failureDetails, $source, $sourceDeviceName);
+            INSERT INTO ConversionHistory (OccurredAtUtc, CommandName, BeforeValue, AfterValue, ApplicationName, WindowTitle, IsVoiceTriggered, VoiceTranscript, VoiceAudioWav, VoiceDurationMilliseconds, VoiceCutMilliseconds, VoiceTranscriptionAudioWav, PortugueseTranscriptionTimeMilliseconds, EnglishTranscriptionTimeMilliseconds, IsFailure, FailureDetails, Source, SourceDeviceName, TaskId)
+            VALUES ($occurredAt, $commandName, $beforeValue, $afterValue, $applicationName, $windowTitle, $isVoiceTriggered, $voiceTranscript, $voiceAudioWav, $voiceDurationMilliseconds, $voiceCutMilliseconds, $voiceTranscriptionAudioWav, $portugueseTranscriptionTimeMilliseconds, $englishTranscriptionTimeMilliseconds, $isFailure, $failureDetails, $source, $sourceDeviceName, $taskId);
             """;
         command.Parameters.AddWithValue("$occurredAt", (occurredAtUtc ?? _utcNow()).ToUniversalTime().ToString("O"));
         command.Parameters.AddWithValue("$commandName", commandName);
@@ -147,6 +150,7 @@ public sealed class ConversionHistoryStore
         command.Parameters.AddWithValue("$failureDetails", (object?)failureDetails ?? DBNull.Value);
         command.Parameters.AddWithValue("$source", origin);
         command.Parameters.AddWithValue("$sourceDeviceName", (object?)sourceDeviceName ?? DBNull.Value);
+        command.Parameters.AddWithValue("$taskId", (object?)taskId ?? DBNull.Value);
         command.ExecuteNonQuery();
         using var idCommand = connection.CreateCommand();
         idCommand.CommandText = "SELECT last_insert_rowid();";
@@ -269,6 +273,64 @@ public sealed class ConversionHistoryStore
         AddSearchParameters(command, query);
         return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
+
+    public IReadOnlyList<ConversionHistoryEntry> GetTaskHistory(string taskId, string taskTitle, string? taskReference, int pageSize, int pageIndex)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
+        ArgumentOutOfRangeException.ThrowIfNegative(pageIndex);
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT Id, OccurredAtUtc, CommandName, BeforeValue, AfterValue, ApplicationName, WindowTitle, IsVoiceTriggered, VoiceTranscript, VoiceAudioWav IS NOT NULL, VoiceDurationMilliseconds, VoiceCutMilliseconds, VoiceTranscriptionAudioWav IS NOT NULL, PortugueseTranscriptionTimeMilliseconds, EnglishTranscriptionTimeMilliseconds, IsFailure, FailureDetails, Source, SourceDeviceName, TaskId
+            FROM ConversionHistory
+            WHERE CommandName LIKE 'Tarefa %' AND (
+                TaskId = $taskId OR (TaskId IS NULL AND (
+                    ($reference <> '' AND CommandName LIKE $referencePattern ESCAPE '\') OR
+                    CommandName LIKE $titlePattern ESCAPE '\'
+                ))
+            )
+            ORDER BY OccurredAtUtc, Id
+            LIMIT $limit OFFSET $offset;
+            """;
+        command.Parameters.AddWithValue("$taskId", taskId);
+        command.Parameters.AddWithValue("$reference", taskReference ?? string.Empty);
+        command.Parameters.AddWithValue("$referencePattern", $"%{EscapeLike(taskReference ?? string.Empty)}%");
+        command.Parameters.AddWithValue("$titlePattern", $"% — {EscapeLike(taskTitle)}");
+        command.Parameters.AddWithValue("$limit", pageSize);
+        command.Parameters.AddWithValue("$offset", checked(pageIndex * pageSize));
+        var entries = new List<ConversionHistoryEntry>(pageSize);
+        using var reader = command.ExecuteReader();
+        while (reader.Read()) entries.Add(ReadEntry(reader));
+        return entries;
+    }
+
+    public int CountTaskHistory(string taskId, string taskTitle, string? taskReference)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT COUNT(*) FROM ConversionHistory
+            WHERE CommandName LIKE 'Tarefa %' AND (
+                TaskId = $taskId OR (TaskId IS NULL AND (
+                    ($reference <> '' AND CommandName LIKE $referencePattern ESCAPE '\') OR
+                    CommandName LIKE $titlePattern ESCAPE '\'
+                ))
+            );
+            """;
+        command.Parameters.AddWithValue("$taskId", taskId);
+        command.Parameters.AddWithValue("$reference", taskReference ?? string.Empty);
+        command.Parameters.AddWithValue("$referencePattern", $"%{EscapeLike(taskReference ?? string.Empty)}%");
+        command.Parameters.AddWithValue("$titlePattern", $"% — {EscapeLike(taskTitle)}");
+        return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static string EscapeLike(string value) => value.Replace("\\", "\\\\", StringComparison.Ordinal)
+        .Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal);
+
+    public IReadOnlyList<ConversionHistoryEntry> GetTaskHistory(string taskId, string taskTitle, string? taskReference = null)
+        => GetTaskHistory(taskId, taskTitle, taskReference, Math.Max(1, CountTaskHistory(taskId, taskTitle, taskReference)), 0);
 
     public int GetPageIndexContaining(long historyId, string query, int pageSize)
     {
@@ -413,7 +475,8 @@ public sealed class ConversionHistoryStore
         reader.GetInt32(15) != 0,
         reader.IsDBNull(16) ? null : reader.GetString(16),
         reader.IsDBNull(17) ? "APP" : reader.GetString(17),
-        reader.IsDBNull(18) ? null : reader.GetString(18));
+        reader.IsDBNull(18) ? null : reader.GetString(18),
+        reader.FieldCount > 19 && !reader.IsDBNull(19) ? reader.GetString(19) : null);
 
     private static void EnsureColumn(SqliteConnection connection, string columnName, string declaration = "TEXT NULL")
     {

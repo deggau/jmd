@@ -1310,6 +1310,40 @@ internal sealed class TodoTaskSolutionWindow : Window
     }
 }
 
+internal sealed class TodoTaskHistoryWindow : Window
+{
+    public TodoTaskHistoryWindow(string taskTitle, IReadOnlyList<ConversionHistoryEntry> entries)
+    {
+        Title = "Histórico da tarefa"; Width = 520; Height = 620; MinHeight = 360;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen; ShowInTaskbar = false;
+        Background = new SolidColorBrush(Color.FromRgb(23, 25, 31));
+        var root = new DockPanel { Margin = new Thickness(20) };
+        var header = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        header.Children.Add(new TextBlock { Text = "Histórico da tarefa", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White });
+        header.Children.Add(new TextBlock { Text = taskTitle, FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
+        DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
+        var close = new Button { Content = "Fechar", HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 12, 0, 0), Background = new SolidColorBrush(Color.FromRgb(49, 53, 63)), Foreground = Brushes.White, BorderThickness = new Thickness(0), IsDefault = true };
+        close.Click += (_, _) => { DialogResult = true; Close(); };
+        DockPanel.SetDock(close, Dock.Bottom); root.Children.Add(close);
+        var list = new StackPanel();
+        foreach (var entry in entries.OrderBy(entry => entry.OccurredAt).ThenBy(entry => entry.Id))
+        {
+            var item = new StackPanel { Margin = new Thickness(0, 0, 0, 9) };
+            item.Children.Add(new TextBlock { Text = $"{entry.OccurredAt.LocalDateTime:g} · {entry.SourceDeviceName ?? entry.Source}", FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)) });
+            item.Children.Add(new TextBlock { Text = entry.CommandName, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+            var details = !string.IsNullOrWhiteSpace(entry.AfterValue) ? entry.AfterValue : entry.BeforeValue;
+            if (!string.IsNullOrWhiteSpace(details))
+                item.Children.Add(new TextBlock { Text = details, FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(190, 194, 204)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+            list.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), CornerRadius = new CornerRadius(7), Padding = new Thickness(10), Margin = new Thickness(0, 0, 0, 3), Child = item });
+        }
+        if (entries.Count == 0)
+            list.Children.Add(new TextBlock { Text = "Ainda não há eventos registrados para esta tarefa.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
+        root.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = list });
+        Content = root;
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; DialogResult = true; } };
+    }
+}
+
 internal sealed class TodoTaskPanelWindow : Window
 {
     private const string LocalComputerFilter = "__local__";
@@ -1319,6 +1353,7 @@ internal sealed class TodoTaskPanelWindow : Window
     private readonly DesktopTaskApiClient _desktopTaskApi;
     private readonly Action<TodoTask, string?> _complete;
     private readonly Action<TodoTask, string?> _completeWithSolution;
+    private readonly Action<TodoTask, string?> _showTaskHistory;
     private readonly Action<TodoTask, string?> _edit;
     private readonly Action<TodoTask, string?> _delete;
     private readonly Action<TodoTask, string?> _reopen;
@@ -1361,7 +1396,7 @@ internal sealed class TodoTaskPanelWindow : Window
     private string? _businessmapError;
     private List<BusinessmapTaskCard> _businessmapTasks = [];
 
-    public TodoTaskPanelWindow(ObservableCollection<TodoTask> tasks, Action<TodoTask, string?> complete, Action<TodoTask, string?> completeWithSolution, Action<TodoTask, string?> edit,
+    public TodoTaskPanelWindow(ObservableCollection<TodoTask> tasks, Action<TodoTask, string?> complete, Action<TodoTask, string?> completeWithSolution, Action<TodoTask, string?> showTaskHistory, Action<TodoTask, string?> edit,
         Action<TodoTask, string?> delete, Action<TodoTask, string?> reopen, Action<TodoTask, string?> pause, Action<TodoTask, string?> unpause, Action<TodoTask, int, string?> toggleChecklist,
         Func<Task> onCreate, Action showReport, Action<IReadOnlyList<TodoTaskEntry>> undo,
         Func<Task<IReadOnlyList<BusinessmapTaskCard>>> loadBusinessmapTasks, bool businessmapEnabled,
@@ -1371,7 +1406,7 @@ internal sealed class TodoTaskPanelWindow : Window
         _desktopTaskApi = new DesktopTaskApiClient(settings, settingsStore);
         _computerFilter.Style = (Style)System.Windows.Application.Current.FindResource("JeyModelComboBoxStyle");
         _computerFilter.ToolTip = "Filtrar tarefas por computador";
-        _tasks = tasks; _complete = complete; _completeWithSolution = completeWithSolution; _edit = edit; _delete = delete; _reopen = reopen;
+        _tasks = tasks; _complete = complete; _completeWithSolution = completeWithSolution; _showTaskHistory = showTaskHistory; _edit = edit; _delete = delete; _reopen = reopen;
         _pause = pause; _unpause = unpause; _toggleChecklist = toggleChecklist; _create = onCreate; _showReport = showReport; _undo = undo;
         _loadBusinessmapTasks = loadBusinessmapTasks; _businessmapEnabled = businessmapEnabled;
         Width = 390; Height = SystemParameters.WorkArea.Height; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
@@ -1493,14 +1528,14 @@ internal sealed class TodoTaskPanelWindow : Window
             var peerId = item.IsRemote ? item.PeerId : null;
             if (!_showHistory)
             {
-                var done = IconButton("\uE73E", "Concluir"); done.Click += (_, _) => RunUndoableAction(() => _complete(task, peerId));
-                actions.Children.Add(done);
                 if (_settings.AllowTodoTaskSolutionDescription)
                 {
-                    var doneWithSolution = IconButton("\uE9D2", "Concluir e registrar solução");
+                    var doneWithSolution = IconButton("\uE8F1", "Concluir e registrar solução");
                     doneWithSolution.Click += (_, _) => RunUndoableAction(() => _completeWithSolution(task, peerId));
                     actions.Children.Add(doneWithSolution);
                 }
+                var done = IconButton("\uE73E", "Concluir"); done.Click += (_, _) => RunUndoableAction(() => _complete(task, peerId));
+                actions.Children.Add(done);
                 if (task.PausedAt is null)
                 {
                     var pause = IconButton("", "Pausar tarefa");
@@ -1521,6 +1556,9 @@ internal sealed class TodoTaskPanelWindow : Window
             {
                 var reopen = IconButton("\uE777", "Reabrir tarefa"); reopen.Click += (_, _) => RunUndoableAction(() => _reopen(task, peerId)); actions.Children.Add(reopen);
             }
+            var taskHistory = IconButton("\uE81C", "Histórico desta tarefa");
+            taskHistory.Click += (_, _) => _showTaskHistory(task, peerId);
+            actions.Children.Add(taskHistory);
             var edit = IconButton("\uE70F", "Editar"); edit.Click += (_, _) => RunUndoableAction(() => _edit(task, peerId)); actions.Children.Add(edit);
             var remove = IconButton("\uE74D", "Excluir"); remove.Click += (_, _) => RunUndoableAction(() => _delete(task, peerId)); actions.Children.Add(remove);
             layout.Children.Add(actions);

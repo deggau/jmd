@@ -51,6 +51,23 @@ public sealed class TodoTaskApiServiceTests : IDisposable
     }
 
     [Fact]
+    public void Task_history_query_uses_task_id_to_keep_duplicate_titles_separate_and_is_chronological()
+    {
+        var first = _service.Create(new TodoTaskApiTaskInput("Revisar cadastro"));
+        var second = _service.Create(new TodoTaskApiTaskInput("Revisar cadastro"));
+        _service.SetCompleted(first.Id, true);
+
+        var firstHistory = _service.GetTaskHistoryForTask(first.Id, 0, 100)!;
+        var secondHistory = _service.GetTaskHistoryForTask(second.Id, 0, 100)!;
+
+        Assert.Equal(2, firstHistory.TotalCount);
+        Assert.Equal(["criada", "concluída"], firstHistory.Items.Select(entry => entry.CommandName.Split(' ')[1]).ToArray());
+        Assert.All(firstHistory.Items, entry => Assert.Equal(first.Id, entry.TaskId));
+        Assert.All(secondHistory.Items, entry => Assert.Equal(second.Id, entry.TaskId));
+        Assert.Single(secondHistory.Items);
+    }
+
+    [Fact]
     public void Update_task_and_checklist_step_are_persisted_and_record_device_origin()
     {
         var task = _service.Create(new TodoTaskApiTaskInput("Título", Checklist:

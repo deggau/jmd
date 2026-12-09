@@ -124,6 +124,7 @@ public partial class MainWindow : Window
     private readonly TodoTaskStore _todoTaskStore;
     private readonly ObservableCollection<TodoTask> _todoTasks;
     private TodoTaskPanelWindow? _todoTaskPanel;
+    private TodoTaskReportWindow? _todoTaskReportWindow;
     private JmdroidApiServer? _jmdroidApiServer;
     private readonly Dictionary<string, JmdNotificationWindow> _jmdroidPairingNotifications = new(StringComparer.Ordinal);
     private readonly HashSet<string> _dismissedJmdroidPairingRequests = new(StringComparer.Ordinal);
@@ -1742,12 +1743,12 @@ public partial class MainWindow : Window
     }
 
     private long? RecordActionHistory(string commandName, string beforeValue, string afterValue,
-        VoiceCommandInvocation? voiceCommand = null, bool isFailure = false, string? failureDetails = null)
+        VoiceCommandInvocation? voiceCommand = null, bool isFailure = false, string? failureDetails = null, string? taskId = null)
     {
         if (_historyStore is null) return null;
         try
         {
-            return RecordCommandHistory(commandName, beforeValue, afterValue, voiceCommand, isFailure, failureDetails);
+            return RecordCommandHistory(commandName, beforeValue, afterValue, voiceCommand, isFailure, failureDetails, taskId);
         }
         catch (Exception exception)
         {
@@ -2852,7 +2853,7 @@ public partial class MainWindow : Window
 
     private void ShowTodoTaskPanel()
     {
-        _todoTaskPanel ??= new TodoTaskPanelWindow(_todoTasks, (task, peerId) => CompleteTodoTask(task, peerId), CompleteTodoTaskWithSolution, EditTodoTask, DeleteTodoTask,
+        _todoTaskPanel ??= new TodoTaskPanelWindow(_todoTasks, (task, peerId) => CompleteTodoTask(task, peerId), CompleteTodoTaskWithSolution, ShowTodoTaskHistory, EditTodoTask, DeleteTodoTask,
             ReopenTodoTask, PauseTodoTask, UnpauseTodoTask, ToggleTodoTaskChecklist,
             async () => { await CreateTodoTaskAsync(); }, ShowTodoTaskReport, UndoTodoTaskActions, LoadBusinessmapTasksAsync,
             _settings.Businessmap.Enabled, _settings, _settingsStore);
@@ -2860,6 +2861,31 @@ public partial class MainWindow : Window
         _todoTaskPanel.Show();
         _todoTaskPanel.Activate();
         Dispatcher.BeginInvoke(new Action(_todoTaskPanel.FocusFirstAction));
+    }
+
+    private async void ShowTodoTaskHistory(TodoTask task, string? ownerPeerId = null)
+    {
+        try
+        {
+            IReadOnlyList<ConversionHistoryEntry> entries;
+            if (ownerPeerId is null)
+            {
+                entries = _historyStore?.GetTaskHistory(task.Id, task.Title, TodoTaskDisplay.Reference(task)) ?? [];
+            }
+            else
+            {
+                var peer = _settings.DesktopPeers.FirstOrDefault(candidate => candidate.Id == ownerPeerId);
+                if (peer is null) return;
+                entries = await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore))
+                    .GetTaskHistoryForTaskAsync(peer, task.Id);
+            }
+
+            ShowTodoTaskDialog(new TodoTaskHistoryWindow($"{TodoTaskDisplay.Reference(task)} {task.Title}", entries));
+        }
+        catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or CryptographicException or InvalidOperationException)
+        {
+            MessageBox.Show($"Não foi possível carregar o histórico da tarefa:\n{exception.Message}", "Histórico da tarefa", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 
     private async Task<IReadOnlyList<BusinessmapTaskCard>> LoadBusinessmapTasksAsync()
@@ -2925,14 +2951,24 @@ public partial class MainWindow : Window
     {
         var panel = _todoTaskPanel;
         if (panel is null) return;
+        if (_todoTaskReportWindow is { IsVisible: true } openReport)
+        {
+            if (openReport.WindowState == WindowState.Minimized) openReport.WindowState = WindowState.Normal;
+            openReport.Activate();
+            return;
+        }
         panel.SetModalChildActive(true);
         var computers = new List<TodoTaskReportComputer>
         {
             new("__local__", Environment.MachineName, TodoTaskComputerPalette.Local, _historyStore?.Search("Tarefa") ?? [],
                 _todoTasks.Select(ToTodoTaskEntry).ToArray())
         };
-        var report = new TodoTaskReportWindow(computers) { Owner = panel };
-        report.Closed += (_, _) => panel.SetModalChildActive(false);
+        var report = _todoTaskReportWindow = new TodoTaskReportWindow(computers) { Owner = panel };
+        report.Closed += (_, _) =>
+        {
+            _todoTaskReportWindow = null;
+            panel.SetModalChildActive(false);
+        };
         report.Show();
         _ = LoadRemoteTodoTaskReportAsync(report, computers);
     }
@@ -3285,7 +3321,7 @@ public partial class MainWindow : Window
     }
 
     private void RecordTodoTaskChange(string change, TodoTask task, string summary)
-        => RecordActionHistory($"Tarefa {change} — {TodoTaskDisplay.Reference(task)} {task.Title}", string.Empty, summary);
+        => RecordActionHistory($"Tarefa {change} — {TodoTaskDisplay.Reference(task)} {task.Title}", string.Empty, summary, taskId: task.Id);
 
     private static string DescribeTodoTaskChanges(TodoTask before, TodoTask after)
     {
@@ -3508,7 +3544,7 @@ public partial class MainWindow : Window
     }
 
     private long? RecordCommandHistory(string commandName, string beforeValue, string afterValue,
-        VoiceCommandInvocation? voiceCommand = null, bool isFailure = false, string? failureDetails = null)
+        VoiceCommandInvocation? voiceCommand = null, bool isFailure = false, string? failureDetails = null, string? taskId = null)
     {
         if (_historyStore is null) return null;
         var historyCommandName = voiceCommand is null
@@ -3527,7 +3563,8 @@ public partial class MainWindow : Window
             portugueseTranscriptionTimeMilliseconds: voiceCommand?.DebugInfo?.PortugueseTranscriptionTimeMilliseconds,
             englishTranscriptionTimeMilliseconds: voiceCommand?.DebugInfo?.EnglishTranscriptionTimeMilliseconds,
             isFailure: isFailure,
-            failureDetails: failureDetails);
+            failureDetails: failureDetails,
+            taskId: taskId);
         if (executionContext is not null) executionContext.HistoryRecorded = true;
         RefreshHistory();
         return historyId;
