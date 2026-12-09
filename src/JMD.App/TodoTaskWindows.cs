@@ -1603,12 +1603,12 @@ internal sealed class TodoTaskPanelWindow : Window
                         content.Children.Add(CreateTaskCompletionGlyph(withSolution, 19));
                         content.Children.Add(new TextBlock
                         {
-                            Text = label, Foreground = Brushes.White, FontSize = 11,
+                            Text = label, FontFamily = new FontFamily("Segoe UI"), Foreground = Brushes.White, FontSize = 12,
                             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(7, 0, 4, 0)
                         });
                         var option = new Button
                         {
-                            Content = content, Height = 30, MinWidth = 188,
+                            Content = content, FontFamily = new FontFamily("Segoe UI"), Height = 32, MinWidth = 248,
                             HorizontalContentAlignment = HorizontalAlignment.Left,
                             Background = new SolidColorBrush(Color.FromRgb(44, 48, 58)),
                             Foreground = Brushes.White, BorderThickness = new Thickness(0),
