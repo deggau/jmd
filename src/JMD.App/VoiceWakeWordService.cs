@@ -27,6 +27,7 @@ internal sealed class VoiceWakeWordService : IDisposable
     private readonly VoskRecognizer _recognizer;
     private readonly VoskRecognizer? _followupRecognizer;
     private VoskRecognizer? _dictationRecognizer;
+    private WorkflowVoiceResponseCapture? _workflowVoiceResponseCapture;
     private Model? _portugueseModel;
     private readonly string _portugueseModelId;
     private readonly string _englishModelId;
@@ -87,6 +88,16 @@ internal sealed class VoiceWakeWordService : IDisposable
         => Volatile.Write(ref _voiceCommandPhrases, phrases);
     public void StartDictation() { _dictationStopRequested = false; _dictationRequested = true; }
     public void StopDictation() { _dictationRequested = false; _dictationStopRequested = true; }
+    public Task<string?> ListenForWorkflowResponseAsync(int timeoutMilliseconds)
+    {
+        if (!_started) throw new InvalidOperationException("O serviço de voz não está iniciado.");
+        if (_dictationRequested || _dictationActive || _awaitingPostWakeSpeech)
+            throw new InvalidOperationException("A captura de voz já está sendo usada por outro recurso.");
+        var capture = new WorkflowVoiceResponseCapture(DateTimeOffset.UtcNow.AddMilliseconds(timeoutMilliseconds));
+        if (Interlocked.CompareExchange(ref _workflowVoiceResponseCapture, capture, null) is not null)
+            throw new InvalidOperationException("Já existe uma etapa aguardando resposta por voz.");
+        return capture.Completion.Task;
+    }
     public event Action<string?, byte[], VoiceCaptureDebugInfo?>? WakeWordRecognized;
     public event Action? WakeWordProcessingStarted;
     public event Action? WakeWordProcessingEnded;
@@ -185,6 +196,11 @@ internal sealed class VoiceWakeWordService : IDisposable
         if (_dictationRequested || _dictationStopRequested || _dictationActive)
         {
             CaptureDictation(buffer, capturedAt);
+            return;
+        }
+        if (Volatile.Read(ref _workflowVoiceResponseCapture) is { } workflowVoiceResponseCapture)
+        {
+            CaptureWorkflowVoiceResponse(workflowVoiceResponseCapture, buffer, capturedAt);
             return;
         }
         if (_awaitingPostWakeSpeech)
@@ -407,6 +423,71 @@ internal sealed class VoiceWakeWordService : IDisposable
         _dictationActive = false;
         _utteranceStartSeconds = _recognizerAudioBytesFed / 32000d;
         DictationEnded?.Invoke();
+    }
+
+    private void CaptureWorkflowVoiceResponse(WorkflowVoiceResponseCapture capture, byte[] buffer, DateTimeOffset capturedAt)
+    {
+        if (capture.Completion.Task.IsCompleted)
+        {
+            CompleteWorkflowVoiceResponseCapture(capture, (string?)null);
+            return;
+        }
+        try
+        {
+            capture.Audio.Write(buffer, 0, buffer.Length);
+            capture.Recognizer ??= new VoskRecognizer(GetPortugueseModel(), 16000.0f);
+            capture.Recognizer.SetWords(true);
+            if (capture.Recognizer.AcceptWaveform(buffer, buffer.Length))
+            {
+                var result = capture.Recognizer.Result();
+                if (!string.IsNullOrWhiteSpace(CreateTranscriptionCandidate(result)?.Text))
+                {
+                    var transcript = TranscribeBestAudio(capture.Audio.GetBuffer(), checked((int)capture.Audio.Length),
+                        audioCapturedAt: capture.StartedAt, removeActivationWord: false);
+                    CompleteWorkflowVoiceResponseCapture(capture, transcript?.Trim());
+                    return;
+                }
+            }
+            if (capturedAt < capture.Deadline) return;
+            var finalResult = capture.Recognizer.FinalResult();
+            var finalText = string.IsNullOrWhiteSpace(CreateTranscriptionCandidate(finalResult)?.Text)
+                ? null
+                : TranscribeBestAudio(capture.Audio.GetBuffer(), checked((int)capture.Audio.Length),
+                    audioCapturedAt: capture.StartedAt, removeActivationWord: false)?.Trim();
+            CompleteWorkflowVoiceResponseCapture(capture, finalText);
+        }
+        catch (Exception exception)
+        {
+            CompleteWorkflowVoiceResponseCapture(capture, exception);
+        }
+    }
+
+    private void CompleteWorkflowVoiceResponseCapture(WorkflowVoiceResponseCapture capture, string? transcript)
+    {
+        if (!ReferenceEquals(Interlocked.CompareExchange(ref _workflowVoiceResponseCapture, null, capture), capture)) return;
+        capture.Dispose();
+        capture.Completion.TrySetResult(transcript);
+    }
+
+    private void CompleteWorkflowVoiceResponseCapture(WorkflowVoiceResponseCapture capture, Exception exception)
+    {
+        if (!ReferenceEquals(Interlocked.CompareExchange(ref _workflowVoiceResponseCapture, null, capture), capture)) return;
+        capture.Dispose();
+        capture.Completion.TrySetException(exception);
+    }
+
+    private sealed class WorkflowVoiceResponseCapture(DateTimeOffset deadline) : IDisposable
+    {
+        public readonly TaskCompletionSource<string?> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly MemoryStream Audio = new();
+        public readonly DateTimeOffset StartedAt = DateTimeOffset.UtcNow;
+        public readonly DateTimeOffset Deadline = deadline;
+        public VoskRecognizer? Recognizer;
+        public void Dispose()
+        {
+            Recognizer?.Dispose();
+            Audio.Dispose();
+        }
     }
 
     private Model GetPortugueseModel()
@@ -803,6 +884,11 @@ internal sealed class VoiceWakeWordService : IDisposable
     private void DisposeAudioResources()
     {
         if (Interlocked.Exchange(ref _resourcesDisposed, 1) != 0) return;
+        if (Interlocked.Exchange(ref _workflowVoiceResponseCapture, null) is { } voiceResponseCapture)
+        {
+            voiceResponseCapture.Dispose();
+            voiceResponseCapture.Completion.TrySetResult(null);
+        }
         _transcriptionModelIdleTimer.Dispose();
         _followupRecognizer?.Dispose();
         _dictationRecognizer?.Dispose();

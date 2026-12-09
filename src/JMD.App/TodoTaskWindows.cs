@@ -1379,6 +1379,8 @@ internal sealed class TodoTaskPanelWindow : Window
     private string _tagFilterOptionsKey = string.Empty;
     private readonly TextBox _historySearchBox = new() { Height = 32, Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed, ToolTip = "Buscar no título, descrição ou tags" };
     private readonly TextBlock _historySearchLabel = new() { Text = "Buscar no histórico", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(0, 0, 0, 3), Visibility = Visibility.Collapsed };
+    private readonly ComboBox _historyPeriodFilter = new() { Height = 32, Width = 100, Margin = new Thickness(8, 0, 0, 8), Visibility = Visibility.Collapsed, ToolTip = "Filtrar pela data de conclusão" };
+    private readonly System.Windows.Threading.DispatcherTimer _historySearchDebounce = new() { Interval = TimeSpan.FromMilliseconds(220) };
     private readonly ComboBox _computerFilter = new() { Height = 36, Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed };
     private readonly Button _refreshRemoteButton = new() { Content = "Atualizar", Padding = new Thickness(9, 5, 9, 5), Margin = new Thickness(8, 0, 0, 8), Visibility = Visibility.Collapsed, Background = new SolidColorBrush(Color.FromRgb(49, 53, 63)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
     private readonly System.Windows.Threading.DispatcherTimer _remoteRefreshTimer = new() { Interval = TimeSpan.FromSeconds(30) };
@@ -1407,6 +1409,9 @@ internal sealed class TodoTaskPanelWindow : Window
         _settingsStore = settingsStore;
         _desktopTaskApi = new DesktopTaskApiClient(settings, settingsStore);
         _computerFilter.Style = (Style)System.Windows.Application.Current.FindResource("JeyModelComboBoxStyle");
+        _historyPeriodFilter.Style = (Style)System.Windows.Application.Current.FindResource("JeyModelComboBoxStyle");
+        _historyPeriodFilter.ItemsSource = new[] { "7 dias", "15 dias", "30 dias", "60 dias", "90 dias", "Tudo" };
+        _historyPeriodFilter.SelectedIndex = 0;
         _computerFilter.ToolTip = "Filtrar tarefas por computador";
         _tasks = tasks; _complete = complete; _completeWithSolution = completeWithSolution; _showTaskHistory = showTaskHistory; _edit = edit; _delete = delete; _reopen = reopen;
         _pause = pause; _unpause = unpause; _toggleChecklist = toggleChecklist; _create = onCreate; _showReport = showReport; _undo = undo;
@@ -1469,8 +1474,15 @@ internal sealed class TodoTaskPanelWindow : Window
         _historySearchBox.Background = new SolidColorBrush(Color.FromRgb(36, 39, 48));
         _historySearchBox.BorderBrush = new SolidColorBrush(Color.FromRgb(58, 62, 72));
         filterRow.Children.Add(_historySearchLabel);
-        _historySearchBox.TextChanged += (_, _) => Refresh();
-        filterRow.Children.Add(_historySearchBox);
+        _historySearchDebounce.Tick += (_, _) => { _historySearchDebounce.Stop(); Refresh(); };
+        _historySearchBox.TextChanged += (_, _) => { _historySearchDebounce.Stop(); _historySearchDebounce.Start(); };
+        _historyPeriodFilter.SelectionChanged += (_, _) => Refresh();
+        var historySearchRow = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(_historyPeriodFilter, Dock.Right);
+        historySearchRow.Children.Add(_historyPeriodFilter);
+        _historySearchBox.Margin = new Thickness(0, 0, 0, 8);
+        historySearchRow.Children.Add(_historySearchBox);
+        filterRow.Children.Add(historySearchRow);
         DockPanel.SetDock(filterRow, Dock.Top); content.Children.Add(filterRow);
         content.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _list }); root.Children.Add(content);
         Content = root; UpdateComputerFilter(); Refresh();
@@ -1493,9 +1505,16 @@ internal sealed class TodoTaskPanelWindow : Window
         TryPromotePendingUndo();
         _list.Children.Clear();
         _title.Text = _showHistory ? "Histórico" : "Tarefas";
-        var localTasks = _tasks.Where(task => _showHistory ? task.CompletedAt is not null : task.CompletedAt is null)
+        var historyDays = _historyPeriodFilter.SelectedIndex switch
+        {
+            1 => 15, 2 => 30, 3 => 60, 4 => 90, 5 => (int?)null, _ => 7
+        };
+        var historyCutoff = historyDays is { } days ? DateTimeOffset.UtcNow.AddDays(-days) : (DateTimeOffset?)null;
+        bool IsInHistoryPeriod(DateTimeOffset? completedAt)
+            => completedAt is { } completed && (historyCutoff is null || completed >= historyCutoff.Value);
+        var localTasks = _tasks.Where(task => _showHistory ? IsInHistoryPeriod(task.CompletedAt) : task.CompletedAt is null)
             .Select(task => new RemoteTodoTask(task, Environment.MachineName, false, string.Empty));
-        var remoteTasks = _remoteTasks.Where(item => _showHistory ? item.Task.CompletedAt is not null : item.Task.CompletedAt is null);
+        var remoteTasks = _remoteTasks.Where(item => _showHistory ? IsInHistoryPeriod(item.Task.CompletedAt) : item.Task.CompletedAt is null);
         UpdateTagFilterOptions(localTasks.Concat(remoteTasks).SelectMany(item => item.Task.Tags).Distinct(StringComparer.OrdinalIgnoreCase));
         var entries = _selectedComputerId switch
         {
@@ -1507,6 +1526,7 @@ internal sealed class TodoTaskPanelWindow : Window
             entries = entries.Where(item => _selectedTagFilters.All(selectedTag => item.Task.Tags.Contains(selectedTag, StringComparer.OrdinalIgnoreCase))).ToList();
         _historySearchBox.Visibility = _showHistory ? Visibility.Visible : Visibility.Collapsed;
         _historySearchLabel.Visibility = _showHistory ? Visibility.Visible : Visibility.Collapsed;
+        _historyPeriodFilter.Visibility = _showHistory ? Visibility.Visible : Visibility.Collapsed;
         var search = _historySearchBox.Text.Trim();
         if (_showHistory && search.Length > 0)
             entries = entries.Where(item => item.Task.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase)
@@ -1516,7 +1536,7 @@ internal sealed class TodoTaskPanelWindow : Window
             _list.Children.Add(new TextBlock { Text = "Consultando computadores pareados…", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 12, Margin = new Thickness(0, 0, 0, 8) });
         if (!string.IsNullOrWhiteSpace(_remoteTaskError) && _selectedComputerId != LocalComputerFilter)
             _list.Children.Add(new TextBlock { Text = _remoteTaskError, Foreground = new SolidColorBrush(Color.FromRgb(255, 190, 120)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-        foreach (var dayGroup in entries.GroupBy(item => item.Task.CreatedAt.ToLocalTime().Date).OrderByDescending(group => group.Key))
+        foreach (var dayGroup in entries.GroupBy(item => (_showHistory ? item.Task.CompletedAt : item.Task.CreatedAt)?.ToLocalTime().Date ?? DateTime.MinValue).OrderByDescending(group => group.Key))
         {
             var day = dayGroup.Key;
             var dayLabel = day == DateTime.Today ? "Hoje" : day == DateTime.Today.AddDays(-1) ? "Ontem" : day.ToString("dddd, dd/MM/yyyy", System.Globalization.CultureInfo.CurrentCulture);

@@ -81,6 +81,7 @@ public partial class MainWindow : Window
     private DateTimeOffset _benchmarkRecordingStartedAt;
     private readonly System.Windows.Threading.DispatcherTimer _memoryRefreshTimer = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly System.Windows.Threading.DispatcherTimer _hotkeyRecoveryTimer = new() { Interval = TimeSpan.FromSeconds(8) };
+    private readonly System.Windows.Threading.DispatcherTimer _foregroundAppHotkeyTimer = new() { Interval = TimeSpan.FromMilliseconds(200) };
     private readonly System.Windows.Threading.DispatcherTimer _audioDebugTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private DateTimeOffset _audioDebugDeadline;
     private string _audioDebugLatestTranscript = "Aguardando transcrição…";
@@ -90,6 +91,7 @@ public partial class MainWindow : Window
     private ICollectionView? _commandView;
     private readonly List<ShortcutRow> _shortcutRows = [];
     private readonly Dictionary<string, Border> _shortcutCards = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TextBox> _shortcutEditors = new(StringComparer.Ordinal);
     private TextBox? _shortcutSearchBox;
     private TextBlock? _shortcutSearchEmptyState;
     private readonly DraftStack _draftStack = new();
@@ -99,6 +101,7 @@ public partial class MainWindow : Window
     private bool _closingForExit;
     private bool _hotkeysPausedForSettings;
     private bool _hotkeysPausedForSearch;
+    private uint _temporarilyDisabledProcessId;
     private bool _conversionRunning;
     private bool _updatingKeepAwakeToggle;
     private bool _updatingCaptureExclusionToggle;
@@ -313,6 +316,8 @@ public partial class MainWindow : Window
             if (!_hotkeysPausedForSettings && !_hotkeysPausedForSearch)
                 RegisterConfiguredShortcuts(reportCustomFailures: false);
         };
+        _foregroundAppHotkeyTimer.Tick += (_, _) => CheckForegroundAppHotkeyScope();
+        _foregroundAppHotkeyTimer.Start();
         RefreshMemoryStatus();
         _benchmarkRecordingTimer.Tick += BenchmarkRecordingTimer_Tick;
         Closing += MainWindow_Closing;
@@ -460,6 +465,8 @@ public partial class MainWindow : Window
         {
             VoicePhrasesDisplay = GetVoicePhrasesDisplay("checkUpdates")
         });
+        _commands.Add(new CommandRow("disableJmdForApp", "Desabilitar JMD neste aplicativo", "Suspende os outros atalhos enquanto este aplicativo estiver em primeiro plano.", GetShortcut("disableJmdForApp")));
+        _commands.Add(new CommandRow("enableJmdForApp", "Habilitar JMD neste aplicativo", "Reativa os atalhos do JMD imediatamente.", GetShortcut("enableJmdForApp")));
         _commands.Add(new CommandRow("transcribe", "Transcrever", "Digita a fala reconhecida pelo Jey; uma pausa de 3 segundos encerra.", "Sem atalho")
         {
             VoicePhrasesDisplay = GetVoicePhrasesDisplay("transcribe")
@@ -492,6 +499,11 @@ public partial class MainWindow : Window
         if (_hotkeysPausedForSettings || _hotkeysPausedForSearch)
         {
             _hotkeys.UnregisterAll();
+            return;
+        }
+        if (IsForegroundAppTemporarilyDisabled())
+        {
+            RegisterSessionControlShortcuts(resetRegistrations);
             return;
         }
         if (resetRegistrations) _hotkeys.UnregisterAll();
@@ -545,6 +557,56 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool IsForegroundAppTemporarilyDisabled()
+    {
+        if (_temporarilyDisabledProcessId == 0) return false;
+        var foreground = _keyboard.GetForegroundWindow();
+        if (foreground == IntPtr.Zero) return false;
+        GetWindowThreadProcessId(foreground, out var processId);
+        return processId == _temporarilyDisabledProcessId;
+    }
+
+    private void RegisterSessionControlShortcuts(bool resetRegistrations = false)
+    {
+        if (_hotkeys is null) return;
+        if (resetRegistrations) _hotkeys.UnregisterAll();
+        foreach (var id in new[] { "disableJmdForApp", "enableJmdForApp" })
+        {
+            if (!ShortcutParser.TryParse(GetShortcut(id), out var binding, out _)) continue;
+            _hotkeys.TryRegister(id, binding!, out _);
+        }
+        foreach (var shortcut in _settings.CustomShortcuts)
+            _hotkeys.Unregister(shortcut.Id);
+    }
+
+    private void CheckForegroundAppHotkeyScope()
+    {
+        if (_temporarilyDisabledProcessId == 0 || IsForegroundAppTemporarilyDisabled()) return;
+        _temporarilyDisabledProcessId = 0;
+        if (!_hotkeysPausedForSettings && !_hotkeysPausedForSearch)
+            RegisterConfiguredShortcuts(resetRegistrations: true, reportCustomFailures: false);
+    }
+
+    private void DisableJmdForForegroundApp()
+    {
+        var foreground = _keyboard.GetForegroundWindow();
+        if (foreground == IntPtr.Zero) return;
+        GetWindowThreadProcessId(foreground, out var processId);
+        if (processId == 0 || processId == Environment.ProcessId) return;
+        _temporarilyDisabledProcessId = processId;
+        RegisterSessionControlShortcuts(resetRegistrations: true);
+        SetStatus("Atalhos do JMD pausados neste aplicativo. Serão reativados ao trocar de aplicativo.", true);
+    }
+
+    private void EnableJmdForForegroundApp()
+    {
+        if (_temporarilyDisabledProcessId == 0) return;
+        _temporarilyDisabledProcessId = 0;
+        if (!_hotkeysPausedForSettings && !_hotkeysPausedForSearch)
+            RegisterConfiguredShortcuts(resetRegistrations: true, reportCustomFailures: false);
+        SetStatus("Atalhos do JMD reativados.", true);
+    }
+
     private void PauseConfiguredShortcuts()
     {
         _hotkeysPausedForSettings = true;
@@ -573,6 +635,7 @@ public partial class MainWindow : Window
         _shortcutRows.Clear();
         _shortcutStatusLabels.Clear();
         _shortcutCards.Clear();
+        _shortcutEditors.Clear();
         _shortcutSearchBox = null;
         _shortcutSearchEmptyState = null;
         AddManagementNavigation(SettingsPanel, workflowsSelected: false);
@@ -640,7 +703,9 @@ public partial class MainWindow : Window
             ("screenShare", "Ver tela do celular", "Abre a tela de um Android conectado e solicita autorização para transmitir."),
             ("desktopScreenShare", "Ver tela do computador no celular", "Transmite a tela principal para um Android conectado."),
             ("transcribe", "Transcrever", "Digita o que você disser após o comando; pausa de 3 segundos encerra."),
-            ("checkUpdates", "Verificar atualizações JMD", "Abre Sobre e consulta uma nova versão.")
+            ("checkUpdates", "Verificar atualizações JMD", "Abre Sobre e consulta uma nova versão."),
+            ("disableJmdForApp", "Desabilitar JMD neste aplicativo", "Suspende os outros atalhos enquanto este aplicativo estiver em primeiro plano."),
+            ("enableJmdForApp", "Habilitar JMD neste aplicativo", "Reativa os atalhos do JMD imediatamente.")
         ];
         foreach (var command in configurableCommands.OrderBy(command => command.Name, StringComparer.CurrentCultureIgnoreCase))
             AddShortcutRow(command.Id, command.Name, command.Description);
@@ -685,6 +750,7 @@ public partial class MainWindow : Window
         _shortcutRows.Clear();
         _shortcutStatusLabels.Clear();
         _shortcutCards.Clear();
+        _shortcutEditors.Clear();
         _shortcutSearchBox = null;
         _shortcutSearchEmptyState = null;
         AddManagementNavigation(WorkflowSettingsPanel, workflowsSelected: true);
@@ -704,6 +770,48 @@ public partial class MainWindow : Window
             FontSize = 12,
             Margin = new Thickness(0, 0, 0, 12)
         });
+        WorkflowSettingsPanel.Children.Add(new TextBlock
+        {
+            Text = "Exemplos de workflow",
+            Foreground = Brushes.White,
+            FontSize = 14,
+            FontWeight = FontWeights.SemiBold,
+            Margin = new Thickness(0, 0, 0, 6)
+        });
+        var updateExampleCard = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(49, 52, 61)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(10),
+            Margin = new Thickness(0, 0, 0, 10)
+        };
+        var updateExampleLayout = new DockPanel { LastChildFill = true };
+        var activateUpdateExample = new Button
+        {
+            Content = "Ativar exemplo",
+            Padding = new Thickness(10, 6, 10, 6),
+            Margin = new Thickness(10, 0, 0, 0),
+            Background = new SolidColorBrush(Color.FromRgb(180, 243, 106)),
+            Foreground = new SolidColorBrush(Color.FromRgb(23, 25, 31)),
+            BorderThickness = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        activateUpdateExample.Click += (_, _) => CreateCustomShortcutFromDialog(template: CreateUpdateConfirmationWorkflowTemplate(),
+            templatePhrases: ["verificar atualizações com confirmação"]);
+        DockPanel.SetDock(activateUpdateExample, Dock.Right);
+        updateExampleLayout.Children.Add(activateUpdateExample);
+        updateExampleLayout.Children.Add(new TextBlock
+        {
+            Text = "Verificar atualizações e pedir confirmação por voz antes de instalar. Ao ativar, você pode editar a frase de voz e o atalho.",
+            Foreground = new SolidColorBrush(Color.FromRgb(210, 214, 222)),
+            FontSize = 11,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        updateExampleCard.Child = updateExampleLayout;
+        WorkflowSettingsPanel.Children.Add(updateExampleCard);
         AddShortcutRow("createCustomShortcut", "Criar workflow personalizado", "Configura o atalho global e as frases de voz para abrir o editor de workflows.", WorkflowSettingsPanel);
 
         var addCustomShortcut = new Button
@@ -852,6 +960,47 @@ public partial class MainWindow : Window
         }
     }
 
+    private static CustomShortcutEntry CreateUpdateConfirmationWorkflowTemplate()
+    {
+        const string ask = "update-confirmation-ask";
+        const string current = "update-confirmation-current";
+        const string error = "update-confirmation-error";
+        const string listen = "update-confirmation-listen";
+        const string yesSim = "update-confirmation-yes-sim";
+        const string yesQuero = "update-confirmation-yes-quero";
+        const string yesAtualizar = "update-confirmation-yes-atualizar";
+        const string install = "update-confirmation-install";
+        const string declined = "update-confirmation-declined";
+        static CustomWorkflowStep Condition(string id, string variable, string condition, string expected, string yes, string no) => new()
+        {
+            Id = id, Action = "IfVariable", Value = variable, ControlCondition = condition, ExpectedControlValue = expected,
+            UseExplicitControlTargets = true, TrueTargetStepId = yes, FalseTargetStepId = no
+        };
+
+        return new CustomShortcutEntry
+        {
+            Name = "Atualização com confirmação por voz",
+            Shortcut = string.Empty,
+            AllowJmdroidExecution = false,
+            Steps =
+            [
+                new() { Action = "JmdCommand", Value = "ShowAbout" },
+                new() { Action = "JmdCommand", Value = "CheckUpdates", VariableName = "updateState" },
+                Condition("update-confirmation-available", "updateState", "Equals", "available", ask, current),
+                Condition("update-confirmation-is-current", "updateState", "Equals", "current", current, error),
+                new() { Id = current, Action = "Speak", Value = "O JMD já está na versão mais recente." },
+                new() { Id = error, Action = "Speak", Value = "Não consegui confirmar se há uma atualização. Confira o status na tela Sobre." },
+                new() { Id = ask, Action = "Speak", Value = "Há uma atualização do JMD disponível. Deseja instalar? Diga sim, quero ou atualizar nos próximos dez segundos." },
+                new() { Id = listen, Action = "ListenVoice", VariableName = "updateAnswer", TimeoutMilliseconds = 10000 },
+                Condition(yesSim, "updateAnswer", "Contains", "sim", install, yesQuero),
+                Condition(yesQuero, "updateAnswer", "Contains", "quero", install, yesAtualizar),
+                Condition(yesAtualizar, "updateAnswer", "Contains", "atualizar", install, declined),
+                new() { Id = install, Action = "JmdCommand", Value = "InstallUpdate" },
+                new() { Id = declined, Action = "Speak", Value = "Sem confirmação dentro de dez segundos. Não iniciei a atualização." }
+            ]
+        };
+    }
+
     private void AddManagementNavigation(StackPanel panel, bool workflowsSelected)
     {
         var navigation = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
@@ -953,6 +1102,7 @@ public partial class MainWindow : Window
             VerticalContentAlignment = VerticalAlignment.Center,
             ToolTip = "Foque o campo e pressione a combinação desejada"
         };
+        _shortcutEditors[id] = editor;
         Grid.SetColumn(editor, 1);
         editor.PreviewKeyDown += ShortcutEditor_PreviewKeyDown;
         grid.Children.Add(editor);
@@ -1220,9 +1370,10 @@ public partial class MainWindow : Window
         editor.Text = new ShortcutBinding(modifiers, KeyInterop.VirtualKeyFromKey(key)).ToString();
     }
 
-    private async void CreateCustomShortcutFromDialog(CustomShortcutEntry? existing = null)
+    private async void CreateCustomShortcutFromDialog(CustomShortcutEntry? existing = null, CustomShortcutEntry? template = null,
+        IEnumerable<string>? templatePhrases = null)
     {
-        var initialTarget = existing is null ? await CaptureSelectedWorkflowTargetAsync() : null;
+        var initialTarget = existing is null && template is null ? await CaptureSelectedWorkflowTargetAsync() : null;
         (string Name, string Target, string Shortcut, bool FocusIfAlreadyOpen, bool AllowJmdroidExecution, string? IconTarget, string? IconDataUrl, List<CustomWorkflowStep> Steps)? previous = existing is null
             ? null : (existing.Name, existing.Target, existing.Shortcut, existing.FocusIfAlreadyOpen,
                 existing.AllowJmdroidExecution,
@@ -1234,11 +1385,12 @@ public partial class MainWindow : Window
                     MonitorDeviceName = step.MonitorDeviceName, ControlCondition = step.ControlCondition,
                     SkipStepsWhenFalse = step.SkipStepsWhenFalse, MouseAction = step.MouseAction,
                     ChromeProfileDirectory = step.ChromeProfileDirectory, UseExplicitControlTargets = step.UseExplicitControlTargets,
+                    InputMappings = step.InputMappings, OutputMappings = step.OutputMappings,
                     TrueTargetStepId = step.TrueTargetStepId, FalseTargetStepId = step.FalseTargetStepId,
                     ExpectedControlValue = step.ExpectedControlValue, JumpTargetStepId = step.JumpTargetStepId
                 }).ToList());
         var previousPhrases = existing is not null && _settings.VoicePhrases.TryGetValue(existing.Id, out var savedPhrases)
-            ? savedPhrases.ToList() : [];
+            ? savedPhrases.ToList() : templatePhrases?.ToList() ?? [];
         var dialog = new CustomShortcutEditorWindow(existing, previousPhrases,
             _settings.WorkflowVariables.Select(variable => variable.Name),
             draft => ValidateCustomWorkflowDraft(draft, existing?.Id),
@@ -1250,7 +1402,11 @@ public partial class MainWindow : Window
                 Shortcut = draft.Shortcut,
                 FocusIfAlreadyOpen = draft.FocusIfAlreadyOpen,
                 Steps = draft.Steps
-            }, isTestExecution: true), initialTarget);
+            }, isTestExecution: true), initialTarget, template,
+            _commands.Where(command => IsWorkflowInvokableJmdCommand(command.Id))
+                .Select(command => (command.Name, command.Id)),
+            _settings.CustomShortcuts.Where(workflow => workflow.Id != existing?.Id)
+                .Select(workflow => (workflow.Name, workflow.Id)));
         dialog.Owner = this;
         PrepareWindowForCaptureExclusion(dialog);
         _showingDialog = true;
@@ -1414,6 +1570,8 @@ public partial class MainWindow : Window
         if (steps.Any(step => step.Action == "Type" && string.IsNullOrEmpty(step.Value))) return "Informe o texto a digitar em cada etapa de texto.";
         if (steps.Any(step => step.Action == "Speak" && string.IsNullOrWhiteSpace(step.Value))) return "Informe o texto que o Jey deve falar.";
         if (steps.Any(step => step.Action == "Wait" && (!int.TryParse(step.Value, out var milliseconds) || milliseconds is < 1 or > 60000))) return "A etapa de espera deve ter entre 1 e 60000 ms.";
+        if (steps.Any(step => step.Action == "ListenVoice" && !WorkflowVoiceCapturePolicy.IsValidTimeout(step.TimeoutMilliseconds)))
+            return $"O tempo limite da escuta por voz deve ficar entre {WorkflowVoiceCapturePolicy.MinimumTimeoutMilliseconds} e {WorkflowVoiceCapturePolicy.MaximumTimeoutMilliseconds} ms.";
         if (steps.Any(step => ((step.Action is "Focus" or "WaitControl") && !WorkflowControlIdentifierPolicy.TryParse(step.Value, out _)) ||
             (step.Action == "IfControl" && (!Enum.TryParse<WorkflowControlCondition>(step.ControlCondition, true, out var parsedCondition) ||
                 (parsedCondition is not (WorkflowControlCondition.WindowVisible or WorkflowControlCondition.WindowActive) && !WorkflowControlIdentifierPolicy.TryParse(step.Value, out _))))))
@@ -1426,10 +1584,30 @@ public partial class MainWindow : Window
             (!Enum.TryParse<WorkflowControlCondition>(step.ControlCondition, true, out var condition) ||
              !Enum.IsDefined(condition) || step.SkipStepsWhenFalse is < 0 or > 100)))
             return "Configure uma condição válida e um número de etapas a pular entre 0 e 100.";
+        if (steps.Any(step => step.Action == "IfVariable" &&
+            (!Enum.TryParse<WorkflowVariableCondition>(step.ControlCondition, true, out var condition) ||
+             !Enum.IsDefined(condition) || step.SkipStepsWhenFalse is < 0 or > 100)))
+            return "Configure uma condição de variável válida e um número de etapas a pular entre 0 e 100.";
+        if (steps.Any(step => step.Action == "JmdCommand" &&
+            (!WorkflowJmdCommandPolicy.IsSupported(step.Value) ||
+             WorkflowJmdCommandPolicy.CapturesResult(step.Value) && !Regex.IsMatch(step.VariableName, "^[A-Za-z][A-Za-z0-9_]{0,39}$"))))
+            return "Escolha uma ação válida do JMD e informe a variável que receberá o resultado da consulta de atualizações.";
+        if (steps.Any(step => step.Action == "RunCommand" && !IsWorkflowInvokableJmdCommand(step.Value)))
+            return "Escolha um comando do JMD disponível para workflows.";
+        if (steps.Any(step => step.Action == "CallWorkflow" &&
+            (step.Value == exceptId || !_settings.CustomShortcuts.Any(workflow => workflow.Id == step.Value))))
+            return "Escolha outro workflow existente para chamar.";
+        foreach (var step in steps.Where(step => step.Action == "CallWorkflow"))
+        {
+            if (!WorkflowCallMappingPolicy.TryParse(step.InputMappings, out _) ||
+                !WorkflowCallMappingPolicy.TryParse(step.OutputMappings, out var outputMappings) ||
+                outputMappings.Any(mapping => !Regex.IsMatch(mapping.Source, "^[A-Za-z][A-Za-z0-9_]{0,39}$")))
+                return "Confira os mapeamentos. Use uma associação por linha no formato nome=valor.";
+        }
         var stepIndexesById = steps.Select((step, index) => (step.Id, index)).ToDictionary(pair => pair.Id, pair => pair.index, StringComparer.Ordinal);
         foreach (var (step, index) in steps.Select((step, index) => (step, index)))
         {
-            var targets = step.Action == "IfControl" && step.UseExplicitControlTargets
+            var targets = (step.Action is "IfControl" or "IfVariable") && step.UseExplicitControlTargets
                 ? new[] { step.TrueTargetStepId, step.FalseTargetStepId }
                 : step.Action == "Jump" ? new[] { step.JumpTargetStepId } : [];
             foreach (var targetId in targets.Where(id => !string.IsNullOrWhiteSpace(id)))
@@ -1450,20 +1628,41 @@ public partial class MainWindow : Window
         availableAtRuntime.UnionWith(_settings.WorkflowVariables.Select(variable => variable.Name));
         foreach (var step in steps)
         {
-            if ((step.Action is "PromptVariable" or "SetVariable") && !Regex.IsMatch(step.VariableName, "^[A-Za-z][A-Za-z0-9_]{0,39}$"))
+            if ((step.Action is "PromptVariable" or "SetVariable" or "ListenVoice" ||
+                 step.Action == "JmdCommand" && WorkflowJmdCommandPolicy.CapturesResult(step.Value)) &&
+                !Regex.IsMatch(step.VariableName, "^[A-Za-z][A-Za-z0-9_]{0,39}$"))
                 return "Informe um nome de variável começando por letra e usando apenas letras, números ou sublinhado (até 40 caracteres).";
             if (step.Action == "PromptVariable" && string.IsNullOrWhiteSpace(step.Value)) return "Informe a pergunta para solicitar o valor.";
             if (step.Action == "SetVariable" && string.IsNullOrWhiteSpace(step.Value)) return "Informe o texto ou valor para guardar na variável.";
+            if (step.Action == "IfVariable" && string.IsNullOrWhiteSpace(step.Value)) return "Informe o nome da variável que será verificada.";
+            if (step.Action == "IfVariable" && !availableAtRuntime.Contains(step.Value))
+                return $"A variável {step.Value} precisa ser definida em uma etapa anterior ou nas variáveis globais.";
+            if (step.Action == "CallWorkflow")
+            {
+                WorkflowCallMappingPolicy.TryParse(step.InputMappings, out var inputs);
+                WorkflowCallMappingPolicy.TryParse(step.OutputMappings, out var outputs);
+                foreach (var mapping in inputs)
+                {
+                    foreach (var token in Regex.Matches(mapping.Source, "\\{\\{([A-Za-z][A-Za-z0-9_]{0,39})\\}\\}").Select(match => match.Groups[1].Value))
+                        if (!WorkflowSpeechTemplatePolicy.IsBuiltInVariable(token) && !availableAtRuntime.Contains(token))
+                            return $"A variável {{{{{token}}}}} precisa ser definida antes da chamada do workflow.";
+                }
+                foreach (var mapping in outputs) availableAtRuntime.Add(mapping.Target);
+            }
             if (step.Action == "CopyText" && string.IsNullOrEmpty(step.Value)) return "Informe o texto que será copiado.";
             if (step.Action == "CopyHyperlink" && (string.IsNullOrWhiteSpace(step.Value) || string.IsNullOrWhiteSpace(step.DisplayText)))
                 return "Informe o endereço do hiperlink e o texto visível.";
-            var templates = step.Action == "CopyHyperlink" ? new[] { step.Value, step.DisplayText } : new[] { step.Value };
+            var templates = step.Action == "CopyHyperlink" ? new[] { step.Value, step.DisplayText }
+                : step.Action is "IfControl" or "IfVariable" ? new[] { step.ExpectedControlValue }
+                : new[] { step.Value };
             foreach (var token in templates.SelectMany(template => Regex.Matches(template, "\\{\\{([A-Za-z][A-Za-z0-9_]{0,39})\\}\\}").Select(match => match.Groups[1].Value)))
             {
                 if (!WorkflowSpeechTemplatePolicy.IsBuiltInVariable(token) && !availableAtRuntime.Contains(token))
                     return $"A variável {{{{{token}}}}} precisa ser capturada por uma frase de voz, cadastrada globalmente ou definida em uma etapa anterior.";
             }
-            if (step.Action is "PromptVariable" or "SetVariable") availableAtRuntime.Add(step.VariableName);
+            if (step.Action is "PromptVariable" or "SetVariable" or "ListenVoice" ||
+                step.Action == "JmdCommand" && WorkflowJmdCommandPolicy.CapturesResult(step.Value))
+                availableAtRuntime.Add(step.VariableName);
         }
         if (shortcutText.Length > 0 && !ShortcutParser.TryParse(shortcutText, out _, out var shortcutError)) return shortcutError ?? "Atalho inválido.";
         if (shortcutText.Length > 0 && HasShortcutConflict(shortcutText, exceptId)) return "Essa combinação de teclas já está associada a outro comando.";
@@ -1473,11 +1672,31 @@ public partial class MainWindow : Window
         return null;
     }
 
+    private bool IsWorkflowInvokableJmdCommand(string commandId)
+        => commandId is not ("createCustomShortcut" or "disableJmdForApp" or "enableJmdForApp" or "hibernate" or "suspend" or "lock") &&
+           _commands.Any(command => command.Id == commandId && !command.IsCustomShortcut);
+
     private void EditCustomCommandButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id }) return;
         var entry = _settings.CustomShortcuts.FirstOrDefault(item => item.Id == id);
         if (entry is not null) CreateCustomShortcutFromDialog(entry);
+    }
+
+    private void EditShortcutButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id }) return;
+        ShowShortcutSettings();
+        var command = _commands.FirstOrDefault(item => item.Id == id);
+        if (command is null || !_shortcutCards.TryGetValue(id, out var card) ||
+            !_shortcutEditors.TryGetValue(id, out var editor)) return;
+        _shortcutSearchBox!.Text = command.Name;
+        Dispatcher.BeginInvoke(() =>
+        {
+            card.BringIntoView();
+            editor.Focus();
+            editor.SelectAll();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private void RemoveCustomCommandButton_Click(object sender, RoutedEventArgs e)
@@ -1777,7 +1996,7 @@ public partial class MainWindow : Window
     [
         "palette", "clipboard", "selection", "upperCase", "lowerCase", "titleCase", "jsonPretty", "jsonCompact",
         "snippets", "saveSnippet", "draftSave", "draftRestore", "todoCreate", "todoAppendSelection", "todoPanel", "todoPanelClose", "screenShare", "desktopScreenShare", "about",
-        "checkUpdates", "transcribe", "createCustomShortcut",
+        "checkUpdates", "transcribe", "createCustomShortcut", "disableJmdForApp", "enableJmdForApp",
         .. SystemPowerCommandCatalog.All.Select(command => command.Id)
     ];
 
@@ -1914,6 +2133,12 @@ public partial class MainWindow : Window
             var succeeded = true;
             switch (id)
             {
+                case "disableJmdForApp":
+                    DisableJmdForForegroundApp();
+                    break;
+                case "enableJmdForApp":
+                    EnableJmdForForegroundApp();
+                    break;
                 case "todoCreate":
                     await CreateTodoTaskAsync();
                     break;
@@ -2047,7 +2272,8 @@ public partial class MainWindow : Window
     }
 
     private async Task<bool> RunCustomWorkflowAsync(CustomShortcutEntry shortcut, VoiceCommandInvocation? voiceCommand = null,
-        IReadOnlyDictionary<string, string>? dynamicVariables = null, string? matchedPhrase = null, bool isTestExecution = false)
+        IReadOnlyDictionary<string, string>? dynamicVariables = null, string? matchedPhrase = null, bool isTestExecution = false,
+        Dictionary<string, string>? sharedWorkflowVariables = null, HashSet<string>? workflowCallStack = null)
     {
         var currentStepDescription = "Preparação do workflow";
         var restoreInitialFocus = _focusedText.CaptureFocusRestorer(isTestExecution ? IntPtr.Zero : _previousWindow);
@@ -2061,7 +2287,11 @@ public partial class MainWindow : Window
                 steps = [new CustomWorkflowStep { Action = "Open", Value = shortcut.Target }];
             if (steps.Count == 0)
                 throw new InvalidOperationException($"O workflow {shortcut.Name} não tem etapas.");
-            var workflowVariables = (voiceCommand?.Variables ?? dynamicVariables ?? new Dictionary<string, string>())
+            var activeCallStack = new HashSet<string>(workflowCallStack ?? [], StringComparer.Ordinal);
+            if (!WorkflowCallMappingPolicy.IsValidCallDepth(activeCallStack.Count) || !activeCallStack.Add(shortcut.Id))
+                throw new InvalidOperationException("A chamada de workflows excedeu a profundidade permitida ou entrou em um ciclo.");
+            var workflowVariables = sharedWorkflowVariables ??
+                (voiceCommand?.Variables ?? dynamicVariables ?? new Dictionary<string, string>())
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
 
             var firstLaunch = true;
@@ -2087,6 +2317,11 @@ public partial class MainWindow : Window
                     "Speak" => "Falar texto em voz alta",
                     "PromptVariable" => "Solicitar valor",
                     "SetVariable" => "Definir variável",
+                    "ListenVoice" => "Ouvir resposta por voz",
+                    "IfVariable" => "Verificar variável",
+                    "JmdCommand" => "Executar ação do JMD",
+                    "RunCommand" => "Executar comando do JMD",
+                    "CallWorkflow" => "Chamar outro workflow",
                     "CopyText" => "Copiar texto",
                     "CopyHyperlink" => "Copiar hiperlink",
                     "PasteClipboard" => "Colar área de transferência",
@@ -2112,6 +2347,70 @@ public partial class MainWindow : Window
                         break;
                     case "SetVariable":
                         workflowVariables[step.VariableName] = ExpandWorkflowVariables(step.Value, workflowVariables);
+                        break;
+                    case "ListenVoice":
+                        ShowJeyProcessingNotification($"Aguardando resposta por voz · até {step.TimeoutMilliseconds / 1000d:0.#} s");
+                        try
+                        {
+                            workflowVariables[step.VariableName] = await ListenForWorkflowVoiceResponseAsync(step.TimeoutMilliseconds) ?? string.Empty;
+                        }
+                        finally { CloseJeyProcessingNotification(); }
+                        break;
+                    case "JmdCommand":
+                        switch (step.Value)
+                        {
+                            case "ShowAbout":
+                                ShowAboutPage();
+                                break;
+                            case "CheckUpdates":
+                                workflowVariables[step.VariableName] = await CheckForUpdatesAsync(installWhenAvailable: false);
+                                break;
+                            case "InstallUpdate":
+                                if (isTestExecution)
+                                    SetStatus("No teste do workflow, a etapa de instalação foi ignorada.", true);
+                                else
+                                    await InstallUpdateAsync();
+                                break;
+                            default:
+                                throw new InvalidOperationException("A ação do JMD desta etapa não é compatível.");
+                        }
+                        break;
+                    case "RunCommand":
+                        if (!IsWorkflowInvokableJmdCommand(step.Value))
+                            throw new InvalidOperationException("O comando selecionado não pode ser chamado por um workflow.");
+                        if (_settings.DisabledCommands.Contains(step.Value))
+                            throw new InvalidOperationException("Ative o comando selecionado em Gerenciar atalhos antes de usá-lo no workflow.");
+                        if (!await HandleHotkeyAsync(step.Value))
+                            throw new InvalidOperationException("O comando do JMD não foi concluído.");
+                        break;
+                    case "CallWorkflow":
+                        var calledWorkflow = _settings.CustomShortcuts.FirstOrDefault(candidate => candidate.Id == step.Value)
+                            ?? throw new InvalidOperationException("O workflow chamado não existe mais.");
+                        if (!WorkflowCallMappingPolicy.TryParse(step.InputMappings, out var inputMappings) ||
+                            !WorkflowCallMappingPolicy.TryParse(step.OutputMappings, out var outputMappings))
+                            throw new InvalidOperationException("Os mapeamentos de entrada ou saída do workflow estão inválidos.");
+                        var calledVariables = new Dictionary<string, string>(workflowVariables, StringComparer.OrdinalIgnoreCase);
+                        foreach (var mapping in inputMappings)
+                            calledVariables[mapping.Target] = ExpandWorkflowVariables(mapping.Source, workflowVariables);
+                        var previousParentWindow = _previousWindow;
+                        _previousWindow = activeWorkflowWindow;
+                        bool calledWorkflowSucceeded;
+                        try
+                        {
+                            calledWorkflowSucceeded = await RunCustomWorkflowAsync(calledWorkflow, dynamicVariables: calledVariables,
+                                isTestExecution: isTestExecution, sharedWorkflowVariables: calledVariables, workflowCallStack: activeCallStack);
+                        }
+                        finally { _previousWindow = previousParentWindow; }
+                        if (!calledWorkflowSucceeded)
+                            throw new InvalidOperationException($"O workflow chamado ‘{calledWorkflow.Name}’ falhou.");
+                        if (calledWorkflow.Steps.Any(childStep => IsWorkflowLaunchAction(childStep.Action)))
+                            activeWorkflowWindow = WorkflowWindowAutomation.FindForegroundWindow()?.Handle ?? activeWorkflowWindow;
+                        foreach (var mapping in outputMappings)
+                        {
+                            if (!Regex.IsMatch(mapping.Source, "^[A-Za-z][A-Za-z0-9_]{0,39}$"))
+                                throw new InvalidOperationException("O nome de uma variável de saída do workflow chamado é inválido.");
+                            workflowVariables[mapping.Target] = calledVariables.TryGetValue(mapping.Source, out var outputValue) ? outputValue : string.Empty;
+                        }
                         break;
                     case "CopyText":
                         System.Windows.Clipboard.SetText(ExpandWorkflowVariables(step.Value, workflowVariables));
@@ -2299,16 +2598,28 @@ public partial class MainWindow : Window
                             throw new TimeoutException($"O controle ‘{controlIdentifier}’ não apareceu em {step.TimeoutMilliseconds} ms.");
                         break;
                     case "IfControl":
+                    case "IfVariable":
+                        bool conditionMatches;
+                        if (step.Action == "IfVariable")
+                        {
+                            workflowVariables.TryGetValue(step.Value, out var variableValue);
+                            Enum.TryParse<WorkflowVariableCondition>(step.ControlCondition, true, out var variableCondition);
+                            conditionMatches = WorkflowVariableConditionPolicy.Matches(variableValue, variableCondition,
+                                ExpandWorkflowVariables(step.ExpectedControlValue, workflowVariables));
+                        }
+                        else
+                        {
                         var conditionalIdentifier = ExpandWorkflowVariables(step.Value, workflowVariables);
                         activeWorkflowWindow = GetWorkflowWindow(activeWorkflowWindow);
                         Enum.TryParse<WorkflowControlCondition>(step.ControlCondition, true, out var condition);
                         var observation = activeWorkflowWindow == IntPtr.Zero ? null : _focusedText.FindControlObservation(conditionalIdentifier, activeWorkflowWindow);
-                        var conditionMatches = WorkflowControlConditionPolicy.Matches(condition, observation is not null,
+                        conditionMatches = WorkflowControlConditionPolicy.Matches(condition, observation is not null,
                             observation?.IsEnabled == true, observation?.IsOffscreen == true, observation?.IsChecked,
                             observation?.Value, ExpandWorkflowVariables(step.ExpectedControlValue, workflowVariables),
                             activeWorkflowWindow != IntPtr.Zero,
                             WorkflowWindowAutomation.IsVisibleWindow(activeWorkflowWindow),
                             WorkflowWindowAutomation.IsForegroundWindow(activeWorkflowWindow));
+                        }
                         if (step.UseExplicitControlTargets)
                         {
                             var targetId = conditionMatches ? step.TrueTargetStepId : step.FalseTargetStepId;
@@ -2391,6 +2702,34 @@ public partial class MainWindow : Window
                 voiceCommand, isFailure: true, failureDetails: failureDetails);
             SetStatus($"Workflow interrompido ({shortcut.Name}): {exception.Message}", false, failureDetails);
             return false;
+        }
+    }
+
+    private async Task<string?> ListenForWorkflowVoiceResponseAsync(int timeoutMilliseconds)
+    {
+        var service = _voiceWakeWord;
+        var ownsService = service is null;
+        if (service is null)
+        {
+            service = new VoiceWakeWordService(
+                _settings.JeyPortugueseModel,
+                _settings.JeyEnglishModel,
+                _settings.JeyWakeWordClosedGrammarEnabled,
+                _settings.JeyWakeWordMinimumConfidencePercent,
+                _settings.JeyCommandClosedGrammarEnabled,
+                _settings.JeyCommandMinimumConfidencePercent,
+                _settings.JeyAdditionalWakeWords);
+            try { service.Start(); }
+            catch
+            {
+                service.Dispose();
+                throw;
+            }
+        }
+        try { return await service.ListenForWorkflowResponseAsync(timeoutMilliseconds); }
+        finally
+        {
+            if (ownsService) service.Dispose();
         }
     }
 
@@ -6280,12 +6619,13 @@ public partial class MainWindow : Window
         await CheckForUpdatesAsync(installWhenAvailable: true);
     }
 
-    private async Task CheckForUpdatesAsync(bool installWhenAvailable)
+    private async Task<string> CheckForUpdatesAsync(bool installWhenAvailable)
     {
-        if (TryShowGitHubRateLimitWait()) return;
-        if (_checkingUpdates) return;
+        if (TryShowGitHubRateLimitWait()) return "error";
+        if (_checkingUpdates) return "error";
         _checkingUpdates = true;
         var shouldInstall = false;
+        var updateState = "error";
         InstallUpdateButton.Visibility = Visibility.Collapsed;
         SilentUpdateToggle.Visibility = Visibility.Collapsed;
         UpdateStatusText.Text = "Consultando a versão mais recente no GitHub…";
@@ -6295,7 +6635,7 @@ public partial class MainWindow : Window
             client.DefaultRequestHeaders.UserAgent.ParseAdd("JMD-App");
             using var response = await client.GetAsync("https://api.github.com/repos/deggau/jmd/releases/latest");
             var responseBody = await response.Content.ReadAsStringAsync();
-            if (HandleGitHubRateLimitResponse(response, responseBody)) return;
+            if (HandleGitHubRateLimitResponse(response, responseBody)) return "error";
             response.EnsureSuccessStatusCode();
             ClearGitHubRateLimitRetryAt();
             using var json = JsonDocument.Parse(responseBody);
@@ -6308,6 +6648,7 @@ public partial class MainWindow : Window
 
             if (ReleaseVersionComparison.IsUpdateAvailable(installed, latestTag))
             {
+                updateState = "available";
                 UpdateStatusText.Text = $"Nova versão disponível: {latestVersion} (instalada: {currentVersion}).";
                 if (installWhenAvailable)
                     shouldInstall = true;
@@ -6320,6 +6661,7 @@ public partial class MainWindow : Window
             }
             else
             {
+                updateState = "current";
                 UpdateStatusText.Text = $"Você já está usando a versão mais recente ({currentVersion}).";
             }
         }
@@ -6332,6 +6674,7 @@ public partial class MainWindow : Window
             _checkingUpdates = false;
         }
         if (shouldInstall) await InstallUpdateAsync();
+        return updateState;
     }
 
     private async void InstallUpdateButton_Click(object sender, RoutedEventArgs e)
@@ -7098,6 +7441,7 @@ public partial class MainWindow : Window
         _backupScheduleTimer.Stop();
         _memoryRefreshTimer.Stop();
         _hotkeyRecoveryTimer.Stop();
+        _foregroundAppHotkeyTimer.Stop();
         _benchmarkRecordingTimer.Stop();
         if (_benchmarkRecorder is { } recorder)
         {
@@ -7150,6 +7494,9 @@ public partial class MainWindow : Window
     [DllImport("user32.dll", EntryPoint = "SetForegroundWindow")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindowNative(IntPtr window);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

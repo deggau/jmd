@@ -61,6 +61,21 @@ public sealed class ConversionHistoryTests : IDisposable
     }
 
     [Fact]
+    public void Task_history_does_not_include_other_tasks_with_matching_titles_or_reference_prefixes()
+    {
+        var store = new ConversionHistoryStore(DatabasePath);
+        store.Add("Tarefa concluída — (01/01/2026 - Tarefa 7) Revisar contrato", "", "evento legado da tarefa selecionada");
+        store.Add("Tarefa concluída — (Hoje - Tarefa 70) Revisar contrato", "", "outra tarefa com número parecido");
+        store.Add("Tarefa concluída — (Hoje - Tarefa 8) Revisar contrato", "", "outra tarefa com mesmo título");
+        store.Add("Tarefa concluída — (Hoje - Tarefa 7) Revisar contrato", "", "evento com ID da tarefa selecionada", taskId: "task-7");
+        store.Add("Tarefa concluída — (Hoje - Tarefa 7) Revisar contrato", "", "evento de outra tarefa", taskId: "task-other");
+
+        var entries = store.GetTaskHistory("task-7", "Revisar contrato", "(Hoje - Tarefa 7)");
+
+        Assert.Equal(new[] { "evento legado da tarefa selecionada", "evento com ID da tarefa selecionada" }, entries.Select(entry => entry.AfterValue));
+    }
+
+    [Fact]
     public void Merge_imports_missing_history_and_is_idempotent()
     {
         Directory.CreateDirectory(_directory);

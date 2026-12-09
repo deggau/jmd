@@ -208,14 +208,36 @@
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                   <StackPanel.Style>
                     <Style TargetType="StackPanel">
-                      <Setter Property="Visibility" Value="Collapsed" />
-                      <Style.Triggers><DataTrigger Binding="{Binding IsCustomShortcut}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+                      <Setter Property="Visibility" Value="Visible" />
                     </Style>
                   </StackPanel.Style>
                   <Button Tag="{Binding Id}" Click="EditCustomCommandButton_Click" Content="Editar" Padding="9,5"
-                          Background="#FF30343E" Foreground="White" BorderThickness="0" />
+                          Background="#FF30343E" Foreground="White" BorderThickness="0">
+                    <Button.Style>
+                      <Style TargetType="Button">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers><DataTrigger Binding="{Binding IsCustomShortcut}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                  </Button>
+                  <Button Tag="{Binding Id}" Click="EditShortcutButton_Click" Content="Editar atalho" Padding="9,5"
+                          Background="#FF30343E" Foreground="White" BorderThickness="0">
+                    <Button.Style>
+                      <Style TargetType="Button">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers><DataTrigger Binding="{Binding IsCustomShortcut}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                  </Button>
                   <Button Tag="{Binding Id}" Click="RemoveCustomCommandButton_Click" Content="Remover" Padding="9,5" Margin="6,0,0,0"
-                          Background="#FF30343E" Foreground="White" BorderThickness="0" />
+                          Background="#FF30343E" Foreground="White" BorderThickness="0">
+                    <Button.Style>
+                      <Style TargetType="Button">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers><DataTrigger Binding="{Binding IsCustomShortcut}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+                      </Style>
+                    </Button.Style>
+                  </Button>
                 </StackPanel>
               </Grid>
             </DataTemplate>

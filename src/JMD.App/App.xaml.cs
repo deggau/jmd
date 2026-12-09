@@ -418,6 +418,8 @@ internal sealed class UserSettings
         ["draftSave"] = ShortcutDefaults.ForCommand("draftSave"),
         ["draftRestore"] = ShortcutDefaults.ForCommand("draftRestore"),
         ["screenShare"] = ShortcutDefaults.ForCommand("screenShare"),
+        ["disableJmdForApp"] = ShortcutDefaults.ForCommand("disableJmdForApp"),
+        ["enableJmdForApp"] = ShortcutDefaults.ForCommand("enableJmdForApp"),
         ["todoCreate"] = "Ctrl+Alt+T",
         ["todoAppendSelection"] = "Ctrl+Shift+Q",
         ["todoPanel"] = "Ctrl+Alt+Left",
@@ -489,6 +491,8 @@ internal sealed class CustomWorkflowStep
     public string JumpTargetStepId { get; set; } = string.Empty;
     public string MouseAction { get; set; } = "LeftClick";
     public string ChromeProfileDirectory { get; set; } = string.Empty;
+    public string InputMappings { get; set; } = string.Empty;
+    public string OutputMappings { get; set; } = string.Empty;
 }
 
 internal sealed class WorkflowVariableEntry
@@ -542,6 +546,8 @@ internal sealed class SettingsStore
                     loaded.Shortcuts.TryAdd("lowerCase", ShortcutDefaults.ForCommand("lowerCase"));
                     loaded.Shortcuts.TryAdd("titleCase", ShortcutDefaults.ForCommand("titleCase"));
                     loaded.Shortcuts.TryAdd("screenShare", ShortcutDefaults.ForCommand("screenShare"));
+                    loaded.Shortcuts.TryAdd("disableJmdForApp", ShortcutDefaults.ForCommand("disableJmdForApp"));
+                    loaded.Shortcuts.TryAdd("enableJmdForApp", ShortcutDefaults.ForCommand("enableJmdForApp"));
                     loaded.VoicePhrases ??= new Dictionary<string, List<string>>(StringComparer.Ordinal);
                     loaded.DisabledCommands ??= new HashSet<string>(StringComparer.Ordinal);
                     loaded.Snippets ??= [];

@@ -281,22 +281,18 @@ public sealed class ConversionHistoryStore
         ArgumentOutOfRangeException.ThrowIfNegative(pageIndex);
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
+        var legacyTaskPattern = BuildLegacyTaskHistoryPattern(taskTitle, taskReference);
         command.CommandText = """
             SELECT Id, OccurredAtUtc, CommandName, BeforeValue, AfterValue, ApplicationName, WindowTitle, IsVoiceTriggered, VoiceTranscript, VoiceAudioWav IS NOT NULL, VoiceDurationMilliseconds, VoiceCutMilliseconds, VoiceTranscriptionAudioWav IS NOT NULL, PortugueseTranscriptionTimeMilliseconds, EnglishTranscriptionTimeMilliseconds, IsFailure, FailureDetails, Source, SourceDeviceName, TaskId
             FROM ConversionHistory
             WHERE CommandName LIKE 'Tarefa %' AND (
-                TaskId = $taskId OR (TaskId IS NULL AND (
-                    ($reference <> '' AND CommandName LIKE $referencePattern ESCAPE '\') OR
-                    CommandName LIKE $titlePattern ESCAPE '\'
-                ))
+                TaskId = $taskId OR (TaskId IS NULL AND $legacyTaskPattern <> '' AND CommandName LIKE $legacyTaskPattern ESCAPE '\')
             )
             ORDER BY OccurredAtUtc, Id
             LIMIT $limit OFFSET $offset;
             """;
         command.Parameters.AddWithValue("$taskId", taskId);
-        command.Parameters.AddWithValue("$reference", taskReference ?? string.Empty);
-        command.Parameters.AddWithValue("$referencePattern", $"%{EscapeLike(taskReference ?? string.Empty)}%");
-        command.Parameters.AddWithValue("$titlePattern", $"% — {EscapeLike(taskTitle)}");
+        command.Parameters.AddWithValue("$legacyTaskPattern", legacyTaskPattern);
         command.Parameters.AddWithValue("$limit", pageSize);
         command.Parameters.AddWithValue("$offset", checked(pageIndex * pageSize));
         var entries = new List<ConversionHistoryEntry>(pageSize);
@@ -310,24 +306,30 @@ public sealed class ConversionHistoryStore
         ArgumentException.ThrowIfNullOrWhiteSpace(taskId);
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
+        var legacyTaskPattern = BuildLegacyTaskHistoryPattern(taskTitle, taskReference);
         command.CommandText = """
             SELECT COUNT(*) FROM ConversionHistory
             WHERE CommandName LIKE 'Tarefa %' AND (
-                TaskId = $taskId OR (TaskId IS NULL AND (
-                    ($reference <> '' AND CommandName LIKE $referencePattern ESCAPE '\') OR
-                    CommandName LIKE $titlePattern ESCAPE '\'
-                ))
+                TaskId = $taskId OR (TaskId IS NULL AND $legacyTaskPattern <> '' AND CommandName LIKE $legacyTaskPattern ESCAPE '\')
             );
             """;
         command.Parameters.AddWithValue("$taskId", taskId);
-        command.Parameters.AddWithValue("$reference", taskReference ?? string.Empty);
-        command.Parameters.AddWithValue("$referencePattern", $"%{EscapeLike(taskReference ?? string.Empty)}%");
-        command.Parameters.AddWithValue("$titlePattern", $"% — {EscapeLike(taskTitle)}");
+        command.Parameters.AddWithValue("$legacyTaskPattern", legacyTaskPattern);
         return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static string EscapeLike(string value) => value.Replace("\\", "\\\\", StringComparison.Ordinal)
         .Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal);
+
+    private static string BuildLegacyTaskHistoryPattern(string taskTitle, string? taskReference)
+    {
+        if (string.IsNullOrWhiteSpace(taskReference)) return string.Empty;
+        var markerIndex = taskReference.LastIndexOf("Tarefa ", StringComparison.OrdinalIgnoreCase);
+        if (markerIndex < 0) return string.Empty;
+        var marker = taskReference[markerIndex..];
+        if (!marker.EndsWith(')')) return string.Empty;
+        return $"%{EscapeLike(marker)} {EscapeLike(taskTitle)}";
+    }
 
     public IReadOnlyList<ConversionHistoryEntry> GetTaskHistory(string taskId, string taskTitle, string? taskReference = null)
         => GetTaskHistory(taskId, taskTitle, taskReference, Math.Max(1, CountTaskHistory(taskId, taskTitle, taskReference)), 0);

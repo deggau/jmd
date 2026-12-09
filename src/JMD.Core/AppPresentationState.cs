@@ -158,6 +158,8 @@ public static class ShortcutDefaults
         "draftRestore" => "Ctrl+Shift+Down",
         "screenShare" => "Ctrl+Alt+Shift+V",
         "desktopScreenShare" => "Ctrl+Alt+Shift+D",
+        "disableJmdForApp" => "Ctrl+Alt+0",
+        "enableJmdForApp" => "Ctrl+Alt+1",
         "hibernate" => "Ctrl+Alt+Shift+H",
         "suspend" => "Ctrl+Alt+Shift+S",
         "lock" => "Ctrl+Alt+Shift+L",

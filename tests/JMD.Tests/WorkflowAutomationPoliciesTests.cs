@@ -25,6 +25,11 @@ public sealed class WorkflowAutomationPoliciesTests
     [InlineData("CopyText")]
     [InlineData("CopyHyperlink")]
     [InlineData("PasteClipboard")]
+    [InlineData("ListenVoice")]
+    [InlineData("IfVariable")]
+    [InlineData("JmdCommand")]
+    [InlineData("RunCommand")]
+    [InlineData("CallWorkflow")]
     public void Workflow_step_action_policy_preserves_old_actions_and_accepts_new_actions(string action)
         => Assert.True(WorkflowStepActionPolicy.IsSupported(action));
 
@@ -42,6 +47,61 @@ public sealed class WorkflowAutomationPoliciesTests
     [InlineData(120001, false)]
     public void Workflow_timeout_policy_enforces_bounds(int timeout, bool expected)
         => Assert.Equal(expected, WorkflowTimeoutPolicy.IsValid(timeout));
+
+    [Theory]
+    [InlineData(500, true)]
+    [InlineData(10000, true)]
+    [InlineData(120000, true)]
+    [InlineData(499, false)]
+    [InlineData(120001, false)]
+    public void Workflow_voice_capture_policy_enforces_timeout_bounds(int timeout, bool expected)
+        => Assert.Equal(expected, WorkflowVoiceCapturePolicy.IsValidTimeout(timeout));
+
+    [Theory]
+    [InlineData("ShowAbout", true, false)]
+    [InlineData("CheckUpdates", true, true)]
+    [InlineData("InstallUpdate", true, false)]
+    [InlineData("DeleteFiles", false, false)]
+    public void Jmd_workflow_command_policy_only_exposes_supported_actions(string command, bool supported, bool capturesResult)
+    {
+        Assert.Equal(supported, WorkflowJmdCommandPolicy.IsSupported(command));
+        Assert.Equal(capturesResult, WorkflowJmdCommandPolicy.CapturesResult(command));
+    }
+
+    [Fact]
+    public void Workflow_call_mapping_parses_input_and_output_assignments()
+    {
+        Assert.True(WorkflowCallMappingPolicy.TryParse("id={{taskId}}\nmode=fast", out var mappings));
+        Assert.Equal(new WorkflowVariableMapping("id", "{{taskId}}"), mappings[0]);
+        Assert.Equal(new WorkflowVariableMapping("mode", "fast"), mappings[1]);
+    }
+
+    [Theory]
+    [InlineData("=value")]
+    [InlineData("target=")]
+    [InlineData("bad-name=value")]
+    [InlineData("target=a\ntarget=b")]
+    public void Workflow_call_mapping_rejects_invalid_or_duplicate_destinations(string mapping)
+        => Assert.False(WorkflowCallMappingPolicy.TryParse(mapping, out _));
+
+    [Fact]
+    public void Workflow_call_depth_is_bounded()
+    {
+        Assert.True(WorkflowCallMappingPolicy.IsValidCallDepth(WorkflowCallMappingPolicy.MaximumCallDepth - 1));
+        Assert.False(WorkflowCallMappingPolicy.IsValidCallDepth(WorkflowCallMappingPolicy.MaximumCallDepth));
+    }
+
+    [Theory]
+    [InlineData(" SIM ", WorkflowVariableCondition.Equals, "sim", true)]
+    [InlineData("Quero atualizar", WorkflowVariableCondition.Contains, "ATUALIZAR", true)]
+    [InlineData("", WorkflowVariableCondition.IsEmpty, null, true)]
+    [InlineData("available", WorkflowVariableCondition.IsTrue, null, false)]
+    [InlineData("true", WorkflowVariableCondition.IsTrue, null, true)]
+    [InlineData("não", WorkflowVariableCondition.IsFalse, null, true)]
+    [InlineData(null, WorkflowVariableCondition.HasValue, null, false)]
+    public void Variable_conditions_match_captured_values(string? value, WorkflowVariableCondition condition,
+        string? expectedValue, bool expected)
+        => Assert.Equal(expected, WorkflowVariableConditionPolicy.Matches(value, condition, expectedValue));
 
     [Theory]
     [InlineData(0, 0, 1)]

@@ -59,15 +59,97 @@ public enum WorkflowControlCondition
     WindowActive
 }
 
+public enum WorkflowVariableCondition
+{
+    IsEmpty,
+    HasValue,
+    Equals,
+    NotEquals,
+    Contains,
+    NotContains,
+    IsTrue,
+    IsFalse
+}
+
 public static class WorkflowStepActionPolicy
 {
     private static readonly HashSet<string> SupportedActions = new(StringComparer.Ordinal)
     {
         "Open", "OpenProgram", "OpenUrl", "Key", "Type", "Wait", "Focus", "WaitWindow", "WaitControl", "IfControl", "Click", "PositionWindow", "Speak",
-        "PromptVariable", "SetVariable", "CopyText", "CopyHyperlink", "PasteClipboard", "Jump"
+        "PromptVariable", "SetVariable", "CopyText", "CopyHyperlink", "PasteClipboard", "Jump", "ListenVoice", "IfVariable", "JmdCommand", "RunCommand", "CallWorkflow"
     };
 
     public static bool IsSupported(string? action) => action is not null && SupportedActions.Contains(action);
+}
+
+public static class WorkflowVariableConditionPolicy
+{
+    public static bool Matches(string? value, WorkflowVariableCondition condition, string? expectedValue = null)
+    {
+        var hasValue = !string.IsNullOrWhiteSpace(value);
+        return condition switch
+        {
+            WorkflowVariableCondition.IsEmpty => !hasValue,
+            WorkflowVariableCondition.HasValue => hasValue,
+            WorkflowVariableCondition.Equals => value is not null && string.Equals(value.Trim(), expectedValue?.Trim(), StringComparison.OrdinalIgnoreCase),
+            WorkflowVariableCondition.NotEquals => value is not null && !string.Equals(value.Trim(), expectedValue?.Trim(), StringComparison.OrdinalIgnoreCase),
+            WorkflowVariableCondition.Contains => value is not null && value.Contains(expectedValue ?? string.Empty, StringComparison.OrdinalIgnoreCase),
+            WorkflowVariableCondition.NotContains => value is not null && !value.Contains(expectedValue ?? string.Empty, StringComparison.OrdinalIgnoreCase),
+            WorkflowVariableCondition.IsTrue => value is not null && (value.Equals("true", StringComparison.OrdinalIgnoreCase) || value.Equals("sim", StringComparison.OrdinalIgnoreCase)),
+            WorkflowVariableCondition.IsFalse => value is not null && (value.Equals("false", StringComparison.OrdinalIgnoreCase) || value.Equals("não", StringComparison.OrdinalIgnoreCase) || value.Equals("nao", StringComparison.OrdinalIgnoreCase)),
+            _ => false
+        };
+    }
+}
+
+public static class WorkflowVoiceCapturePolicy
+{
+    public const int MinimumTimeoutMilliseconds = 500;
+    public const int MaximumTimeoutMilliseconds = 120000;
+
+    public static bool IsValidTimeout(int timeoutMilliseconds)
+        => timeoutMilliseconds is >= MinimumTimeoutMilliseconds and <= MaximumTimeoutMilliseconds;
+}
+
+public static class WorkflowJmdCommandPolicy
+{
+    private static readonly HashSet<string> SupportedCommands = new(StringComparer.Ordinal)
+    {
+        "ShowAbout", "CheckUpdates", "InstallUpdate"
+    };
+
+    public static bool IsSupported(string? command) => command is not null && SupportedCommands.Contains(command);
+    public static bool CapturesResult(string? command) => command == "CheckUpdates";
+}
+
+public sealed record WorkflowVariableMapping(string Target, string Source);
+
+public static class WorkflowCallMappingPolicy
+{
+    private static readonly System.Text.RegularExpressions.Regex VariableName =
+        new("^[A-Za-z][A-Za-z0-9_]{0,39}$", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    public const int MaximumCallDepth = 12;
+
+    public static bool TryParse(string? text, out IReadOnlyList<WorkflowVariableMapping> mappings)
+    {
+        mappings = [];
+        var parsed = new List<WorkflowVariableMapping>();
+        var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var line in (text ?? string.Empty).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var separator = line.IndexOf('=');
+            if (separator <= 0 || separator == line.Length - 1) return false;
+            var target = line[..separator].Trim();
+            var source = line[(separator + 1)..].Trim();
+            if (!VariableName.IsMatch(target) || source.Length == 0 || !targets.Add(target)) return false;
+            parsed.Add(new WorkflowVariableMapping(target, source));
+        }
+        mappings = parsed;
+        return true;
+    }
+
+    public static bool IsValidCallDepth(int currentDepth) => currentDepth < MaximumCallDepth;
 }
 
 public static class WorkflowLaunchTargetPolicy
