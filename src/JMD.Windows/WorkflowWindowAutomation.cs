@@ -87,6 +87,8 @@ public static class WorkflowWindowAutomation
     }
 
     public static WorkflowWindow? FindWindowByHandle(IntPtr handle) => ReadWindow(handle);
+    public static bool IsVisibleWindow(IntPtr handle) => handle != IntPtr.Zero && IsWindowVisible(handle);
+    public static bool IsForegroundWindow(IntPtr handle) => handle != IntPtr.Zero && GetForegroundWindow() == handle;
 
     public static WorkflowWindow? FindWindow(bool byProcess, string value)
     {

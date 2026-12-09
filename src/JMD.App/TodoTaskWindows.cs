@@ -1350,6 +1350,7 @@ internal sealed class TodoTaskPanelWindow : Window
     private const string AllComputersFilter = "__all__";
     private readonly ObservableCollection<TodoTask> _tasks;
     private readonly UserSettings _settings;
+    private readonly SettingsStore _settingsStore;
     private readonly DesktopTaskApiClient _desktopTaskApi;
     private readonly Action<TodoTask, string?> _complete;
     private readonly Action<TodoTask, string?> _completeWithSolution;
@@ -1403,6 +1404,7 @@ internal sealed class TodoTaskPanelWindow : Window
         UserSettings settings, SettingsStore settingsStore)
     {
         _settings = settings;
+        _settingsStore = settingsStore;
         _desktopTaskApi = new DesktopTaskApiClient(settings, settingsStore);
         _computerFilter.Style = (Style)System.Windows.Application.Current.FindResource("JeyModelComboBoxStyle");
         _computerFilter.ToolTip = "Filtrar tarefas por computador";
@@ -1530,12 +1532,104 @@ internal sealed class TodoTaskPanelWindow : Window
             {
                 if (_settings.AllowTodoTaskSolutionDescription)
                 {
-                    var doneWithSolution = IconButton("\uE8F1", "Concluir e registrar solução");
-                    doneWithSolution.Click += (_, _) => RunUndoableAction(() => _completeWithSolution(task, peerId));
-                    actions.Children.Add(doneWithSolution);
+                    var completionButton = IconButton("", "Concluir");
+                    var completionMenu = new StackPanel();
+                    var completionMenuBorder = new Border
+                    {
+                        Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)),
+                        BorderBrush = new SolidColorBrush(Color.FromRgb(67, 72, 84)),
+                        BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7),
+                        Padding = new Thickness(4), Child = completionMenu
+                    };
+                    var completionPopup = new System.Windows.Controls.Primitives.Popup
+                    {
+                        PlacementTarget = completionButton,
+                        Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+                        HorizontalOffset = -172, VerticalOffset = 3,
+                        StaysOpen = true, AllowsTransparency = true, Child = completionMenuBorder
+                    };
+                    var closeCompletionPopupTimer = new System.Windows.Threading.DispatcherTimer
+                    {
+                        Interval = TimeSpan.FromMilliseconds(160)
+                    };
+                    closeCompletionPopupTimer.Tick += (_, _) =>
+                    {
+                        closeCompletionPopupTimer.Stop();
+                        if (!completionButton.IsMouseOver && !completionMenuBorder.IsMouseOver)
+                            completionPopup.IsOpen = false;
+                    };
+                    completionButton.MouseEnter += (_, _) =>
+                    {
+                        closeCompletionPopupTimer.Stop();
+                        completionPopup.IsOpen = true;
+                    };
+                    completionButton.MouseLeave += (_, _) => closeCompletionPopupTimer.Start();
+                    completionMenuBorder.MouseEnter += (_, _) => closeCompletionPopupTimer.Stop();
+                    completionMenuBorder.MouseLeave += (_, _) => closeCompletionPopupTimer.Start();
+
+                    void RememberCompletionChoice(bool withSolution)
+                    {
+                        if (_settings.LastTodoTaskCompletionUsedSolution == withSolution) return;
+                        _settings.LastTodoTaskCompletionUsedSolution = withSolution;
+                        try { _settingsStore.Save(_settings); }
+                        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                        { CriticalErrorLog.Write("Salvar preferência de conclusão de tarefas", exception); }
+                        UpdateCompletionButton();
+                    }
+
+                    void UpdateCompletionButton()
+                    {
+                        var withSolution = _settings.LastTodoTaskCompletionUsedSolution;
+                        completionButton.Content = CreateTaskCompletionGlyph(withSolution);
+                        completionButton.ToolTip = withSolution
+                            ? "Concluir e registrar solução · passe o mouse para escolher"
+                            : "Concluir · passe o mouse para escolher entre as opções";
+                    }
+
+                    void RunCompletionChoice(bool withSolution)
+                    {
+                        completionPopup.IsOpen = false;
+                        RunUndoableAction(() =>
+                        {
+                            if (withSolution) _completeWithSolution(task, peerId);
+                            else _complete(task, peerId);
+                            RememberCompletionChoice(withSolution);
+                        });
+                    }
+
+                    Button CreateCompletionMenuOption(string label, bool withSolution)
+                    {
+                        var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                        content.Children.Add(CreateTaskCompletionGlyph(withSolution, 19));
+                        content.Children.Add(new TextBlock
+                        {
+                            Text = label, Foreground = Brushes.White, FontSize = 11,
+                            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(7, 0, 4, 0)
+                        });
+                        var option = new Button
+                        {
+                            Content = content, Height = 30, MinWidth = 188,
+                            HorizontalContentAlignment = HorizontalAlignment.Left,
+                            Background = new SolidColorBrush(Color.FromRgb(44, 48, 58)),
+                            Foreground = Brushes.White, BorderThickness = new Thickness(0),
+                            Padding = new Thickness(6, 2, 6, 2), Margin = new Thickness(0, 1, 0, 1),
+                            Cursor = System.Windows.Input.Cursors.Hand
+                        };
+                        option.Click += (_, _) => RunCompletionChoice(withSolution);
+                        return option;
+                    }
+
+                    completionMenu.Children.Add(CreateCompletionMenuOption("Concluir", withSolution: false));
+                    completionMenu.Children.Add(CreateCompletionMenuOption("Concluir e preencher a solução", withSolution: true));
+                    completionButton.Click += (_, _) => RunCompletionChoice(_settings.LastTodoTaskCompletionUsedSolution);
+                    UpdateCompletionButton();
+                    actions.Children.Add(completionButton);
                 }
-                var done = IconButton("\uE73E", "Concluir"); done.Click += (_, _) => RunUndoableAction(() => _complete(task, peerId));
-                actions.Children.Add(done);
+                else
+                {
+                    var done = IconButton("\uE73E", "Concluir"); done.Click += (_, _) => RunUndoableAction(() => _complete(task, peerId));
+                    actions.Children.Add(done);
+                }
                 if (task.PausedAt is null)
                 {
                     var pause = IconButton("", "Pausar tarefa");
@@ -1876,6 +1970,38 @@ internal sealed class TodoTaskPanelWindow : Window
     }
 
     private static Button IconButton(string glyph, string hint) => new() { Content = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 13, Width = 28, Height = 28, Margin = new Thickness(1), ToolTip = hint, Focusable = true, Background = new SolidColorBrush(Color.FromRgb(49, 53, 63)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+
+    private static UIElement CreateTaskCompletionGlyph(bool withSolution, double size = 20)
+    {
+        if (!withSolution)
+            return new TextBlock
+            {
+                Text = "\uE73E", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = size * 0.8,
+                Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+        var glyph = new Grid { Width = size, Height = size };
+        glyph.Children.Add(new TextBlock
+        {
+            Text = "\uE8FD", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = size * 0.8,
+            Foreground = Brushes.White, HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        glyph.Children.Add(new Border
+        {
+            Width = size * 0.55, Height = size * 0.55, CornerRadius = new CornerRadius(size),
+            Background = new SolidColorBrush(Color.FromRgb(180, 243, 106)),
+            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Bottom,
+            Child = new TextBlock
+            {
+                Text = "\uE8FB", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = size * 0.35,
+                Foreground = new SolidColorBrush(Color.FromRgb(23, 25, 31)),
+                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center
+            }
+        });
+        return glyph;
+    }
 
     private static TextBox CreateSelectableTaskText(string text, System.Windows.Media.Brush foreground, double fontSize, FontWeight? fontWeight = null)
         => new()

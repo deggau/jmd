@@ -50,7 +50,13 @@ public enum WorkflowControlCondition
     Disabled,
     Visible,
     Checked,
-    Unchecked
+    Unchecked,
+    ValueEquals,
+    ValueNotEquals,
+    ValueContains,
+    ValueNotContains,
+    WindowVisible,
+    WindowActive
 }
 
 public static class WorkflowStepActionPolicy
@@ -58,7 +64,7 @@ public static class WorkflowStepActionPolicy
     private static readonly HashSet<string> SupportedActions = new(StringComparer.Ordinal)
     {
         "Open", "OpenProgram", "OpenUrl", "Key", "Type", "Wait", "Focus", "WaitWindow", "WaitControl", "IfControl", "Click", "PositionWindow", "Speak",
-        "PromptVariable", "SetVariable", "CopyText", "CopyHyperlink", "PasteClipboard"
+        "PromptVariable", "SetVariable", "CopyText", "CopyHyperlink", "PasteClipboard", "Jump"
     };
 
     public static bool IsSupported(string? action) => action is not null && SupportedActions.Contains(action);
@@ -138,7 +144,8 @@ public static class WorkflowConditionalPolicy
 public static class WorkflowControlConditionPolicy
 {
     public static bool Matches(WorkflowControlCondition condition, bool exists, bool enabled,
-        bool offscreen, bool? isChecked)
+        bool offscreen, bool? isChecked, string? value = null, string? expectedValue = null,
+        bool windowExists = false, bool windowVisible = false, bool windowActive = false)
         => condition switch
         {
             WorkflowControlCondition.Exists => exists,
@@ -148,6 +155,12 @@ public static class WorkflowControlConditionPolicy
             WorkflowControlCondition.Visible => exists && !offscreen,
             WorkflowControlCondition.Checked => exists && isChecked == true,
             WorkflowControlCondition.Unchecked => exists && isChecked == false,
+            WorkflowControlCondition.ValueEquals => exists && value is not null && string.Equals(value, expectedValue, StringComparison.OrdinalIgnoreCase),
+            WorkflowControlCondition.ValueNotEquals => exists && value is not null && !string.Equals(value, expectedValue, StringComparison.OrdinalIgnoreCase),
+            WorkflowControlCondition.ValueContains => exists && value is not null && value.Contains(expectedValue ?? string.Empty, StringComparison.OrdinalIgnoreCase),
+            WorkflowControlCondition.ValueNotContains => exists && value is not null && !value.Contains(expectedValue ?? string.Empty, StringComparison.OrdinalIgnoreCase),
+            WorkflowControlCondition.WindowVisible => windowExists && windowVisible,
+            WorkflowControlCondition.WindowActive => windowExists && windowActive,
             _ => false
         };
 }

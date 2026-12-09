@@ -361,6 +361,7 @@ internal sealed class UserSettings
     public bool NotificationScheduleEnabled { get; set; } = true;
     public bool NotifyRemoteTodoTasks { get; set; }
     public bool AllowTodoTaskSolutionDescription { get; set; }
+    public bool LastTodoTaskCompletionUsedSolution { get; set; }
     public bool AutomaticBackupsEnabled { get; set; }
     public string BackupDirectory { get; set; } = string.Empty;
     public int BackupIntervalDays { get; set; } = 1;
@@ -470,6 +471,7 @@ internal sealed class CustomShortcutEntry
 
 internal sealed class CustomWorkflowStep
 {
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string Action { get; set; } = "";
     public string Value { get; set; } = "";
     public string VariableName { get; set; } = "";
@@ -480,6 +482,11 @@ internal sealed class CustomWorkflowStep
     public string MonitorDeviceName { get; set; } = string.Empty;
     public string ControlCondition { get; set; } = "Exists";
     public int SkipStepsWhenFalse { get; set; } = 1;
+    public bool UseExplicitControlTargets { get; set; }
+    public string TrueTargetStepId { get; set; } = string.Empty;
+    public string FalseTargetStepId { get; set; } = string.Empty;
+    public string ExpectedControlValue { get; set; } = string.Empty;
+    public string JumpTargetStepId { get; set; } = string.Empty;
     public string MouseAction { get; set; } = "LeftClick";
     public string ChromeProfileDirectory { get; set; } = string.Empty;
 }

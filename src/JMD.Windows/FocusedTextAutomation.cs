@@ -66,8 +66,13 @@ public sealed class FocusedTextAutomation(KeyboardAutomation keyboard)
             bool? isChecked = null;
             if (element.TryGetCurrentPattern(TogglePattern.Pattern, out var pattern))
                 isChecked = ((TogglePattern)pattern).Current.ToggleState == ToggleState.On;
+            string? value = null;
+            if (element.TryGetCurrentPattern(ValuePattern.Pattern, out var valuePattern))
+                value = ((ValuePattern)valuePattern).Current.Value;
+            else if (element.TryGetCurrentPattern(TextPattern.Pattern, out var textPattern))
+                value = ((TextPattern)textPattern).DocumentRange.GetText(2048);
             var current = element.Current;
-            return new WorkflowControlObservation(current.IsEnabled, current.IsOffscreen, isChecked);
+            return new WorkflowControlObservation(current.IsEnabled, current.IsOffscreen, isChecked, value);
         }
         catch (Exception exception) when (IsAutomationFailure(exception) || exception is UnauthorizedAccessException)
         {
@@ -109,7 +114,7 @@ public sealed class FocusedTextAutomation(KeyboardAutomation keyboard)
         return null;
     }
 
-    public sealed record WorkflowControlObservation(bool IsEnabled, bool IsOffscreen, bool? IsChecked);
+    public sealed record WorkflowControlObservation(bool IsEnabled, bool IsOffscreen, bool? IsChecked, string? Value);
 
     public string? ReadSelection()
     {

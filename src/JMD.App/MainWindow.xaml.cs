@@ -1229,11 +1229,13 @@ public partial class MainWindow : Window
                 existing.IconTarget, existing.IconDataUrl,
                 existing.Steps.Select(step => new CustomWorkflowStep
                 {
-                    Action = step.Action, Value = step.Value, VariableName = step.VariableName, DisplayText = step.DisplayText, DelayMilliseconds = step.DelayMilliseconds,
+                    Id = step.Id, Action = step.Action, Value = step.Value, VariableName = step.VariableName, DisplayText = step.DisplayText, DelayMilliseconds = step.DelayMilliseconds,
                     RepeatCount = step.RepeatCount, TimeoutMilliseconds = step.TimeoutMilliseconds,
                     MonitorDeviceName = step.MonitorDeviceName, ControlCondition = step.ControlCondition,
                     SkipStepsWhenFalse = step.SkipStepsWhenFalse, MouseAction = step.MouseAction,
-                    ChromeProfileDirectory = step.ChromeProfileDirectory
+                    ChromeProfileDirectory = step.ChromeProfileDirectory, UseExplicitControlTargets = step.UseExplicitControlTargets,
+                    TrueTargetStepId = step.TrueTargetStepId, FalseTargetStepId = step.FalseTargetStepId,
+                    ExpectedControlValue = step.ExpectedControlValue, JumpTargetStepId = step.JumpTargetStepId
                 }).ToList());
         var previousPhrases = existing is not null && _settings.VoicePhrases.TryGetValue(existing.Id, out var savedPhrases)
             ? savedPhrases.ToList() : [];
@@ -1412,7 +1414,9 @@ public partial class MainWindow : Window
         if (steps.Any(step => step.Action == "Type" && string.IsNullOrEmpty(step.Value))) return "Informe o texto a digitar em cada etapa de texto.";
         if (steps.Any(step => step.Action == "Speak" && string.IsNullOrWhiteSpace(step.Value))) return "Informe o texto que o Jey deve falar.";
         if (steps.Any(step => step.Action == "Wait" && (!int.TryParse(step.Value, out var milliseconds) || milliseconds is < 1 or > 60000))) return "A etapa de espera deve ter entre 1 e 60000 ms.";
-        if (steps.Any(step => step.Action is "Focus" or "WaitControl" or "IfControl" && !WorkflowControlIdentifierPolicy.TryParse(step.Value, out _)))
+        if (steps.Any(step => ((step.Action is "Focus" or "WaitControl") && !WorkflowControlIdentifierPolicy.TryParse(step.Value, out _)) ||
+            (step.Action == "IfControl" && (!Enum.TryParse<WorkflowControlCondition>(step.ControlCondition, true, out var parsedCondition) ||
+                (parsedCondition is not (WorkflowControlCondition.WindowVisible or WorkflowControlCondition.WindowActive) && !WorkflowControlIdentifierPolicy.TryParse(step.Value, out _))))))
             return "Informe um controle usando id:AutomationId ou name:nome acessível.";
         if (steps.Any(step => step.Action == "WaitWindow" && string.IsNullOrWhiteSpace(WorkflowWindowTargetPolicy.Parse(step.Value).Value)))
             return "Informe parte do título da janela ou process:nome-do-processo.";
@@ -1422,6 +1426,18 @@ public partial class MainWindow : Window
             (!Enum.TryParse<WorkflowControlCondition>(step.ControlCondition, true, out var condition) ||
              !Enum.IsDefined(condition) || step.SkipStepsWhenFalse is < 0 or > 100)))
             return "Configure uma condição válida e um número de etapas a pular entre 0 e 100.";
+        var stepIndexesById = steps.Select((step, index) => (step.Id, index)).ToDictionary(pair => pair.Id, pair => pair.index, StringComparer.Ordinal);
+        foreach (var (step, index) in steps.Select((step, index) => (step, index)))
+        {
+            var targets = step.Action == "IfControl" && step.UseExplicitControlTargets
+                ? new[] { step.TrueTargetStepId, step.FalseTargetStepId }
+                : step.Action == "Jump" ? new[] { step.JumpTargetStepId } : [];
+            foreach (var targetId in targets.Where(id => !string.IsNullOrWhiteSpace(id)))
+                if (!stepIndexesById.TryGetValue(targetId, out var targetIndex) || targetIndex <= index)
+                    return "Cada ramificação deve apontar para uma etapa existente que venha depois dela. Reordene as etapas ou ajuste o destino.";
+            if (step.Action == "Jump" && string.IsNullOrWhiteSpace(step.JumpTargetStepId))
+                return "Escolha a etapa de destino para o desvio.";
+        }
         if (steps.Any(step => step.Action == "Click" &&
             (!WorkflowRelativePoint.TryParse(step.Value, out _) || !WorkflowMouseActionPolicy.TryParse(step.MouseAction, out _))))
             return "Use uma posição relativa válida (ex.: 0.42,0.68) e uma ação de mouse disponível.";
@@ -2288,9 +2304,28 @@ public partial class MainWindow : Window
                         Enum.TryParse<WorkflowControlCondition>(step.ControlCondition, true, out var condition);
                         var observation = activeWorkflowWindow == IntPtr.Zero ? null : _focusedText.FindControlObservation(conditionalIdentifier, activeWorkflowWindow);
                         var conditionMatches = WorkflowControlConditionPolicy.Matches(condition, observation is not null,
-                            observation?.IsEnabled == true, observation?.IsOffscreen == true, observation?.IsChecked);
-                        if (!conditionMatches)
+                            observation?.IsEnabled == true, observation?.IsOffscreen == true, observation?.IsChecked,
+                            observation?.Value, ExpandWorkflowVariables(step.ExpectedControlValue, workflowVariables),
+                            activeWorkflowWindow != IntPtr.Zero,
+                            WorkflowWindowAutomation.IsVisibleWindow(activeWorkflowWindow),
+                            WorkflowWindowAutomation.IsForegroundWindow(activeWorkflowWindow));
+                        if (step.UseExplicitControlTargets)
+                        {
+                            var targetId = conditionMatches ? step.TrueTargetStepId : step.FalseTargetStepId;
+                            if (!string.IsNullOrWhiteSpace(targetId))
+                            {
+                                var targetIndex = steps.FindIndex(candidate => candidate.Id == targetId);
+                                if (targetIndex <= stepIndex) throw new InvalidOperationException("O destino da ramificação não é uma etapa posterior.");
+                                stepIndex = targetIndex - 1;
+                            }
+                        }
+                        else if (!conditionMatches)
                             stepIndex = WorkflowConditionalPolicy.NextStepIndexWhenFalse(stepIndex, step.SkipStepsWhenFalse, steps.Count) - 1;
+                        break;
+                    case "Jump":
+                        var jumpIndex = steps.FindIndex(candidate => candidate.Id == step.JumpTargetStepId);
+                        if (jumpIndex <= stepIndex) throw new InvalidOperationException("O destino do desvio não é uma etapa posterior.");
+                        stepIndex = jumpIndex - 1;
                         break;
                     case "Click":
                         if (!WorkflowRelativePoint.TryParse(step.Value, out var clickPoint) ||

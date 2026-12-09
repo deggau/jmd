@@ -30,12 +30,14 @@ internal sealed class ControlInspectorWindow : Window
     private string _currentAutomationId = string.Empty;
     private readonly InspectionRequestGate<System.Windows.Point> _requestGate = new();
     private readonly LowLevelMouseHookProc _mouseHookProc;
+    private readonly Action<string, bool>? _targetSelected;
     private IntPtr _mouseHook;
     private bool _captureInProgress;
     private volatile bool _isClosed;
 
-    public ControlInspectorWindow()
+    public ControlInspectorWindow(Action<string, bool>? targetSelected = null)
     {
+        _targetSelected = targetSelected;
         _mouseHookProc = OnMouseHook;
         _inspection = new AsyncInspectionCoordinator<System.Windows.Point, InspectionResult>(
             ReadControlAt,
@@ -200,6 +202,12 @@ internal sealed class ControlInspectorWindow : Window
         _captureInProgress = false;
         if (valueToCopy.Length > 0)
         {
+            if (_targetSelected is not null)
+            {
+                _targetSelected(valueToCopy, false);
+                Close();
+                return;
+            }
             try
             {
                 WpfClipboard.SetText(valueToCopy);
@@ -258,7 +266,14 @@ internal sealed class ControlInspectorWindow : Window
             }
             try
             {
-                WpfClipboard.SetText(relativePoint.ToString());
+                var selectedPosition = relativePoint.ToString();
+                if (_targetSelected is not null)
+                {
+                    _targetSelected(selectedPosition, true);
+                    Close();
+                    return;
+                }
+                WpfClipboard.SetText(selectedPosition);
                 _name.Text = "Posição copiada";
                 _details.Text = $"Coordenadas relativas à janela: {relativePoint}. Cole em uma etapa Clique.";
                 Close();
