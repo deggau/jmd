@@ -582,29 +582,60 @@ public partial class MainWindow : Window
     private void CheckForegroundAppHotkeyScope()
     {
         if (_temporarilyDisabledProcessId == 0 || IsForegroundAppTemporarilyDisabled()) return;
+        var previousProcessName = GetProcessName(_temporarilyDisabledProcessId);
         _temporarilyDisabledProcessId = 0;
         if (!_hotkeysPausedForSettings && !_hotkeysPausedForSearch)
             RegisterConfiguredShortcuts(resetRegistrations: true, reportCustomFailures: false);
+        Notify("Atalhos do JMD", $"Atalhos reativados ao sair de {previousProcessName}.", true);
     }
 
     private void DisableJmdForForegroundApp()
     {
         var foreground = _keyboard.GetForegroundWindow();
-        if (foreground == IntPtr.Zero) return;
+        if (foreground == IntPtr.Zero)
+        {
+            Notify("Atalhos do JMD", "Não foi possível identificar o aplicativo atual.", false);
+            return;
+        }
         GetWindowThreadProcessId(foreground, out var processId);
-        if (processId == 0 || processId == Environment.ProcessId) return;
+        if (processId == 0 || processId == Environment.ProcessId)
+        {
+            Notify("Atalhos do JMD", "Não é possível pausar os atalhos enquanto o JMD está em primeiro plano.", false);
+            return;
+        }
+        if (_temporarilyDisabledProcessId == processId)
+        {
+            Notify("Atalhos do JMD", $"Já estão pausados em {GetProcessName(processId)}. Troque de aplicativo para reativá-los.", true);
+            return;
+        }
         _temporarilyDisabledProcessId = processId;
         RegisterSessionControlShortcuts(resetRegistrations: true);
-        SetStatus("Atalhos do JMD pausados neste aplicativo. Serão reativados ao trocar de aplicativo.", true);
+        Notify("Atalhos do JMD", $"Pausados em {GetProcessName(processId)}. Ctrl+Alt+1 reativa; ao trocar de aplicativo, eles voltam automaticamente.", true);
     }
 
     private void EnableJmdForForegroundApp()
     {
-        if (_temporarilyDisabledProcessId == 0) return;
+        if (_temporarilyDisabledProcessId == 0)
+        {
+            Notify("Atalhos do JMD", "Os atalhos já estão habilitados.", true);
+            return;
+        }
         _temporarilyDisabledProcessId = 0;
         if (!_hotkeysPausedForSettings && !_hotkeysPausedForSearch)
             RegisterConfiguredShortcuts(resetRegistrations: true, reportCustomFailures: false);
-        SetStatus("Atalhos do JMD reativados.", true);
+        Notify("Atalhos do JMD", "Atalhos reativados neste aplicativo.", true);
+    }
+
+    private static string GetProcessName(uint processId)
+    {
+        try
+        {
+            return Process.GetProcessById((int)processId).ProcessName;
+        }
+        catch
+        {
+            return "aplicativo atual";
+        }
     }
 
     private void PauseConfiguredShortcuts()
@@ -799,12 +830,12 @@ public partial class MainWindow : Window
             VerticalAlignment = VerticalAlignment.Center
         };
         activateUpdateExample.Click += (_, _) => CreateCustomShortcutFromDialog(template: CreateUpdateConfirmationWorkflowTemplate(),
-            templatePhrases: ["verificar atualizações com confirmação"]);
+            templatePhrases: ["verificar atualização do aplicativo"]);
         DockPanel.SetDock(activateUpdateExample, Dock.Right);
         updateExampleLayout.Children.Add(activateUpdateExample);
         updateExampleLayout.Children.Add(new TextBlock
         {
-            Text = "Verificar atualizações e pedir confirmação por voz antes de instalar. Ao ativar, você pode editar a frase de voz e o atalho.",
+            Text = "Exemplo genérico: abrir um programa, navegar pelos menus, detectar se o botão de atualização apareceu e pedir confirmação por voz. Ao ativar, configure o executável e selecione os controles do aplicativo no inspetor.",
             Foreground = new SolidColorBrush(Color.FromRgb(210, 214, 222)),
             FontSize = 11,
             TextWrapping = TextWrapping.Wrap,
@@ -963,40 +994,56 @@ public partial class MainWindow : Window
     private static CustomShortcutEntry CreateUpdateConfirmationWorkflowTemplate()
     {
         const string ask = "update-confirmation-ask";
+        const string check = "update-confirmation-check";
         const string current = "update-confirmation-current";
-        const string error = "update-confirmation-error";
         const string listen = "update-confirmation-listen";
         const string yesSim = "update-confirmation-yes-sim";
         const string yesQuero = "update-confirmation-yes-quero";
         const string yesAtualizar = "update-confirmation-yes-atualizar";
         const string install = "update-confirmation-install";
         const string declined = "update-confirmation-declined";
-        static CustomWorkflowStep Condition(string id, string variable, string condition, string expected, string yes, string no) => new()
+        const string finish = "update-confirmation-finish";
+        static CustomWorkflowStep VariableCondition(string id, string variable, string condition, string expected, string yes, string no) => new()
         {
             Id = id, Action = "IfVariable", Value = variable, ControlCondition = condition, ExpectedControlValue = expected,
+            UseExplicitControlTargets = true, TrueTargetStepId = yes, FalseTargetStepId = no
+        };
+        static CustomWorkflowStep ControlCondition(string id, string control, string yes, string no) => new()
+        {
+            Id = id, Action = "IfControl", Value = $"name:{control}", ControlCondition = "Exists",
             UseExplicitControlTargets = true, TrueTargetStepId = yes, FalseTargetStepId = no
         };
 
         return new CustomShortcutEntry
         {
-            Name = "Atualização com confirmação por voz",
+            Name = "Atualizar aplicativo com confirmação por voz",
             Shortcut = string.Empty,
             AllowJmdroidExecution = false,
             Steps =
             [
-                new() { Action = "JmdCommand", Value = "ShowAbout" },
-                new() { Action = "JmdCommand", Value = "CheckUpdates", VariableName = "updateState" },
-                Condition("update-confirmation-available", "updateState", "Equals", "available", ask, current),
-                Condition("update-confirmation-is-current", "updateState", "Equals", "current", current, error),
-                new() { Id = current, Action = "Speak", Value = "O JMD já está na versão mais recente." },
-                new() { Id = error, Action = "Speak", Value = "Não consegui confirmar se há uma atualização. Confira o status na tela Sobre." },
-                new() { Id = ask, Action = "Speak", Value = "Há uma atualização do JMD disponível. Deseja instalar? Diga sim, quero ou atualizar nos próximos dez segundos." },
+                new() { Action = "PromptVariable", Value = "Caminho ou nome do executável do aplicativo", VariableName = "appPath" },
+                new() { Action = "PromptVariable", Value = "Nome do processo do aplicativo, sem .exe", VariableName = "processName" },
+                new() { Action = "OpenProgram", Value = "{{appPath}}", DelayMilliseconds = 500 },
+                new() { Action = "WaitWindow", Value = "process:{{processName}}", TimeoutMilliseconds = 10000 },
+                new() { Action = "Focus", Value = "name:Ajuda" },
+                new() { Action = "Key", Value = "Enter", DelayMilliseconds = 300 },
+                new() { Action = "Focus", Value = "name:Sobre" },
+                new() { Action = "Key", Value = "Enter", DelayMilliseconds = 500 },
+                new() { Action = "Focus", Value = "name:Verificar atualizações" },
+                new() { Action = "Key", Value = "Enter", DelayMilliseconds = 3000 },
+                ControlCondition(check, "Atualizar", ask, current),
+                new() { Id = ask, Action = "Speak", Value = "Há uma atualização disponível no aplicativo. Deseja instalar? Diga sim, quero ou atualizar nos próximos dez segundos." },
                 new() { Id = listen, Action = "ListenVoice", VariableName = "updateAnswer", TimeoutMilliseconds = 10000 },
-                Condition(yesSim, "updateAnswer", "Contains", "sim", install, yesQuero),
-                Condition(yesQuero, "updateAnswer", "Contains", "quero", install, yesAtualizar),
-                Condition(yesAtualizar, "updateAnswer", "Contains", "atualizar", install, declined),
-                new() { Id = install, Action = "JmdCommand", Value = "InstallUpdate" },
-                new() { Id = declined, Action = "Speak", Value = "Sem confirmação dentro de dez segundos. Não iniciei a atualização." }
+                VariableCondition(yesSim, "updateAnswer", "Contains", "sim", install, yesQuero),
+                VariableCondition(yesQuero, "updateAnswer", "Contains", "quero", install, yesAtualizar),
+                VariableCondition(yesAtualizar, "updateAnswer", "Contains", "atualizar", install, declined),
+                new() { Id = install, Action = "Focus", Value = "name:Atualizar" },
+                new() { Action = "Key", Value = "Enter" },
+                new() { Action = "Jump", JumpTargetStepId = finish },
+                new() { Id = declined, Action = "Speak", Value = "Sem confirmação dentro de dez segundos. Não iniciei a atualização." },
+                new() { Action = "Jump", JumpTargetStepId = finish },
+                new() { Id = current, Action = "Speak", Value = "O aplicativo não mostrou um botão de atualização. Não há atualização disponível." },
+                new() { Id = finish, Action = "Speak", Value = "Verificação concluída." }
             ]
         };
     }
