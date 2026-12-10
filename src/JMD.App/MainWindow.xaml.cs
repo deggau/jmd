@@ -7410,7 +7410,6 @@ public partial class MainWindow : Window
             executionState.FailureMessage = message;
         }
         SetStatus(message, success);
-        if (!forceJmdNotification && !IsNotificationTimeAllowed(DateTime.Now)) return;
         TrayNotification?.Invoke(title, message, forceJmdNotification || _settings.UseJmdNotifications,
             clickTarget ?? NotificationClickTarget.ForHistory(historyId),
             displayDuration ?? TimeSpan.FromSeconds(4));
