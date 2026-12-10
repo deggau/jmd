@@ -123,6 +123,7 @@ public sealed class TodoTaskStoreTests : IDisposable
 
     public void Dispose()
     {
+        SqliteTestCleanup.ClearPools(DatabasePath);
         if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true);
     }
 }

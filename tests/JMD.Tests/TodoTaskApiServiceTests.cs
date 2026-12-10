@@ -172,6 +172,7 @@ public sealed class TodoTaskApiServiceTests : IDisposable
     public void Dispose()
     {
         GC.SuppressFinalize(this);
+        SqliteTestCleanup.ClearPools(Path.Combine(_directory, "tasks.db"), Path.Combine(_directory, "history.db"));
         try { Directory.Delete(_directory, recursive: true); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }

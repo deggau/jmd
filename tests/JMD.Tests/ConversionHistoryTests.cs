@@ -289,6 +289,7 @@ public sealed class ConversionHistoryTests : IDisposable
 
     public void Dispose()
     {
+        SqliteTestCleanup.ClearPools(DatabasePath, Path.Combine(_directory, "backup-history.db"));
         if (Directory.Exists(_directory)) Directory.Delete(_directory, recursive: true);
     }
 }
