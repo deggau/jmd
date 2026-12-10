@@ -146,8 +146,13 @@ public partial class MainWindow : Window
     private bool _loadingBackupSettings;
     private bool _backupRunning;
     private readonly System.Windows.Threading.DispatcherTimer _jmdroidApiRetryTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+    private readonly List<RecentNotification> _recentNotifications = [];
+    private int _notificationReplayIndex;
+    private DateTimeOffset _notificationReplayVisibleUntil;
+    private bool _notificationReplayIsActive;
+    private long _notificationReplayGeneration;
 
-    public event Action<string, string, bool, NotificationClickTarget, TimeSpan>? TrayNotification;
+    public event Action<string, string, bool, NotificationClickTarget, TimeSpan, Action?>? TrayNotification;
     public bool IsVoiceWakeWordEnabled => _settings.VoiceWakeWordEnabled;
     public int PairedJmdroidDeviceCount => _settings.JmdroidDevices.Count;
 
@@ -425,6 +430,8 @@ public partial class MainWindow : Window
             "Salva a seleção ou a linha do cursor e limpa o campo.", ShortcutDefaults.ForCommand("draftSave")));
         _commands.Add(new CommandRow("draftRestore", "Usar rascunho",
             "Guarda o conteúdo atual e recupera o último rascunho.", ShortcutDefaults.ForCommand("draftRestore")));
+        _commands.Add(new CommandRow("repeatNotification", "Repetir notificação",
+            "Reexibe a mais recente. Enquanto ela estiver visível, pressione novamente para ver a anterior.", GetShortcut("repeatNotification")));
         _commands.Add(new CommandRow("todoCreate", "Criar tarefa",
             "Abre o cadastro de uma tarefa e aproveita o texto selecionado na descrição.", GetShortcut("todoCreate"))
         {
@@ -2025,12 +2032,13 @@ public partial class MainWindow : Window
     }
 
     private long? RecordActionHistory(string commandName, string beforeValue, string afterValue,
-        VoiceCommandInvocation? voiceCommand = null, bool isFailure = false, string? failureDetails = null, string? taskId = null)
+        VoiceCommandInvocation? voiceCommand = null, bool isFailure = false, string? failureDetails = null, string? taskId = null,
+        string? details = null)
     {
         if (_historyStore is null) return null;
         try
         {
-            return RecordCommandHistory(commandName, beforeValue, afterValue, voiceCommand, isFailure, failureDetails, taskId);
+            return RecordCommandHistory(commandName, beforeValue, afterValue, voiceCommand, isFailure, failureDetails, taskId, details);
         }
         catch (Exception exception)
         {
@@ -2042,7 +2050,7 @@ public partial class MainWindow : Window
     private static readonly string[] ShortcutIds =
     [
         "palette", "clipboard", "selection", "upperCase", "lowerCase", "titleCase", "jsonPretty", "jsonCompact",
-        "snippets", "saveSnippet", "draftSave", "draftRestore", "todoCreate", "todoAppendSelection", "todoPanel", "todoPanelClose", "screenShare", "desktopScreenShare", "about",
+        "snippets", "saveSnippet", "draftSave", "draftRestore", "repeatNotification", "todoCreate", "todoAppendSelection", "todoPanel", "todoPanelClose", "screenShare", "desktopScreenShare", "about",
         "checkUpdates", "transcribe", "createCustomShortcut", "disableJmdForApp", "enableJmdForApp",
         .. SystemPowerCommandCatalog.All.Select(command => command.Id)
     ];
@@ -2180,6 +2188,9 @@ public partial class MainWindow : Window
             var succeeded = true;
             switch (id)
             {
+                case "repeatNotification":
+                    succeeded = RepeatRecentNotification();
+                    break;
                 case "disableJmdForApp":
                     DisableJmdForForegroundApp();
                     break;
@@ -2323,6 +2334,9 @@ public partial class MainWindow : Window
         Dictionary<string, string>? sharedWorkflowVariables = null, HashSet<string>? workflowCallStack = null)
     {
         var currentStepDescription = "Preparação do workflow";
+        var currentStepNumber = 0;
+        string? currentStepExecutionDetails = null;
+        var workflowExecutionDetails = new List<string>();
         var restoreInitialFocus = _focusedText.CaptureFocusRestorer(isTestExecution ? IntPtr.Zero : _previousWindow);
         var launchedProgram = false;
         try
@@ -2356,6 +2370,8 @@ public partial class MainWindow : Window
             for (var stepIndex = 0; stepIndex < steps.Count; stepIndex++)
             {
                 var step = steps[stepIndex];
+                currentStepNumber = stepIndex + 1;
+                currentStepExecutionDetails = null;
                 currentStepDescription = step.Action switch
                 {
                     "Open" => WorkflowLaunchTargetPolicy.IsUrlTarget(step.Value) ? "Abrir URL" : "Abrir programa",
@@ -2506,9 +2522,14 @@ public partial class MainWindow : Window
                             isUrl = Uri.TryCreate(executable, UriKind.Absolute, out uri) && uri.Scheme is "http" or "https";
                         }
                         var targetProcessName = isUrl ? string.Empty : Path.GetFileNameWithoutExtension(executable);
+                        var argumentDetails = arguments.Count == 0
+                            ? "(nenhum)"
+                            : string.Join(Environment.NewLine, arguments.Select((argument, index) => $"[{index + 1}] {argument}"));
+                        currentStepExecutionDetails = $"Alvo interpolado: {openTarget}\nExecutável: {executable}\nDiretório de trabalho: {(string.IsNullOrWhiteSpace(workingDirectory) ? "(padrão do Windows)" : workingDirectory)}\nArgumentos preparados:\n{argumentDetails}";
                         Process? startedProcess = null;
                         if (firstLaunch && shortcut.FocusIfAlreadyOpen && TryFocusExistingTarget(openTarget))
                         {
+                            currentStepExecutionDetails += "\nO aplicativo já estava aberto; nenhum argumento foi enviado a um novo processo.";
                             await Task.Delay(step.DelayMilliseconds > 0 ? step.DelayMilliseconds : 100);
                         }
                         else
@@ -2544,6 +2565,7 @@ public partial class MainWindow : Window
                                 startedProcess = Process.Start(startInfo);
                                 if (startedProcess is null)
                                     throw new InvalidOperationException("O Windows não iniciou o aplicativo ou endereço.");
+                                currentStepExecutionDetails = currentStepExecutionDetails.Replace("Argumentos preparados:", "Argumentos enviados:", StringComparison.Ordinal);
                             }
                             catch (System.ComponentModel.Win32Exception exception) when (!isUrl && IsElevationRequiredError(exception.NativeErrorCode))
                             {
@@ -2568,6 +2590,7 @@ public partial class MainWindow : Window
                                     startedProcess = Process.Start(elevatedStartInfo);
                                     if (startedProcess is null)
                                         throw new InvalidOperationException("O Windows não iniciou o aplicativo com permissões elevadas.");
+                                    currentStepExecutionDetails = currentStepExecutionDetails.Replace("Argumentos preparados:", "Argumentos enviados:", StringComparison.Ordinal);
                                 }
                                 catch (System.ComponentModel.Win32Exception elevationException) when (elevationException.NativeErrorCode == 1223)
                                 {
@@ -2726,11 +2749,14 @@ public partial class MainWindow : Window
 
                 if (step.Action is not ("Wait" or "Open" or "OpenProgram" or "OpenUrl") && step.DelayMilliseconds > 0)
                     await Task.Delay(Math.Clamp(step.DelayMilliseconds, 1, 60000));
+                workflowExecutionDetails.Add($"Etapa {currentStepNumber}: {currentStepDescription} — concluída" +
+                    (string.IsNullOrWhiteSpace(currentStepExecutionDetails) ? string.Empty : $"\n{currentStepExecutionDetails}"));
             }
             var searchFilterNote = voiceCommand is null && matchedPhrase is not null && _commandExecutionContext.Value is null
                 ? $"Filtro Jey: {matchedPhrase}"
                 : string.Empty;
-            RecordActionHistory($"{(isTestExecution ? "Testar" : "Executar")} {shortcut.Name}", string.Empty, searchFilterNote, voiceCommand);
+            RecordActionHistory($"{(isTestExecution ? "Testar" : "Executar")} {shortcut.Name}", string.Empty, searchFilterNote, voiceCommand,
+                details: string.Join(Environment.NewLine + Environment.NewLine, workflowExecutionDetails));
             if (!isTestExecution) Notify("JMD", $"Workflow concluído: {shortcut.Name}.", true);
             return true;
         }
@@ -2739,6 +2765,8 @@ public partial class MainWindow : Window
             if (exception is not OperationCanceledException)
                 CriticalErrorLog.Write($"Workflow {shortcut.Name} · {currentStepDescription}", exception);
             var focusRestored = !launchedProgram && restoreInitialFocus?.Invoke() == true;
+            workflowExecutionDetails.Add($"Etapa {currentStepNumber}: {currentStepDescription} — falhou: {exception.Message}" +
+                (string.IsNullOrWhiteSpace(currentStepExecutionDetails) ? string.Empty : $"\n{currentStepExecutionDetails}"));
             var failureDetails = $"{currentStepDescription}: {exception.Message}" +
                                  (focusRestored ? " O foco anterior foi restaurado." : string.Empty);
             if (voiceCommand?.MatchedPhrase is { Length: > 0 } voicePhrase)
@@ -2746,7 +2774,8 @@ public partial class MainWindow : Window
             else if (matchedPhrase is not null && _commandExecutionContext.Value is null)
                 failureDetails += $" Filtro Jey: {matchedPhrase}";
             RecordActionHistory($"{(isTestExecution ? "Testar" : "Executar")} {shortcut.Name}", string.Empty, string.Empty,
-                voiceCommand, isFailure: true, failureDetails: failureDetails);
+                voiceCommand, isFailure: true, failureDetails: failureDetails,
+                details: string.Join(Environment.NewLine + Environment.NewLine, workflowExecutionDetails));
             SetStatus($"Workflow interrompido ({shortcut.Name}): {exception.Message}", false, failureDetails);
             return false;
         }
@@ -3965,7 +3994,8 @@ public partial class MainWindow : Window
     }
 
     private long? RecordCommandHistory(string commandName, string beforeValue, string afterValue,
-        VoiceCommandInvocation? voiceCommand = null, bool isFailure = false, string? failureDetails = null, string? taskId = null)
+        VoiceCommandInvocation? voiceCommand = null, bool isFailure = false, string? failureDetails = null, string? taskId = null,
+        string? details = null)
     {
         if (_historyStore is null) return null;
         var historyCommandName = voiceCommand is null
@@ -3985,7 +4015,8 @@ public partial class MainWindow : Window
             englishTranscriptionTimeMilliseconds: voiceCommand?.DebugInfo?.EnglishTranscriptionTimeMilliseconds,
             isFailure: isFailure,
             failureDetails: failureDetails,
-            taskId: taskId);
+            taskId: taskId,
+            details: details);
         if (executionContext is not null) executionContext.HistoryRecorded = true;
         RefreshHistory();
         return historyId;
@@ -4028,6 +4059,7 @@ public partial class MainWindow : Window
                     entry.CommandName.StartsWith("Tarefa ", StringComparison.OrdinalIgnoreCase),
                     entry.IsFailure,
                     entry.FailureDetails ?? string.Empty,
+                    entry.Details ?? string.Empty,
                     entry.CommandName.EndsWith(DraftStack.SavedCommandName, StringComparison.Ordinal),
                     entry.CommandName.EndsWith(DraftStack.RestoredCommandName, StringComparison.Ordinal),
                     entry.Id == _historyTargetId))
@@ -4208,11 +4240,13 @@ public partial class MainWindow : Window
         bool IsTaskAction,
         bool IsFailure,
         string FailureDetails,
+        string WorkflowDetails,
         bool IsDraftSaved,
         bool IsDraftRestored,
         bool IsNotificationTarget)
     {
         public string VersionChangeDisplay => $"v{BeforeValue} → v{AfterValue}";
+        public bool HasWorkflowDetails => !string.IsNullOrWhiteSpace(WorkflowDetails);
     }
 
     private static string FormatSourceDisplay(string? applicationName, string? windowTitle)
@@ -4254,6 +4288,7 @@ public partial class MainWindow : Window
         else if (id == "createCustomShortcut") CreateCustomShortcutFromDialog();
         else if (id == "draftSave") await SaveDraftAsync();
         else if (id == "draftRestore") await RestoreDraftAsync();
+        else if (id == "repeatNotification") RepeatRecentNotification();
         else if (id == "todoCreate") await CreateTodoTaskAsync();
         else if (id == "todoAppendSelection") await AppendSelectionToTodoTaskAsync();
         else if (id == "todoPanel") ShowTodoTaskPanel();
@@ -7404,6 +7439,15 @@ public partial class MainWindow : Window
         TimeSpan? displayDuration = null, NotificationClickTarget? clickTarget = null,
         bool forceJmdNotification = false)
     {
+        var duration = displayDuration ?? TimeSpan.FromSeconds(4);
+        _recentNotifications.Insert(0, new RecentNotification(
+            title, message, clickTarget ?? NotificationClickTarget.ForHistory(historyId), duration));
+        if (_recentNotifications.Count > 30)
+            _recentNotifications.RemoveRange(30, _recentNotifications.Count - 30);
+        _notificationReplayIndex = 0;
+        _notificationReplayIsActive = false;
+        _notificationReplayGeneration++;
+
         if (!success && _commandExecutionContext.Value is { } executionState)
         {
             executionState.Failed = true;
@@ -7411,9 +7455,46 @@ public partial class MainWindow : Window
         }
         SetStatus(message, success);
         TrayNotification?.Invoke(title, message, forceJmdNotification || _settings.UseJmdNotifications,
-            clickTarget ?? NotificationClickTarget.ForHistory(historyId),
-            displayDuration ?? TimeSpan.FromSeconds(4));
+            clickTarget ?? NotificationClickTarget.ForHistory(historyId), duration, null);
     }
+
+    private bool RepeatRecentNotification()
+    {
+        if (_recentNotifications.Count == 0)
+        {
+            SetStatus("Nenhuma notificação recente para reapresentar.", false);
+            return false;
+        }
+
+        var now = DateTimeOffset.UtcNow;
+        if (_notificationReplayIsActive && now < _notificationReplayVisibleUntil)
+            _notificationReplayIndex = Math.Min(_notificationReplayIndex + 1, _recentNotifications.Count - 1);
+        else
+            _notificationReplayIndex = 0;
+
+        var notification = _recentNotifications[_notificationReplayIndex];
+        _notificationReplayIsActive = true;
+        _notificationReplayVisibleUntil = now + notification.DisplayDuration;
+        var replayGeneration = ++_notificationReplayGeneration;
+        var replayMessage = string.IsNullOrWhiteSpace(notification.Title)
+            ? notification.Message
+            : $"{notification.Title}\n{notification.Message}";
+        TrayNotification?.Invoke(notification.Title, replayMessage, true,
+            notification.ClickTarget, notification.DisplayDuration,
+            () =>
+            {
+                if (_notificationReplayGeneration == replayGeneration)
+                    _notificationReplayIsActive = false;
+            });
+        SetStatus($"Notificação reapresentada: {notification.Title}", true);
+        return true;
+    }
+
+    private sealed record RecentNotification(
+        string Title,
+        string Message,
+        NotificationClickTarget ClickTarget,
+        TimeSpan DisplayDuration);
 
     private sealed class CommandExecutionContext
     {

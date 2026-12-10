@@ -80,7 +80,7 @@ public partial class App : System.Windows.Application
             Visible = true
         };
         var activeBalloonClickTarget = NotificationClickTarget.ForHistory(null);
-        _mainWindow.TrayNotification += (title, message, useJmdNotification, clickTarget, displayDuration) =>
+        _mainWindow.TrayNotification += (title, message, useJmdNotification, clickTarget, displayDuration, onClosed) =>
         {
             if (useJmdNotification)
             {
@@ -90,6 +90,8 @@ public partial class App : System.Windows.Application
                     {
                         var notification = new JmdNotificationWindow(message, clickTarget.HistoryId,
                             displayDuration: displayDuration, clickTarget: clickTarget);
+                        if (onClosed is not null)
+                            notification.Closed += (_, _) => onClosed();
                         window.PrepareWindowForCaptureExclusion(notification);
                         notification.NotificationRequested += selectedTarget => window.Dispatcher.BeginInvoke(
                             new Action(() => DispatchNotificationClick(window, selectedTarget)));
@@ -417,6 +419,7 @@ internal sealed class UserSettings
         ["saveSnippet"] = ShortcutDefaults.ForCommand("saveSnippet"),
         ["draftSave"] = ShortcutDefaults.ForCommand("draftSave"),
         ["draftRestore"] = ShortcutDefaults.ForCommand("draftRestore"),
+        ["repeatNotification"] = ShortcutDefaults.ForCommand("repeatNotification"),
         ["screenShare"] = ShortcutDefaults.ForCommand("screenShare"),
         ["disableJmdForApp"] = ShortcutDefaults.ForCommand("disableJmdForApp"),
         ["enableJmdForApp"] = ShortcutDefaults.ForCommand("enableJmdForApp"),
@@ -542,6 +545,7 @@ internal sealed class SettingsStore
                         loaded.Shortcuts["todoAppendSelection"] = "Ctrl+Shift+Q";
                     loaded.Shortcuts.TryAdd("todoPanel", "Ctrl+Alt+Left");
                     loaded.Shortcuts.TryAdd("todoPanelClose", "Ctrl+Alt+Right");
+                    loaded.Shortcuts.TryAdd("repeatNotification", ShortcutDefaults.ForCommand("repeatNotification"));
                     loaded.Shortcuts.TryAdd("upperCase", ShortcutDefaults.ForCommand("upperCase"));
                     loaded.Shortcuts.TryAdd("lowerCase", ShortcutDefaults.ForCommand("lowerCase"));
                     loaded.Shortcuts.TryAdd("titleCase", ShortcutDefaults.ForCommand("titleCase"));

@@ -156,6 +156,7 @@ public static class ShortcutDefaults
         "saveSnippet" => "Ctrl+Alt+Shift+Y",
         "draftSave" => "Ctrl+Shift+Up",
         "draftRestore" => "Ctrl+Shift+Down",
+        "repeatNotification" => "Ctrl+Shift+N",
         "screenShare" => "Ctrl+Alt+Shift+V",
         "desktopScreenShare" => "Ctrl+Alt+Shift+D",
         "disableJmdForApp" => "Ctrl+Alt+0",

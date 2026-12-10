@@ -441,6 +441,21 @@
                               <Style TargetType="StackPanel">
                                 <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
+                                  <DataTrigger Binding="{Binding HasWorkflowDetails}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                  </DataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </StackPanel.Style>
+                            <TextBlock Text="Etapas do workflow" Foreground="#FFB4F36A" FontSize="11" FontWeight="SemiBold" />
+                            <TextBlock Text="{Binding WorkflowDetails}" Foreground="#FFD5D8DE" FontSize="11"
+                                       TextWrapping="Wrap" Margin="0,3,0,0" />
+                          </StackPanel>
+                          <StackPanel Margin="0,0,0,8">
+                            <StackPanel.Style>
+                              <Style TargetType="StackPanel">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
                                   <DataTrigger Binding="{Binding IsVoiceTriggered}" Value="True">
                                     <Setter Property="Visibility" Value="Visible" />
                                   </DataTrigger>
