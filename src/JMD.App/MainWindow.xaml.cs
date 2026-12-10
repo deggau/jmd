@@ -586,7 +586,7 @@ public partial class MainWindow : Window
         _temporarilyDisabledProcessId = 0;
         if (!_hotkeysPausedForSettings && !_hotkeysPausedForSearch)
             RegisterConfiguredShortcuts(resetRegistrations: true, reportCustomFailures: false);
-        Notify("Atalhos do JMD", $"Atalhos reativados ao sair de {previousProcessName}.", true);
+        Notify("Atalhos do JMD", $"Atalhos reativados ao sair de {previousProcessName}.", true, forceJmdNotification: true);
     }
 
     private void DisableJmdForForegroundApp()
@@ -594,36 +594,36 @@ public partial class MainWindow : Window
         var foreground = _keyboard.GetForegroundWindow();
         if (foreground == IntPtr.Zero)
         {
-            Notify("Atalhos do JMD", "Não foi possível identificar o aplicativo atual.", false);
+            Notify("Atalhos do JMD", "Não foi possível identificar o aplicativo atual.", false, forceJmdNotification: true);
             return;
         }
         GetWindowThreadProcessId(foreground, out var processId);
         if (processId == 0 || processId == Environment.ProcessId)
         {
-            Notify("Atalhos do JMD", "Não é possível pausar os atalhos enquanto o JMD está em primeiro plano.", false);
+            Notify("Atalhos do JMD", "Não é possível pausar os atalhos enquanto o JMD está em primeiro plano.", false, forceJmdNotification: true);
             return;
         }
         if (_temporarilyDisabledProcessId == processId)
         {
-            Notify("Atalhos do JMD", $"Já estão pausados em {GetProcessName(processId)}. Troque de aplicativo para reativá-los.", true);
+            Notify("Atalhos do JMD", $"Já estão pausados em {GetProcessName(processId)}. Troque de aplicativo para reativá-los.", true, forceJmdNotification: true);
             return;
         }
         _temporarilyDisabledProcessId = processId;
         RegisterSessionControlShortcuts(resetRegistrations: true);
-        Notify("Atalhos do JMD", $"Pausados em {GetProcessName(processId)}. Ctrl+Alt+1 reativa; ao trocar de aplicativo, eles voltam automaticamente.", true);
+        Notify("Atalhos do JMD", $"Pausados em {GetProcessName(processId)}. Ctrl+Alt+1 reativa; ao trocar de aplicativo, eles voltam automaticamente.", true, forceJmdNotification: true);
     }
 
     private void EnableJmdForForegroundApp()
     {
         if (_temporarilyDisabledProcessId == 0)
         {
-            Notify("Atalhos do JMD", "Os atalhos já estão habilitados.", true);
+            Notify("Atalhos do JMD", "Os atalhos já estão habilitados.", true, forceJmdNotification: true);
             return;
         }
         _temporarilyDisabledProcessId = 0;
         if (!_hotkeysPausedForSettings && !_hotkeysPausedForSearch)
             RegisterConfiguredShortcuts(resetRegistrations: true, reportCustomFailures: false);
-        Notify("Atalhos do JMD", "Atalhos reativados neste aplicativo.", true);
+        Notify("Atalhos do JMD", "Atalhos reativados neste aplicativo.", true, forceJmdNotification: true);
     }
 
     private static string GetProcessName(uint processId)
@@ -7401,7 +7401,8 @@ public partial class MainWindow : Window
     }
 
     private void Notify(string title, string message, bool success, long? historyId = null,
-        TimeSpan? displayDuration = null, NotificationClickTarget? clickTarget = null)
+        TimeSpan? displayDuration = null, NotificationClickTarget? clickTarget = null,
+        bool forceJmdNotification = false)
     {
         if (!success && _commandExecutionContext.Value is { } executionState)
         {
@@ -7409,8 +7410,8 @@ public partial class MainWindow : Window
             executionState.FailureMessage = message;
         }
         SetStatus(message, success);
-        if (!IsNotificationTimeAllowed(DateTime.Now)) return;
-        TrayNotification?.Invoke(title, message, _settings.UseJmdNotifications,
+        if (!forceJmdNotification && !IsNotificationTimeAllowed(DateTime.Now)) return;
+        TrayNotification?.Invoke(title, message, forceJmdNotification || _settings.UseJmdNotifications,
             clickTarget ?? NotificationClickTarget.ForHistory(historyId),
             displayDuration ?? TimeSpan.FromSeconds(4));
     }
