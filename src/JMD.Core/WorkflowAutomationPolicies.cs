@@ -223,6 +223,53 @@ public static class WorkflowConditionalPolicy
         => Math.Clamp(currentStepIndex + Math.Max(0, skipSteps) + 1, currentStepIndex + 1, totalSteps);
 }
 
+public static class WorkflowControlFlowPolicy
+{
+    public static int NextStepIndexAfterCondition(IReadOnlyList<string> stepIds, int currentStepIndex,
+        bool conditionMatches, bool useExplicitTargets, string? trueTargetStepId, string? falseTargetStepId,
+        int skipStepsWhenFalse)
+    {
+        if (currentStepIndex < 0 || currentStepIndex >= stepIds.Count)
+            throw new ArgumentOutOfRangeException(nameof(currentStepIndex));
+
+        if (useExplicitTargets)
+        {
+            var targetId = conditionMatches ? trueTargetStepId : falseTargetStepId;
+            if (string.IsNullOrWhiteSpace(targetId)) return currentStepIndex + 1;
+            return GetForwardTargetIndex(stepIds, currentStepIndex, targetId, "O destino da ramificação não é uma etapa posterior.");
+        }
+
+        return conditionMatches
+            ? currentStepIndex + 1
+            : WorkflowConditionalPolicy.NextStepIndexWhenFalse(currentStepIndex, skipStepsWhenFalse, stepIds.Count);
+    }
+
+    public static int NextStepIndexAfterJump(IReadOnlyList<string> stepIds, int currentStepIndex, string? targetStepId)
+    {
+        if (currentStepIndex < 0 || currentStepIndex >= stepIds.Count)
+            throw new ArgumentOutOfRangeException(nameof(currentStepIndex));
+        return GetForwardTargetIndex(stepIds, currentStepIndex, targetStepId,
+            "O destino do desvio não é uma etapa posterior.");
+    }
+
+    private static int GetForwardTargetIndex(IReadOnlyList<string> stepIds, int currentStepIndex,
+        string? targetStepId, string errorMessage)
+    {
+        var targetIndex = string.IsNullOrWhiteSpace(targetStepId)
+            ? -1
+            : IndexOf(stepIds, targetStepId);
+        if (targetIndex <= currentStepIndex) throw new InvalidOperationException(errorMessage);
+        return targetIndex;
+    }
+
+    private static int IndexOf(IReadOnlyList<string> values, string value)
+    {
+        for (var index = 0; index < values.Count; index++)
+            if (string.Equals(values[index], value, StringComparison.Ordinal)) return index;
+        return -1;
+    }
+}
+
 public static class WorkflowControlConditionPolicy
 {
     public static bool Matches(WorkflowControlCondition condition, bool exists, bool enabled,

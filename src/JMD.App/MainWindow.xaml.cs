@@ -810,7 +810,7 @@ public partial class MainWindow : Window
         });
         WorkflowSettingsPanel.Children.Add(new TextBlock
         {
-            Text = "Exemplos de workflow",
+            Text = "Exemplo funcional: verificar atualização do JMD",
             Foreground = Brushes.White,
             FontSize = 14,
             FontWeight = FontWeights.SemiBold,
@@ -828,7 +828,7 @@ public partial class MainWindow : Window
         var updateExampleLayout = new DockPanel { LastChildFill = true };
         var activateUpdateExample = new Button
         {
-            Content = "Ativar exemplo",
+            Content = "Criar este workflow",
             Padding = new Thickness(10, 6, 10, 6),
             Margin = new Thickness(10, 0, 0, 0),
             Background = new SolidColorBrush(Color.FromRgb(180, 243, 106)),
@@ -836,13 +836,13 @@ public partial class MainWindow : Window
             BorderThickness = new Thickness(0),
             VerticalAlignment = VerticalAlignment.Center
         };
-        activateUpdateExample.Click += (_, _) => CreateCustomShortcutFromDialog(template: CreateUpdateConfirmationWorkflowTemplate(),
-            templatePhrases: ["verificar atualização do aplicativo"]);
+        activateUpdateExample.Click += (_, _) => CreateCustomShortcutFromDialog(template: CreateJmdUpdateCheckWorkflowExample(),
+            templatePhrases: ["verificar atualização do JMD"]);
         DockPanel.SetDock(activateUpdateExample, Dock.Right);
         updateExampleLayout.Children.Add(activateUpdateExample);
         updateExampleLayout.Children.Add(new TextBlock
         {
-            Text = "Exemplo genérico: abrir um programa, navegar pelos menus, detectar se o botão de atualização apareceu e pedir confirmação por voz. Ao ativar, configure o executável e selecione os controles do aplicativo no inspetor.",
+            Text = "Passo a passo: 1. Clique em “Criar este workflow”. 2. O editor abre com as etapas prontas: o JMD instalado consulta a versão mais recente e separa atualização disponível, versão atual ou erro. 3. Se quiser, defina uma tecla e uma frase de voz; não precisa informar caminho nem selecionar controles no inspetor. 4. Clique em “Testar workflow” e depois em “Salvar comando”. O Jey informa o resultado por voz.",
             Foreground = new SolidColorBrush(Color.FromRgb(210, 214, 222)),
             FontSize = 11,
             TextWrapping = TextWrapping.Wrap,
@@ -998,62 +998,26 @@ public partial class MainWindow : Window
         }
     }
 
-    private static CustomShortcutEntry CreateUpdateConfirmationWorkflowTemplate()
-    {
-        const string ask = "update-confirmation-ask";
-        const string check = "update-confirmation-check";
-        const string current = "update-confirmation-current";
-        const string listen = "update-confirmation-listen";
-        const string yesSim = "update-confirmation-yes-sim";
-        const string yesQuero = "update-confirmation-yes-quero";
-        const string yesAtualizar = "update-confirmation-yes-atualizar";
-        const string install = "update-confirmation-install";
-        const string declined = "update-confirmation-declined";
-        const string finish = "update-confirmation-finish";
-        static CustomWorkflowStep VariableCondition(string id, string variable, string condition, string expected, string yes, string no) => new()
+    private static CustomShortcutEntry CreateJmdUpdateCheckWorkflowExample()
+        => new()
         {
-            Id = id, Action = "IfVariable", Value = variable, ControlCondition = condition, ExpectedControlValue = expected,
-            UseExplicitControlTargets = true, TrueTargetStepId = yes, FalseTargetStepId = no
-        };
-        static CustomWorkflowStep ControlCondition(string id, string control, string yes, string no) => new()
-        {
-            Id = id, Action = "IfControl", Value = $"name:{control}", ControlCondition = "Exists",
-            UseExplicitControlTargets = true, TrueTargetStepId = yes, FalseTargetStepId = no
-        };
-
-        return new CustomShortcutEntry
-        {
-            Name = "Atualizar aplicativo com confirmação por voz",
+            Name = JmdUpdateWorkflowExample.Name,
             Shortcut = string.Empty,
             AllowJmdroidExecution = false,
-            Steps =
-            [
-                new() { Action = "PromptVariable", Value = "Caminho ou nome do executável do aplicativo", VariableName = "appPath" },
-                new() { Action = "PromptVariable", Value = "Nome do processo do aplicativo, sem .exe", VariableName = "processName" },
-                new() { Action = "OpenProgram", Value = "{{appPath}}", DelayMilliseconds = 500 },
-                new() { Action = "WaitWindow", Value = "process:{{processName}}", TimeoutMilliseconds = 10000 },
-                new() { Action = "Focus", Value = "name:Ajuda" },
-                new() { Action = "Key", Value = "Enter", DelayMilliseconds = 300 },
-                new() { Action = "Focus", Value = "name:Sobre" },
-                new() { Action = "Key", Value = "Enter", DelayMilliseconds = 500 },
-                new() { Action = "Focus", Value = "name:Verificar atualizações" },
-                new() { Action = "Key", Value = "Enter", DelayMilliseconds = 3000 },
-                ControlCondition(check, "Atualizar", ask, current),
-                new() { Id = ask, Action = "Speak", Value = "Há uma atualização disponível no aplicativo. Deseja instalar? Diga sim, quero ou atualizar nos próximos dez segundos." },
-                new() { Id = listen, Action = "ListenVoice", VariableName = "updateAnswer", TimeoutMilliseconds = 10000 },
-                VariableCondition(yesSim, "updateAnswer", "Contains", "sim", install, yesQuero),
-                VariableCondition(yesQuero, "updateAnswer", "Contains", "quero", install, yesAtualizar),
-                VariableCondition(yesAtualizar, "updateAnswer", "Contains", "atualizar", install, declined),
-                new() { Id = install, Action = "Focus", Value = "name:Atualizar" },
-                new() { Action = "Key", Value = "Enter" },
-                new() { Action = "Jump", JumpTargetStepId = finish },
-                new() { Id = declined, Action = "Speak", Value = "Sem confirmação dentro de dez segundos. Não iniciei a atualização." },
-                new() { Action = "Jump", JumpTargetStepId = finish },
-                new() { Id = current, Action = "Speak", Value = "O aplicativo não mostrou um botão de atualização. Não há atualização disponível." },
-                new() { Id = finish, Action = "Speak", Value = "Verificação concluída." }
-            ]
+            Steps = JmdUpdateWorkflowExample.CreateSteps().Select(step => new CustomWorkflowStep
+            {
+                Id = step.Id,
+                Action = step.Action,
+                Value = step.Value,
+                VariableName = step.VariableName,
+                ControlCondition = step.ControlCondition,
+                ExpectedControlValue = step.ExpectedControlValue,
+                UseExplicitControlTargets = step.UseExplicitControlTargets,
+                TrueTargetStepId = step.TrueTargetStepId,
+                FalseTargetStepId = step.FalseTargetStepId,
+                JumpTargetStepId = step.JumpTargetStepId
+            }).ToList()
         };
-    }
 
     private void AddManagementNavigation(StackPanel panel, bool workflowsSelected)
     {
@@ -2348,6 +2312,7 @@ public partial class MainWindow : Window
                 steps = [new CustomWorkflowStep { Action = "Open", Value = shortcut.Target }];
             if (steps.Count == 0)
                 throw new InvalidOperationException($"O workflow {shortcut.Name} não tem etapas.");
+            var workflowStepIds = steps.Select(step => step.Id).ToArray();
             var activeCallStack = new HashSet<string>(workflowCallStack ?? [], StringComparer.Ordinal);
             if (!WorkflowCallMappingPolicy.IsValidCallDepth(activeCallStack.Count) || !activeCallStack.Add(shortcut.Id))
                 throw new InvalidOperationException("A chamada de workflows excedeu a profundidade permitida ou entrou em um ciclo.");
@@ -2690,23 +2655,14 @@ public partial class MainWindow : Window
                             WorkflowWindowAutomation.IsVisibleWindow(activeWorkflowWindow),
                             WorkflowWindowAutomation.IsForegroundWindow(activeWorkflowWindow));
                         }
-                        if (step.UseExplicitControlTargets)
-                        {
-                            var targetId = conditionMatches ? step.TrueTargetStepId : step.FalseTargetStepId;
-                            if (!string.IsNullOrWhiteSpace(targetId))
-                            {
-                                var targetIndex = steps.FindIndex(candidate => candidate.Id == targetId);
-                                if (targetIndex <= stepIndex) throw new InvalidOperationException("O destino da ramificação não é uma etapa posterior.");
-                                stepIndex = targetIndex - 1;
-                            }
-                        }
-                        else if (!conditionMatches)
-                            stepIndex = WorkflowConditionalPolicy.NextStepIndexWhenFalse(stepIndex, step.SkipStepsWhenFalse, steps.Count) - 1;
+                        var nextStepIndex = WorkflowControlFlowPolicy.NextStepIndexAfterCondition(workflowStepIds,
+                            stepIndex, conditionMatches, step.UseExplicitControlTargets, step.TrueTargetStepId,
+                            step.FalseTargetStepId, step.SkipStepsWhenFalse);
+                        if (nextStepIndex != stepIndex + 1) stepIndex = nextStepIndex - 1;
                         break;
                     case "Jump":
-                        var jumpIndex = steps.FindIndex(candidate => candidate.Id == step.JumpTargetStepId);
-                        if (jumpIndex <= stepIndex) throw new InvalidOperationException("O destino do desvio não é uma etapa posterior.");
-                        stepIndex = jumpIndex - 1;
+                        stepIndex = WorkflowControlFlowPolicy.NextStepIndexAfterJump(workflowStepIds,
+                            stepIndex, step.JumpTargetStepId) - 1;
                         break;
                     case "Click":
                         if (!WorkflowRelativePoint.TryParse(step.Value, out var clickPoint) ||
