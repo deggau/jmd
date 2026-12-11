@@ -432,6 +432,8 @@ public partial class MainWindow : Window
             "Guarda o conteúdo atual e recupera o último rascunho.", ShortcutDefaults.ForCommand("draftRestore")));
         _commands.Add(new CommandRow("repeatNotification", "Repetir notificação",
             "Reexibe a mais recente. Enquanto ela estiver visível, pressione novamente para ver a anterior.", GetShortcut("repeatNotification")));
+        _commands.Add(new CommandRow("searchFiles", "Buscar texto em arquivos",
+            "Procura um trecho de texto em arquivos e pastas, incluindo caminhos de rede.", GetShortcut("searchFiles")));
         _commands.Add(new CommandRow("todoCreate", "Criar tarefa",
             "Abre o cadastro de uma tarefa e aproveita o texto selecionado na descrição.", GetShortcut("todoCreate"))
         {
@@ -2024,6 +2026,53 @@ public partial class MainWindow : Window
         Notify("JMD", $"Texto inserido: {snippet.Title}", true, historyId);
     }
 
+    private async Task SearchFilesAsync()
+    {
+        var initialPaths = ReadClipboardSearchPaths();
+        var dialog = new FileTextSearchWindow(initialPaths, _settings.SearchFilesIgnoreCase, _settings.SearchFilesShowLine);
+        PrepareWindowForCaptureExclusion(dialog);
+        if (IsVisible) dialog.Owner = this;
+        var wasShowingDialog = _showingDialog;
+        _showingDialog = true;
+        try { dialog.ShowDialog(); }
+        finally
+        {
+            _showingDialog = wasShowingDialog;
+            _settings.SearchFilesIgnoreCase = dialog.IgnoreCase;
+            _settings.SearchFilesShowLine = dialog.ShowLine;
+            try { _settingsStore.Save(_settings); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                SetStatus($"Não foi possível salvar as opções da busca: {exception.Message}", false);
+            }
+        }
+        await Task.CompletedTask;
+    }
+
+    private static IReadOnlyList<string> ReadClipboardSearchPaths()
+    {
+        try
+        {
+            var paths = new List<string>();
+            if (System.Windows.Clipboard.ContainsFileDropList())
+                paths.AddRange(System.Windows.Clipboard.GetFileDropList().Cast<string>());
+            if (paths.Count == 0 && System.Windows.Clipboard.ContainsText())
+            {
+                var clipboardText = System.Windows.Clipboard.GetText();
+                foreach (var candidate in clipboardText.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    var path = candidate.Trim().Trim('"');
+                    if (File.Exists(path) || Directory.Exists(path)) paths.Add(path);
+                }
+            }
+            return paths.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
+        }
+        catch (Exception exception) when (exception is ExternalException or InvalidOperationException or ArgumentException)
+        {
+            return [];
+        }
+    }
+
     private long? RecordActionHistory(string commandName, string beforeValue, string afterValue,
         VoiceCommandInvocation? voiceCommand = null, bool isFailure = false, string? failureDetails = null, string? taskId = null,
         string? details = null)
@@ -2043,7 +2092,7 @@ public partial class MainWindow : Window
     private static readonly string[] ShortcutIds =
     [
         "palette", "clipboard", "selection", "upperCase", "lowerCase", "titleCase", "jsonPretty", "jsonCompact",
-        "snippets", "saveSnippet", "draftSave", "draftRestore", "repeatNotification", "todoCreate", "todoAppendSelection", "todoPanel", "todoPanelClose", "screenShare", "desktopScreenShare", "about",
+        "snippets", "saveSnippet", "draftSave", "draftRestore", "repeatNotification", "searchFiles", "todoCreate", "todoAppendSelection", "todoPanel", "todoPanelClose", "screenShare", "desktopScreenShare", "about",
         "checkUpdates", "transcribe", "createCustomShortcut", "disableJmdForApp", "enableJmdForApp",
         .. SystemPowerCommandCatalog.All.Select(command => command.Id)
     ];
@@ -2183,6 +2232,9 @@ public partial class MainWindow : Window
             {
                 case "repeatNotification":
                     succeeded = RepeatRecentNotification();
+                    break;
+                case "searchFiles":
+                    await SearchFilesAsync();
                     break;
                 case "disableJmdForApp":
                     DisableJmdForForegroundApp();
@@ -4290,6 +4342,7 @@ public partial class MainWindow : Window
         else if (id == "draftSave") await SaveDraftAsync();
         else if (id == "draftRestore") await RestoreDraftAsync();
         else if (id == "repeatNotification") RepeatRecentNotification();
+        else if (id == "searchFiles") await SearchFilesAsync();
         else if (id == "todoCreate") await CreateTodoTaskAsync();
         else if (id == "todoAppendSelection") await AppendSelectionToTodoTaskAsync();
         else if (id == "todoPanel") ShowTodoTaskPanel();

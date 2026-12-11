@@ -402,6 +402,8 @@ internal sealed class UserSettings
     public List<DesktopPairedPeer> DesktopPeers { get; set; } = [];
     public int JmdroidScreenShareMaxFps { get; set; } = JmdroidScreenSharePolicy.DefaultMaxFramesPerSecond;
     public bool JmdroidWorkflowPermissionsMigrated { get; set; } = true;
+    public bool SearchFilesIgnoreCase { get; set; } = true;
+    public bool SearchFilesShowLine { get; set; } = true;
     public List<WorkflowVariableEntry> WorkflowVariables { get; set; } = [];
     public BusinessmapIntegrationSettings Businessmap { get; set; } = new();
 
@@ -420,6 +422,7 @@ internal sealed class UserSettings
         ["draftSave"] = ShortcutDefaults.ForCommand("draftSave"),
         ["draftRestore"] = ShortcutDefaults.ForCommand("draftRestore"),
         ["repeatNotification"] = ShortcutDefaults.ForCommand("repeatNotification"),
+        ["searchFiles"] = ShortcutDefaults.ForCommand("searchFiles"),
         ["screenShare"] = ShortcutDefaults.ForCommand("screenShare"),
         ["disableJmdForApp"] = ShortcutDefaults.ForCommand("disableJmdForApp"),
         ["enableJmdForApp"] = ShortcutDefaults.ForCommand("enableJmdForApp"),
@@ -546,6 +549,7 @@ internal sealed class SettingsStore
                     loaded.Shortcuts.TryAdd("todoPanel", "Ctrl+Alt+Left");
                     loaded.Shortcuts.TryAdd("todoPanelClose", "Ctrl+Alt+Right");
                     loaded.Shortcuts.TryAdd("repeatNotification", ShortcutDefaults.ForCommand("repeatNotification"));
+                    loaded.Shortcuts.TryAdd("searchFiles", ShortcutDefaults.ForCommand("searchFiles"));
                     loaded.Shortcuts.TryAdd("upperCase", ShortcutDefaults.ForCommand("upperCase"));
                     loaded.Shortcuts.TryAdd("lowerCase", ShortcutDefaults.ForCommand("lowerCase"));
                     loaded.Shortcuts.TryAdd("titleCase", ShortcutDefaults.ForCommand("titleCase"));
