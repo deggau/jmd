@@ -2029,7 +2029,8 @@ public partial class MainWindow : Window
     private async Task SearchFilesAsync()
     {
         var initialPaths = ReadClipboardSearchPaths();
-        var dialog = new FileTextSearchWindow(initialPaths, _settings.SearchFilesIgnoreCase, _settings.SearchFilesShowLine);
+        var initialQuery = await CaptureSelectedTextForFileSearchAsync();
+        var dialog = new FileTextSearchWindow(initialPaths, initialQuery, _settings.SearchFilesIgnoreCase, _settings.SearchFilesShowLine);
         PrepareWindowForCaptureExclusion(dialog);
         if (IsVisible) dialog.Owner = this;
         var wasShowingDialog = _showingDialog;
@@ -2046,7 +2047,45 @@ public partial class MainWindow : Window
                 SetStatus($"Não foi possível salvar as opções da busca: {exception.Message}", false);
             }
         }
-        await Task.CompletedTask;
+    }
+
+    private async Task<string?> CaptureSelectedTextForFileSearchAsync()
+    {
+        var sourceWindow = _previousWindow;
+        if (sourceWindow == IntPtr.Zero || _keyboard.GetForegroundWindow() != sourceWindow ||
+            !await _keyboard.WaitForModifiersReleasedAsync() || _keyboard.GetForegroundWindow() != sourceWindow)
+            return null;
+
+        System.Windows.IDataObject? previousClipboard = null;
+        var previousRichContent = _clipboard.TryGetRichContent();
+        try { previousClipboard = System.Windows.Clipboard.GetDataObject(); }
+        catch (Exception exception) when (exception is ExternalException or InvalidOperationException or ArgumentException) { }
+
+        var sequenceBeforeCopy = _clipboard.SequenceNumber;
+        if (!_keyboard.SendCopy()) return null;
+
+        string? selectedText = null;
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            await Task.Delay(25);
+            if (_clipboard.SequenceNumber == sequenceBeforeCopy) continue;
+            selectedText = await _clipboard.TryGetTextAsync();
+            break;
+        }
+
+        if (_clipboard.SequenceNumber != sequenceBeforeCopy)
+        {
+            try
+            {
+                if (previousClipboard is not null) System.Windows.Clipboard.SetDataObject(previousClipboard, true);
+                else if (previousRichContent is not null) _clipboard.TrySetRichContent(previousRichContent);
+            }
+            catch (Exception exception) when (exception is ExternalException or InvalidOperationException or ArgumentException)
+            {
+                if (previousRichContent is not null) _clipboard.TrySetRichContent(previousRichContent);
+            }
+        }
+        return selectedText;
     }
 
     private static IReadOnlyList<string> ReadClipboardSearchPaths()

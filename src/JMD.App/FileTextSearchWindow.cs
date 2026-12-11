@@ -28,7 +28,7 @@ internal sealed class FileTextSearchWindow : Window
     public bool IgnoreCase => _ignoreCase.IsChecked == true;
     public bool ShowLine => _showLine.IsChecked == true;
 
-    public FileTextSearchWindow(IEnumerable<string> initialPaths, bool ignoreCase, bool showLine)
+    public FileTextSearchWindow(IEnumerable<string> initialPaths, string? initialQuery, bool ignoreCase, bool showLine)
     {
         Title = "Buscar texto em arquivos";
         Width = 820;
@@ -49,6 +49,7 @@ internal sealed class FileTextSearchWindow : Window
             Child = BuildContent()
         };
         _paths.Text = string.Join(Environment.NewLine, initialPaths);
+        _query.Text = initialQuery ?? string.Empty;
         _pattern.Text = "*.*";
         _ignoreCase.IsChecked = ignoreCase;
         _showLine.IsChecked = showLine;
@@ -87,39 +88,31 @@ internal sealed class FileTextSearchWindow : Window
         var form = new StackPanel();
         DockPanel.SetDock(form, Dock.Top);
         panel.Children.Add(form);
-        AddLabel(form, "Arquivo ou pasta (um caminho por linha)");
+        AddLabel(form, "Texto a pesquisar");
+        _query.Height = 38;
+        _query.Margin = new Thickness(0, 0, 0, 0);
+        _query.Padding = new Thickness(10, 7, 10, 7);
+        _query.FontSize = 14;
+        StyleInput(_query);
+        form.Children.Add(_query);
+
+        AddLabel(form, "Arquivos ou pastas (um caminho por linha)");
         _paths.Height = 56;
+        _paths.Margin = new Thickness(0, 0, 0, 0);
         _paths.AcceptsReturn = true;
         _paths.TextWrapping = TextWrapping.Wrap;
         _paths.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         StyleInput(_paths);
         form.Children.Add(_paths);
 
-        var queryPattern = new Grid { Margin = new Thickness(0, 9, 0, 0) };
-        queryPattern.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        queryPattern.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        queryPattern.ColumnDefinitions.Add(new ColumnDefinition());
-        queryPattern.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
-        AddLabel(queryPattern, "Texto a pesquisar", 0);
-        AddLabel(queryPattern, "Padrão de arquivos", 1);
-        _query.Height = 38;
-        _query.Margin = new Thickness(0, 20, 12, 0);
-        _query.Padding = new Thickness(10, 7, 10, 7);
-        _query.FontSize = 14;
-        StyleInput(_query);
-        Grid.SetRow(_query, 1);
-        Grid.SetColumn(_query, 0);
-        queryPattern.Children.Add(_query);
+        AddLabel(form, "Padrão de arquivos");
         _pattern.Height = 38;
-        _pattern.Margin = new Thickness(0, 20, 0, 0);
+        _pattern.Margin = new Thickness(0, 0, 0, 0);
         _pattern.Padding = new Thickness(10, 7, 10, 7);
         _pattern.FontSize = 14;
         _pattern.ToolTip = "Exemplos: *.cs ou *.txt;*.md";
         StyleInput(_pattern);
-        Grid.SetRow(_pattern, 1);
-        Grid.SetColumn(_pattern, 1);
-        queryPattern.Children.Add(_pattern);
-        form.Children.Add(queryPattern);
+        form.Children.Add(_pattern);
 
         var options = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
         _ignoreCase.Content = "Ignorar maiúsculas/minúsculas";
@@ -151,6 +144,9 @@ internal sealed class FileTextSearchWindow : Window
             return;
         }
         var paths = _paths.Text.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var pattern = _pattern.Text;
+        var ignoreCase = IgnoreCase;
+        var showLine = ShowLine;
         if (paths.Length == 0)
         {
             _status.Text = "Informe ou cole o caminho de um arquivo ou pasta.";
@@ -162,7 +158,7 @@ internal sealed class FileTextSearchWindow : Window
         _results.ItemsSource = null;
         try
         {
-            var result = await Task.Run(() => FileTextSearch.Search(paths, _pattern.Text, query, IgnoreCase, ShowLine));
+            var result = await Task.Run(() => FileTextSearch.Search(paths, pattern, query, ignoreCase, showLine));
             _results.ItemsSource = result.Matches.Select(match => match.LineNumber is { } line
                 ? $"{match.FilePath} ({line}): {match.LineText}"
                 : match.FilePath).ToArray();
@@ -180,13 +176,6 @@ internal sealed class FileTextSearchWindow : Window
 
     private static void AddLabel(Panel parent, string text)
         => parent.Children.Add(new TextBlock { Text = text, Foreground = new SolidColorBrush(Color.FromRgb(180, 185, 196)), FontSize = 12, Margin = new Thickness(0, 0, 0, 5) });
-
-    private static void AddLabel(Grid parent, string text, int column)
-    {
-        var label = new TextBlock { Text = text, Foreground = new SolidColorBrush(Color.FromRgb(180, 185, 196)), FontSize = 12 };
-        Grid.SetColumn(label, column);
-        parent.Children.Add(label);
-    }
 
     private static void StyleInput(TextBox input)
     {
