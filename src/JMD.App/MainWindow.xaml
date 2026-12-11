@@ -799,7 +799,10 @@
           <StackPanel>
             <TextBlock Text="JMD" Foreground="White" FontSize="24" FontWeight="Bold" />
             <TextBlock Text="Ferramentas rápidas para desenvolvimento" Foreground="#FF969BA7" FontSize="13" Margin="0,4,0,18" />
-            <TextBlock x:Name="AboutVersionText" Foreground="White" FontSize="12" />
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="Versão instalada: " Foreground="White" FontSize="12" />
+              <TextBlock x:Name="AboutVersionText" Foreground="White" FontSize="12" />
+            </StackPanel>
             <TextBlock Text="Projeto open source" Foreground="#FF969BA7" FontSize="12" Margin="0,5,0,16" />
             <TextBlock FontSize="12" Margin="0,0,0,16">
               <Hyperlink NavigateUri="https://github.com/deggau/jmd" RequestNavigate="AboutProjectLink_RequestNavigate"

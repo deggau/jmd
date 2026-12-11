@@ -808,50 +808,6 @@ public partial class MainWindow : Window
             FontSize = 12,
             Margin = new Thickness(0, 0, 0, 12)
         });
-        WorkflowSettingsPanel.Children.Add(new TextBlock
-        {
-            Text = "Exemplo funcional: verificar atualização do JMD",
-            Foreground = Brushes.White,
-            FontSize = 14,
-            FontWeight = FontWeights.SemiBold,
-            Margin = new Thickness(0, 0, 0, 6)
-        });
-        var updateExampleCard = new Border
-        {
-            Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(49, 52, 61)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(10),
-            Margin = new Thickness(0, 0, 0, 10)
-        };
-        var updateExampleLayout = new DockPanel { LastChildFill = true };
-        var activateUpdateExample = new Button
-        {
-            Content = "Criar este workflow",
-            Padding = new Thickness(10, 6, 10, 6),
-            Margin = new Thickness(10, 0, 0, 0),
-            Background = new SolidColorBrush(Color.FromRgb(180, 243, 106)),
-            Foreground = new SolidColorBrush(Color.FromRgb(23, 25, 31)),
-            BorderThickness = new Thickness(0),
-            VerticalAlignment = VerticalAlignment.Center
-        };
-        activateUpdateExample.Click += (_, _) => CreateCustomShortcutFromDialog(template: CreateJmdUpdateCheckWorkflowExample(),
-            templatePhrases: ["verificar atualização do JMD"]);
-        DockPanel.SetDock(activateUpdateExample, Dock.Right);
-        updateExampleLayout.Children.Add(activateUpdateExample);
-        updateExampleLayout.Children.Add(new TextBlock
-        {
-            Text = "Passo a passo: 1. Clique em “Criar este workflow”. 2. O editor abre com as etapas prontas: o JMD instalado consulta a versão mais recente e separa atualização disponível, versão atual ou erro. 3. Se quiser, defina uma tecla e uma frase de voz; não precisa informar caminho nem selecionar controles no inspetor. 4. Clique em “Testar workflow” e depois em “Salvar comando”. O Jey informa o resultado por voz.",
-            Foreground = new SolidColorBrush(Color.FromRgb(210, 214, 222)),
-            FontSize = 11,
-            TextWrapping = TextWrapping.Wrap,
-            VerticalAlignment = VerticalAlignment.Center
-        });
-        updateExampleCard.Child = updateExampleLayout;
-        WorkflowSettingsPanel.Children.Add(updateExampleCard);
-        AddShortcutRow("createCustomShortcut", "Criar workflow personalizado", "Configura o atalho global e as frases de voz para abrir o editor de workflows.", WorkflowSettingsPanel);
-
         var addCustomShortcut = new Button
         {
             Content = "+ Criar workflow",
@@ -868,6 +824,19 @@ public partial class MainWindow : Window
             RebuildWorkflowSettingsPanelSafely();
         };
         WorkflowSettingsPanel.Children.Add(addCustomShortcut);
+
+        var showWorkflowModels = new Button
+        {
+            Content = "Modelos",
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Left,
+            Padding = new Thickness(12, 8, 12, 8),
+            Margin = new Thickness(0, 0, 0, 10),
+            Background = new SolidColorBrush(Color.FromRgb(48, 52, 62)),
+            Foreground = Brushes.White,
+            BorderThickness = new Thickness(0)
+        };
+        showWorkflowModels.Click += (_, _) => ShowWorkflowModels();
+        WorkflowSettingsPanel.Children.Add(showWorkflowModels);
 
         foreach (var customShortcut in _settings.CustomShortcuts.OrderBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
         {
@@ -998,13 +967,68 @@ public partial class MainWindow : Window
         }
     }
 
-    private static CustomShortcutEntry CreateJmdUpdateCheckWorkflowExample()
+    private void ShowWorkflowModels()
+    {
+        var window = new Window
+        {
+            Title = "Modelos de workflow",
+            Width = 430,
+            Height = 230,
+            MinWidth = 380,
+            MinHeight = 190,
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            WindowStyle = WindowStyle.None,
+            Background = new SolidColorBrush(Color.FromRgb(23, 25, 31)),
+            Topmost = true
+        };
+        var border = new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(23, 25, 31)),
+            BorderBrush = new SolidColorBrush(Color.FromRgb(58, 62, 72)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(18)
+        };
+        window.Content = border;
+        var layout = new DockPanel();
+        border.Child = layout;
+        var close = new Button { Content = "Fechar", Padding = new Thickness(12, 7, 12, 7), HorizontalAlignment = System.Windows.HorizontalAlignment.Right,
+            Background = new SolidColorBrush(Color.FromRgb(48, 52, 62)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+        close.Click += (_, _) => window.Close();
+        DockPanel.SetDock(close, Dock.Bottom);
+        layout.Children.Add(close);
+        var content = new StackPanel();
+        layout.Children.Add(content);
+        content.Children.Add(new TextBlock { Text = "Modelos de exemplo", Foreground = Brushes.White, FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) });
+        var versionModel = new Button
+        {
+            Content = "Mostrar versão do JMD",
+            HorizontalContentAlignment = System.Windows.HorizontalAlignment.Left,
+            Padding = new Thickness(12, 10, 12, 10),
+            Background = new SolidColorBrush(Color.FromRgb(48, 52, 62)),
+            Foreground = Brushes.White,
+            BorderThickness = new Thickness(0)
+        };
+        versionModel.Click += (_, _) =>
+        {
+            window.Close();
+            CreateCustomShortcutFromDialog(template: CreateJmdVersionWorkflowExample(), templatePhrases: ["mostrar versão do JMD"]);
+        };
+        content.Children.Add(versionModel);
+        content.Children.Add(new TextBlock { Text = "Abre Sobre, lê a versão, mostra uma notificação e fala o número.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)),
+            FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 7, 2, 0) });
+        window.ShowDialog();
+    }
+
+    private static CustomShortcutEntry CreateJmdVersionWorkflowExample()
         => new()
         {
-            Name = JmdUpdateWorkflowExample.Name,
+            Name = JmdVersionWorkflowExample.Name,
             Shortcut = string.Empty,
+            FocusIfAlreadyOpen = true,
             AllowJmdroidExecution = false,
-            Steps = JmdUpdateWorkflowExample.CreateSteps().Select(step => new CustomWorkflowStep
+            Steps = JmdVersionWorkflowExample.CreateSteps(Environment.ProcessPath ?? "JMD.exe").Select(step => new CustomWorkflowStep
             {
                 Id = step.Id,
                 Action = step.Action,
@@ -1598,6 +1622,11 @@ public partial class MainWindow : Window
             return "Informe parte do título da janela ou process:nome-do-processo.";
         if (steps.Any(step => step.Action is "WaitWindow" or "WaitControl" && !WorkflowTimeoutPolicy.IsValid(step.TimeoutMilliseconds)))
             return "O tempo limite para localizar janela ou controle deve ficar entre 100 e 120000 ms.";
+        if (steps.Any(step => step.Action == "ReadControl" &&
+            (!WorkflowControlIdentifierPolicy.TryParse(step.Value, out _) || !Regex.IsMatch(step.VariableName, "^[A-Za-z][A-Za-z0-9_]{0,39}$"))))
+            return "Informe o controle a ler e uma variável para guardar o texto.";
+        if (steps.Any(step => step.Action == "Notify" && string.IsNullOrWhiteSpace(step.Value)))
+            return "Informe a mensagem da notificação.";
         if (steps.Any(step => step.Action == "IfControl" &&
             (!Enum.TryParse<WorkflowControlCondition>(step.ControlCondition, true, out var condition) ||
              !Enum.IsDefined(condition) || step.SkipStepsWhenFalse is < 0 or > 100)))
@@ -1646,7 +1675,7 @@ public partial class MainWindow : Window
         availableAtRuntime.UnionWith(_settings.WorkflowVariables.Select(variable => variable.Name));
         foreach (var step in steps)
         {
-            if ((step.Action is "PromptVariable" or "SetVariable" or "ListenVoice" ||
+            if ((step.Action is "PromptVariable" or "SetVariable" or "ListenVoice" or "ReadControl" ||
                  step.Action == "JmdCommand" && WorkflowJmdCommandPolicy.CapturesResult(step.Value)) &&
                 !Regex.IsMatch(step.VariableName, "^[A-Za-z][A-Za-z0-9_]{0,39}$"))
                 return "Informe um nome de variável começando por letra e usando apenas letras, números ou sublinhado (até 40 caracteres).";
@@ -1678,7 +1707,7 @@ public partial class MainWindow : Window
                 if (!WorkflowSpeechTemplatePolicy.IsBuiltInVariable(token) && !availableAtRuntime.Contains(token))
                     return $"A variável {{{{{token}}}}} precisa ser capturada por uma frase de voz, cadastrada globalmente ou definida em uma etapa anterior.";
             }
-            if (step.Action is "PromptVariable" or "SetVariable" or "ListenVoice" ||
+            if (step.Action is "PromptVariable" or "SetVariable" or "ListenVoice" or "ReadControl" ||
                 step.Action == "JmdCommand" && WorkflowJmdCommandPolicy.CapturesResult(step.Value))
                 availableAtRuntime.Add(step.VariableName);
         }
@@ -2347,8 +2376,10 @@ public partial class MainWindow : Window
                     "SetVariable" => "Definir variável",
                     "ListenVoice" => "Ouvir resposta por voz",
                     "IfVariable" => "Verificar variável",
-                    "JmdCommand" => "Executar ação do JMD",
+                    "JmdCommand" => "Ação antiga do JMD",
                     "RunCommand" => "Executar comando do JMD",
+                    "ReadControl" => "Ler texto de controle",
+                    "Notify" => "Mostrar notificação",
                     "CallWorkflow" => "Chamar outro workflow",
                     "CopyText" => "Copiar texto",
                     "CopyHyperlink" => "Copiar hiperlink",
@@ -2606,6 +2637,20 @@ public partial class MainWindow : Window
                     case "Speak":
                         var textToSpeak = ExpandWorkflowVariables(step.Value, workflowVariables);
                         await WorkflowSpeechService.SpeakAsync(textToSpeak);
+                        break;
+                    case "ReadControl":
+                        var readIdentifier = ExpandWorkflowVariables(step.Value, workflowVariables);
+                        activeWorkflowWindow = GetWorkflowWindow(activeWorkflowWindow);
+                        var readObservation = activeWorkflowWindow == IntPtr.Zero ? null : _focusedText.FindControlObservation(readIdentifier, activeWorkflowWindow);
+                        if (readObservation is null || readObservation.IsOffscreen || string.IsNullOrWhiteSpace(readObservation.Value))
+                            throw new InvalidOperationException($"Não encontrei texto acessível no controle ‘{readIdentifier}’.");
+                        workflowVariables[step.VariableName] = readObservation.Value.Trim();
+                        currentStepExecutionDetails = $"Controle lido: {readIdentifier}\nTexto capturado: {readObservation.Value.Trim()}";
+                        break;
+                    case "Notify":
+                        var notificationText = ExpandWorkflowVariables(step.Value, workflowVariables);
+                        Notify(shortcut.Name, notificationText, true, forceJmdNotification: true);
+                        currentStepExecutionDetails = $"Notificação: {notificationText}";
                         break;
                     case "Focus":
                         var controlName = ExpandWorkflowVariables(step.Value, workflowVariables);
@@ -6625,7 +6670,7 @@ public partial class MainWindow : Window
         PageTitle.Text = "Sobre";
         PageSubtitle.Text = "Informações e atualizações do JMD";
         var version = GetInformationalVersion();
-        AboutVersionText.Text = $"Versão instalada: {version}";
+        AboutVersionText.Text = version;
         UpdateStatusText.Text = "Verifique se há uma versão mais recente no GitHub.";
         InstallUpdateButton.Visibility = Visibility.Collapsed;
         SilentUpdateToggle.Visibility = Visibility.Collapsed;

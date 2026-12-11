@@ -207,7 +207,7 @@ internal sealed class CustomShortcutEditorWindow : Window
         AddField(form, "Frases do Jey (opcional)", _phrases, "Uma frase por linha");
         form.Children.Add(new TextBlock
         {
-            Text = "Use {{nome}} para capturar um trecho da frase, por exemplo: Abra a tarefa {{tarefaId}}. Na etapa Falar, use {{hora}} ou {{data}} para dizer os valores atuais automaticamente. A voz é sintetizada localmente pelo Windows.",
+            Text = "Use {{nome}} nas frases para capturar valores. Também pode usar {{hora}} e {{data}} na etapa Falar.",
             Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(2, -4, 2, 8)
         });
@@ -284,13 +284,12 @@ internal sealed class CustomShortcutEditorWindow : Window
         workflowHeading.Children.Add(new TextBlock { Text = "Etapas do workflow", Foreground = Brushes.White, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
         form.Children.Add(workflowHeading);
         form.Children.Add(_testStatus);
-        form.Children.Add(new TextBlock { Text = "As etapas são executadas na ordem abaixo. Use Solicitar valor para pedir um dado ao iniciar, Definir variável para montar um texto com {{variaveis}}, Copiar texto ou Copiar hiperlink e Colar área de transferência.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 8) });
+        form.Children.Add(new TextBlock { Text = "As etapas rodam em sequência. Configure cada uma nos campos abaixo.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 8) });
         var availableVariables = variableNames?.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray() ?? [];
-        form.Children.Add(new TextBlock { Text = availableVariables.Length == 0
-                ? "Também pode usar {{nome}} para valores de frases de voz ou variáveis globais. Variáveis definidas em etapas anteriores ficam disponíveis nas etapas seguintes."
-                : $"Variáveis globais disponíveis: {string.Join(", ", availableVariables.Select(name => $"{{{{{name}}}}}"))}. Variáveis definidas em etapas anteriores também podem ser usadas.",
-            Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 8) });
-        form.Children.Add(new TextBlock { Text = "Mapa do fluxo · selecione os destinos nas condições para criar ramificações", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 2, 2, 2) });
+        if (availableVariables.Length > 0)
+            form.Children.Add(new TextBlock { Text = $"Variáveis disponíveis: {string.Join(", ", availableVariables.Select(name => $"{{{{{name}}}}}"))}",
+                Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 8) });
+        form.Children.Add(new TextBlock { Text = "Fluxo", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 2, 2, 2) });
         form.Children.Add(_flowMap);
         form.Children.Add(_stepsPanel);
         var addStep = MakeButton("+ Adicionar etapa", false);
@@ -303,7 +302,7 @@ internal sealed class CustomShortcutEditorWindow : Window
         form.Children.Add(_blockJmdroidExecution);
         form.Children.Add(new TextBlock
         {
-            Text = "O JMDroid poderá executar este workflow neste computador. As etapas podem abrir programas, digitar ou interagir com janelas. Ative somente para comandos que você quer controlar pelo celular.",
+            Text = "Permite iniciar este workflow pelo JMDroid.",
             Foreground = new SolidColorBrush(Color.FromRgb(220, 185, 130)), FontSize = 10, TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(2, 2, 2, 8)
         });
@@ -382,7 +381,7 @@ internal sealed class CustomShortcutEditorWindow : Window
                 "Abrir programa", "Abrir URL", "Pressionar tecla", "Digitar texto", "Aguardar", "Focar campo ou botão",
                 "Aguardar janela", "Aguardar controle", "Se controle corresponder", "Clique na janela", "Reposicionar janela", "Falar texto em voz alta",
                 "Solicitar valor", "Definir variável", "Copiar texto", "Copiar hiperlink", "Colar área de transferência", "Ir para etapa",
-                "Ouvir resposta por voz", "Se variável corresponder", "Executar ação do JMD", "Executar comando do JMD", "Chamar workflow"
+                "Ouvir resposta por voz", "Se variável corresponder", "Executar comando do JMD", "Chamar workflow", "Ler texto de controle", "Mostrar notificação"
             } };
             type.SelectedIndex = step.Action switch
             {
@@ -390,8 +389,14 @@ internal sealed class CustomShortcutEditorWindow : Window
                 "OpenProgram" => 0, "OpenUrl" => 1, "Key" => 2, "Type" => 3, "Wait" => 4, "Focus" => 5,
                 "WaitWindow" => 6, "WaitControl" => 7, "IfControl" => 8, "Click" => 9, "PositionWindow" => 10, "Speak" => 11,
                 "PromptVariable" => 12, "SetVariable" => 13, "CopyText" => 14, "CopyHyperlink" => 15, "PasteClipboard" => 16, "Jump" => 17,
-                "ListenVoice" => 18, "IfVariable" => 19, "JmdCommand" => 20, "RunCommand" => 21, "CallWorkflow" => 22, _ => 3
+                "ListenVoice" => 18, "IfVariable" => 19, "JmdCommand" => -1, "RunCommand" => 20, "CallWorkflow" => 21, "ReadControl" => 22, "Notify" => 23, _ => 3
             };
+            if (step.Action == "JmdCommand")
+            {
+                type.IsEditable = true;
+                type.IsReadOnly = true;
+                type.Text = "Ação antiga do JMD (remova esta etapa)";
+            }
             body.Children.Add(type);
             var value = CreateBox(step.Action is "Type" or "Speak" ? 68 : 36, multiline: step.Action is "Type" or "Speak");
             value.Text = step.Value;
@@ -401,18 +406,6 @@ internal sealed class CustomShortcutEditorWindow : Window
             var variableLabel = new TextBlock { Text = "Nome da variável", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 0, 2, 2) };
             variablePanel.Children.Add(variableLabel);
             variablePanel.Children.Add(variableName);
-            var jmdCommands = new[]
-            {
-                new WorkflowJmdCommandOption("Abrir tela Sobre", "ShowAbout"),
-                new WorkflowJmdCommandOption("Verificar atualizações", "CheckUpdates"),
-                new WorkflowJmdCommandOption("Instalar atualização", "InstallUpdate")
-            };
-            var jmdCommand = new ComboBox { ItemsSource = jmdCommands, DisplayMemberPath = nameof(WorkflowJmdCommandOption.Name),
-                Margin = new Thickness(2, 4, 2, 0), Padding = new Thickness(6, 4, 6, 4),
-                SelectedItem = jmdCommands.FirstOrDefault(option => option.Id == step.Value) ?? jmdCommands[0] };
-            var jmdCommandPanel = new StackPanel { Margin = new Thickness(2, 4, 2, 0) };
-            jmdCommandPanel.Children.Add(new TextBlock { Text = "Ação do JMD", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(0, 0, 2, 2) });
-            jmdCommandPanel.Children.Add(jmdCommand);
             var workflowCommand = new ComboBox { ItemsSource = _workflowCommandOptions, DisplayMemberPath = nameof(WorkflowJmdCommandOption.Name),
                 Margin = new Thickness(2, 4, 2, 0), Padding = new Thickness(6, 4, 6, 4),
                 SelectedItem = _workflowCommandOptions.FirstOrDefault(option => option.Id == step.Value) ?? _workflowCommandOptions.FirstOrDefault() };
@@ -530,7 +523,6 @@ internal sealed class CustomShortcutEditorWindow : Window
             body.Children.Add(value);
             body.Children.Add(selectTarget);
             body.Children.Add(variablePanel);
-            body.Children.Add(jmdCommandPanel);
             body.Children.Add(workflowCommandPanel);
             body.Children.Add(workflowCallPanel);
             body.Children.Add(displayTextPanel);
@@ -658,8 +650,15 @@ internal sealed class CustomShortcutEditorWindow : Window
                         delayLabel.Text = "";
                         break;
                     case 22:
-                        valueLabel.Visibility = Visibility.Collapsed;
-                        value.Visibility = Visibility.Collapsed;
+                        valueLabel.Text = "Nome ou ID do controle";
+                        value.ToolTip = "Use o inspetor para copiar o AutomationId ou o nome acessível.";
+                        variableLabel.Text = "Guardar texto na variável";
+                        variablePanel.Visibility = Visibility.Visible;
+                        delayLabel.Text = "";
+                        break;
+                    case 23:
+                        valueLabel.Text = "Mensagem";
+                        value.ToolTip = "Aceita {{variaveis}} capturadas ou definidas em etapas anteriores.";
                         delayLabel.Text = "";
                         break;
                     case 14:
@@ -694,19 +693,14 @@ internal sealed class CustomShortcutEditorWindow : Window
                 }
                 delayLabel.Visibility = type.SelectedIndex == 4 ? Visibility.Collapsed : Visibility.Visible;
                 delay.Visibility = type.SelectedIndex == 4 ? Visibility.Collapsed : Visibility.Visible;
-                if (type.SelectedIndex is 12 or 13 or 14 or 15 or 16) { delayLabel.Visibility = Visibility.Collapsed; delay.Visibility = Visibility.Collapsed; }
-                variablePanel.Visibility = type.SelectedIndex is 12 or 13 or 18 ? Visibility.Visible : Visibility.Collapsed;
-                jmdCommandPanel.Visibility = type.SelectedIndex == 20 ? Visibility.Visible : Visibility.Collapsed;
-                workflowCommandPanel.Visibility = type.SelectedIndex == 21 ? Visibility.Visible : Visibility.Collapsed;
-                workflowCallPanel.Visibility = type.SelectedIndex == 22 ? Visibility.Visible : Visibility.Collapsed;
-                if (type.SelectedIndex == 20 && jmdCommand.SelectedItem is WorkflowJmdCommandOption { Id: "CheckUpdates" })
-                {
-                    variableLabel.Text = "Guardar resultado da consulta na variável";
-                    variablePanel.Visibility = Visibility.Visible;
-                }
-                else if (type.SelectedIndex == 18) variableLabel.Text = "Guardar transcrição na variável";
+                if (type.SelectedIndex is 12 or 13 or 14 or 15 or 16 or 22 or 23) { delayLabel.Visibility = Visibility.Collapsed; delay.Visibility = Visibility.Collapsed; }
+                variablePanel.Visibility = type.SelectedIndex is 12 or 13 or 18 or 22 ? Visibility.Visible : Visibility.Collapsed;
+                workflowCommandPanel.Visibility = type.SelectedIndex == 20 ? Visibility.Visible : Visibility.Collapsed;
+                workflowCallPanel.Visibility = type.SelectedIndex == 21 ? Visibility.Visible : Visibility.Collapsed;
+                if (type.SelectedIndex == 18) variableLabel.Text = "Guardar transcrição na variável";
                 else if (type.SelectedIndex == 12) variableLabel.Text = "Guardar resposta na variável";
                 else if (type.SelectedIndex == 13) variableLabel.Text = "Nome da variável";
+                else if (type.SelectedIndex == 22) variableLabel.Text = "Guardar texto na variável";
                 displayTextPanel.Visibility = type.SelectedIndex == 15 ? Visibility.Visible : Visibility.Collapsed;
                 repeatPanel.Visibility = type.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
                 timeoutPanel.Visibility = type.SelectedIndex is 6 or 7 or 18 ? Visibility.Visible : Visibility.Collapsed;
@@ -737,13 +731,11 @@ internal sealed class CustomShortcutEditorWindow : Window
                 }
             }
             type.SelectionChanged += (_, _) => UpdateKind();
-            jmdCommand.SelectionChanged += (_, _) => UpdateKind();
             workflowCommand.SelectionChanged += (_, _) => UpdateKind();
             workflowCall.SelectionChanged += (_, _) => UpdateKind();
             UpdateKind();
             _stepsPanel.Children.Add(card);
             step.TypeBox = type;
-            step.JmdCommandBox = jmdCommand;
             step.WorkflowCommandBox = workflowCommand;
             step.WorkflowCallBox = workflowCall;
             step.InputMappingsBox = inputMappings;
@@ -790,18 +782,17 @@ internal sealed class CustomShortcutEditorWindow : Window
     {
         foreach (var step in _steps)
         {
-            if (step.TypeBox is not null)
-                step.Action = step.TypeBox.SelectedIndex switch
+            if (step.TypeBox is { SelectedIndex: >= 0 } typeBox)
+                step.Action = typeBox.SelectedIndex switch
                 {
                     0 => "OpenProgram", 1 => "OpenUrl", 2 => "Key", 3 => "Type", 4 => "Wait", 5 => "Focus",
                     6 => "WaitWindow", 7 => "WaitControl", 8 => "IfControl", 9 => "Click", 10 => "PositionWindow", 11 => "Speak",
                     12 => "PromptVariable", 13 => "SetVariable", 14 => "CopyText", 15 => "CopyHyperlink", 16 => "PasteClipboard", 17 => "Jump",
-                    18 => "ListenVoice", 19 => "IfVariable", 20 => "JmdCommand", 21 => "RunCommand", 22 => "CallWorkflow", _ => "Type"
+                    18 => "ListenVoice", 19 => "IfVariable", 20 => "RunCommand", 21 => "CallWorkflow", 22 => "ReadControl", 23 => "Notify", _ => "Type"
                 };
-            if (step.ValueBox is not null && step.TypeBox?.SelectedIndex is not (17 or 18 or 20)) step.Value = step.ValueBox.Text;
-            if (step.TypeBox?.SelectedIndex == 20 && step.JmdCommandBox?.SelectedItem is WorkflowJmdCommandOption jmdCommand) step.Value = jmdCommand.Id;
-            if (step.TypeBox?.SelectedIndex == 21 && step.WorkflowCommandBox?.SelectedItem is WorkflowJmdCommandOption workflowCommand) step.Value = workflowCommand.Id;
-            if (step.TypeBox?.SelectedIndex == 22 && step.WorkflowCallBox?.SelectedItem is WorkflowCallOption workflowCall) step.Value = workflowCall.Id;
+            if (step.ValueBox is not null && step.TypeBox?.SelectedIndex is not (17 or 18)) step.Value = step.ValueBox.Text;
+            if (step.TypeBox?.SelectedIndex == 20 && step.WorkflowCommandBox?.SelectedItem is WorkflowJmdCommandOption workflowCommand) step.Value = workflowCommand.Id;
+            if (step.TypeBox?.SelectedIndex == 21 && step.WorkflowCallBox?.SelectedItem is WorkflowCallOption workflowCall) step.Value = workflowCall.Id;
             if (step.InputMappingsBox is not null) step.InputMappings = step.InputMappingsBox.Text;
             if (step.OutputMappingsBox is not null) step.OutputMappings = step.OutputMappingsBox.Text;
             if (step.VariableNameBox is not null) step.VariableName = step.VariableNameBox.Text.Trim();
@@ -896,7 +887,6 @@ internal sealed class CustomShortcutEditorWindow : Window
         public ComboBox? JumpTargetBox { get; set; }
         public ComboBox? MouseActionBox { get; set; }
         public ComboBox? ChromeProfileBox { get; set; }
-        public ComboBox? JmdCommandBox { get; set; }
         public ComboBox? WorkflowCommandBox { get; set; }
         public ComboBox? WorkflowCallBox { get; set; }
         public TextBox? InputMappingsBox { get; set; }
@@ -932,7 +922,7 @@ internal sealed class CustomShortcutEditorWindow : Window
         "Click" => "Clique", "Type" => "Digitar", "Key" => "Tecla", "Open" or "OpenProgram" or "OpenUrl" => "Abrir",
         "WaitWindow" => "Aguardar janela", "PositionWindow" => "Mover janela", "PromptVariable" => "Solicitar valor",
         "SetVariable" => "Definir variável", "CopyText" => "Copiar texto", "PasteClipboard" => "Colar",
-        "ListenVoice" => "Ouvir resposta por voz", "IfVariable" => "Se variável corresponder", "JmdCommand" => "Executar ação do JMD", "RunCommand" => "Executar comando do JMD", "CallWorkflow" => "Chamar workflow", _ => action
+        "ListenVoice" => "Ouvir resposta por voz", "IfVariable" => "Se variável corresponder", "JmdCommand" => "Ação antiga do JMD", "RunCommand" => "Executar comando do JMD", "CallWorkflow" => "Chamar workflow", "ReadControl" => "Ler texto de controle", "Notify" => "Mostrar notificação", _ => action
     };
 
     private static string GetConditionName(int index, bool variable) => variable

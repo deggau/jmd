@@ -30,6 +30,8 @@ public sealed class WorkflowAutomationPoliciesTests
     [InlineData("JmdCommand")]
     [InlineData("RunCommand")]
     [InlineData("CallWorkflow")]
+    [InlineData("ReadControl")]
+    [InlineData("Notify")]
     public void Workflow_step_action_policy_preserves_old_actions_and_accepts_new_actions(string action)
         => Assert.True(WorkflowStepActionPolicy.IsSupported(action));
 

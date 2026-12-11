@@ -72,6 +72,7 @@ public sealed class FocusedTextAutomation(KeyboardAutomation keyboard)
             else if (element.TryGetCurrentPattern(TextPattern.Pattern, out var textPattern))
                 value = ((TextPattern)textPattern).DocumentRange.GetText(2048);
             var current = element.Current;
+            if (string.IsNullOrWhiteSpace(value)) value = current.Name;
             return new WorkflowControlObservation(current.IsEnabled, current.IsOffscreen, isChecked, value);
         }
         catch (Exception exception) when (IsAutomationFailure(exception) || exception is UnauthorizedAccessException)
