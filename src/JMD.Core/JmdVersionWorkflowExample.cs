@@ -11,7 +11,8 @@ public sealed record WorkflowExampleStep(
     bool UseExplicitControlTargets = false,
     string TrueTargetStepId = "",
     string FalseTargetStepId = "",
-    string JumpTargetStepId = "");
+    string JumpTargetStepId = "",
+    int TimeoutMilliseconds = 10000);
 
 public static class JmdVersionWorkflowExample
 {
@@ -23,10 +24,13 @@ public static class JmdVersionWorkflowExample
         return
         [
             new("jmd-version-open", "OpenProgram", quotedExecutablePath),
-            new("jmd-version-open-menu", "Click", "0.88,0.07"),
-            new("jmd-version-wait-menu", "Wait", "250"),
-            new("jmd-version-about", "Click", "0.87,0.42"),
-            new("jmd-version-wait-about", "Wait", "350"),
+            new("jmd-version-wait-menu-button", "WaitControl", "id:ExtraButton"),
+            new("jmd-version-focus-menu-button", "Focus", "id:ExtraButton"),
+            new("jmd-version-open-menu", "Key", "Enter"),
+            new("jmd-version-wait-about-menu-item", "WaitControl", "name:Sobre"),
+            new("jmd-version-focus-about-menu-item", "Focus", "name:Sobre"),
+            new("jmd-version-open-about", "Key", "Enter"),
+            new("jmd-version-wait-about", "WaitControl", "id:AboutVersionText"),
             new("jmd-version-read", "ReadControl", "id:AboutVersionText", "version"),
             new("jmd-version-notify", "Notify", "Versão do JMD: {{version}}"),
             new("jmd-version-speak", "Speak", "Versão atual {{version}}")

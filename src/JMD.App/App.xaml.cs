@@ -46,7 +46,7 @@ public partial class App : System.Windows.Application
         if (!isFirstInstance)
         {
             if (updateOnStartup) _updateSignal.Set();
-            ShowExistingWindow();
+            await ActivateExistingInstanceAsync();
             _updateSignal.Dispose();
             _updateSignal = null;
             _instanceMutex.Dispose();
@@ -117,6 +117,29 @@ public partial class App : System.Windows.Application
             _ = _mainWindow.Dispatcher.BeginInvoke(new Action(_mainWindow.ShowShortcutSettings));
         else if (!backgroundOnStartup)
             _ = _mainWindow.Dispatcher.BeginInvoke(new Action(_mainWindow.ShowPalette));
+    }
+
+    private static async Task ActivateExistingInstanceAsync()
+    {
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (!cancellation.IsCancellationRequested)
+        {
+            try
+            {
+                var response = await TrySendCliRequestAsync(new JmdCliRequest("activate", string.Empty), cancellation.Token);
+                if (response?.Success == true) return;
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+            {
+                break;
+            }
+
+            try { await Task.Delay(100, cancellation.Token); }
+            catch (OperationCanceledException) { break; }
+        }
+
+        // Keep compatibility with an older instance that does not expose the activation IPC.
+        ShowExistingWindow();
     }
 
     private static void DispatchNotificationClick(MainWindow window, NotificationClickTarget target)

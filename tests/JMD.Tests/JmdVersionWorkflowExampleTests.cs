@@ -13,7 +13,12 @@ public sealed class JmdVersionWorkflowExampleTests
         Assert.Equal("Mostrar versão do JMD", JmdVersionWorkflowExample.Name);
         Assert.Equal("OpenProgram", steps[0].Action);
         Assert.Contains(@"C:\Program Files\JMD\JMD.exe", steps[0].Value);
-        Assert.Contains("Click", steps.Select(step => step.Action));
+        Assert.Contains(steps, step => step.Action == "WaitControl" && step.Value == "id:ExtraButton");
+        Assert.Contains(steps, step => step.Action == "WaitControl" && step.Value == "name:Sobre");
+        Assert.Contains(steps, step => step.Action == "Focus" && step.Value == "id:ExtraButton");
+        Assert.Contains(steps, step => step.Action == "Focus" && step.Value == "name:Sobre");
+        Assert.Contains(steps, step => step.Action == "Key" && step.Value == "Enter");
+        Assert.DoesNotContain(steps, step => step.Action == "Click");
         Assert.Contains("ReadControl", steps.Select(step => step.Action));
         Assert.Contains("Notify", steps.Select(step => step.Action));
         Assert.Contains("Speak", steps.Select(step => step.Action));

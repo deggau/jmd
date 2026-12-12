@@ -1041,7 +1041,8 @@ public partial class MainWindow : Window
                 UseExplicitControlTargets = step.UseExplicitControlTargets,
                 TrueTargetStepId = step.TrueTargetStepId,
                 FalseTargetStepId = step.FalseTargetStepId,
-                JumpTargetStepId = step.JumpTargetStepId
+                JumpTargetStepId = step.JumpTargetStepId,
+                TimeoutMilliseconds = step.TimeoutMilliseconds
             }).ToList()
         };
 
@@ -6761,8 +6762,7 @@ public partial class MainWindow : Window
         ManageButton.Content = "Voltar aos comandos";
         PageTitle.Text = "Sobre";
         PageSubtitle.Text = "Informações e atualizações do JMD";
-        var version = GetInformationalVersion();
-        AboutVersionText.Text = version;
+        AboutVersionText.Text = GetInstalledVersion();
         UpdateStatusText.Text = "Verifique se há uma versão mais recente no GitHub.";
         InstallUpdateButton.Visibility = Visibility.Collapsed;
         SilentUpdateToggle.Visibility = Visibility.Collapsed;
@@ -7281,6 +7281,11 @@ public partial class MainWindow : Window
     {
         if (!Dispatcher.CheckAccess())
             return await Dispatcher.InvokeAsync(() => ExecuteCliRequestAsync(request)).Task.Unwrap();
+        if (request.Operation == "activate")
+        {
+            ShowPalette();
+            return new JmdCliResponse(true, "Janela do JMD ativada.", 0);
+        }
         if (request.Operation == "list")
         {
             var lines = _commands.OrderBy(command => command.Name, StringComparer.CurrentCultureIgnoreCase)
