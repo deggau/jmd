@@ -427,6 +427,7 @@ internal sealed class UserSettings
     public bool JmdroidWorkflowPermissionsMigrated { get; set; } = true;
     public bool SearchFilesIgnoreCase { get; set; } = true;
     public bool SearchFilesShowLine { get; set; } = true;
+    public bool SearchFilesIncludeSubdirectories { get; set; } = true;
     public List<WorkflowVariableEntry> WorkflowVariables { get; set; } = [];
     public BusinessmapIntegrationSettings Businessmap { get; set; } = new();
 

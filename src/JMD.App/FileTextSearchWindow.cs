@@ -23,8 +23,13 @@ internal sealed class FileTextSearchWindow : Window
     private readonly TextBox _query = new();
     private readonly CheckBox _ignoreCase = new();
     private readonly CheckBox _showLine = new();
+    private readonly CheckBox _includeSubdirectories = new();
     private readonly TreeView _results = new();
     private readonly TextBlock _status = new();
+    private readonly System.Windows.Controls.ProgressBar _progress = new() { Minimum = 0, Maximum = 100, Height = 5, Visibility = Visibility.Collapsed };
+    private Button _searchButton = null!;
+    private Button _cancelButton = null!;
+    private CancellationTokenSource? _searchCancellation;
     private bool _expanded;
     private double _normalWidth = 820;
     private double _normalHeight = 620;
@@ -33,8 +38,9 @@ internal sealed class FileTextSearchWindow : Window
 
     public bool IgnoreCase => _ignoreCase.IsChecked == true;
     public bool ShowLine => _showLine.IsChecked == true;
+    public bool IncludeSubdirectories => _includeSubdirectories.IsChecked == true;
 
-    public FileTextSearchWindow(IEnumerable<string> initialPaths, string? initialQuery, bool ignoreCase, bool showLine)
+    public FileTextSearchWindow(IEnumerable<string> initialPaths, string? initialQuery, bool ignoreCase, bool showLine, bool includeSubdirectories)
     {
         Title = "Buscar texto em arquivos";
         Width = 820;
@@ -59,12 +65,14 @@ internal sealed class FileTextSearchWindow : Window
         _pattern.Text = "*.*";
         _ignoreCase.IsChecked = ignoreCase;
         _showLine.IsChecked = showLine;
+        _includeSubdirectories.IsChecked = includeSubdirectories;
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { e.Handled = true; DialogResult = false; }
             else if (e.Key == Key.Enter && Keyboard.FocusedElement == _query) { e.Handled = true; _ = RunSearchAsync(); }
         };
         Loaded += (_, _) => { _query.Focus(); Keyboard.Focus(_query); };
+        Closing += (_, _) => _searchCancellation?.Cancel();
     }
 
     private UIElement BuildContent()
@@ -75,20 +83,30 @@ internal sealed class FileTextSearchWindow : Window
         panel.Children.Add(footer);
         var close = MakeButton("Fechar", false);
         close.Click += (_, _) => DialogResult = false;
-        var search = MakeButton("Buscar", true);
-        search.Margin = new Thickness(8, 0, 0, 0);
-        search.Click += async (_, _) => await RunSearchAsync();
+        _searchButton = MakeButton("Buscar", true);
+        _searchButton.Margin = new Thickness(8, 0, 0, 0);
+        _searchButton.Click += async (_, _) => await RunSearchAsync();
+        _cancelButton = MakeButton("Cancelar busca", false);
+        _cancelButton.Margin = new Thickness(8, 0, 0, 0);
+        _cancelButton.Visibility = Visibility.Collapsed;
+        _cancelButton.Click += (_, _) => _searchCancellation?.Cancel();
         footer.Children.Add(close);
-        footer.Children.Add(search);
+        footer.Children.Add(_cancelButton);
+        footer.Children.Add(_searchButton);
 
         _status.Text = "Informe um caminho, o texto e o filtro de arquivos.";
         _status.Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167));
         _status.Margin = new Thickness(0, 9, 0, 0);
         DockPanel.SetDock(_status, Dock.Bottom);
         panel.Children.Add(_status);
+        _progress.Margin = new Thickness(0, 8, 0, 0);
+        _progress.Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106));
+        _progress.Background = new SolidColorBrush(Color.FromRgb(58, 62, 72));
+        DockPanel.SetDock(_progress, Dock.Bottom);
+        panel.Children.Add(_progress);
 
         var heading = new TextBlock { Text = "Buscar Textos em arquivos", Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12), Cursor = System.Windows.Input.Cursors.SizeAll };
-        heading.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
+        WindowDragBehavior.Attach(this, heading);
         var expand = MakeButton("Expandir resultados", false);
         expand.Margin = new Thickness(0, 0, 0, 12);
         expand.Click += (_, _) =>
@@ -145,6 +163,11 @@ internal sealed class FileTextSearchWindow : Window
         _showLine.Foreground = Brushes.White;
         options.Children.Add(_ignoreCase);
         options.Children.Add(_showLine);
+        _includeSubdirectories.Content = "Incluir subpastas";
+        _includeSubdirectories.Foreground = Brushes.White;
+        _includeSubdirectories.Margin = new Thickness(0, 0, 22, 0);
+        _includeSubdirectories.IsChecked = true;
+        options.Children.Add(_includeSubdirectories);
         form.Children.Add(options);
 
         _results.Background = Brushes.Transparent;
@@ -159,6 +182,7 @@ internal sealed class FileTextSearchWindow : Window
 
     private async Task RunSearchAsync()
     {
+        if (_searchCancellation is not null) return;
         var query = _query.Text;
         if (string.IsNullOrWhiteSpace(query))
         {
@@ -177,11 +201,29 @@ internal sealed class FileTextSearchWindow : Window
             return;
         }
 
-        _status.Text = "Pesquisando arquivos…";
+        _status.Text = "Preparando busca…";
         _results.ItemsSource = null;
+        _searchButton.IsEnabled = false;
+        _cancelButton.Visibility = Visibility.Visible;
+        _progress.Visibility = Visibility.Visible;
+        _progress.IsIndeterminate = true;
+        _searchCancellation = new CancellationTokenSource();
+        var cancellationToken = _searchCancellation.Token;
+        var progress = new Progress<FileTextSearchProgress>(state =>
+        {
+            if (state.FilesDiscovered > 0)
+            {
+                _progress.IsIndeterminate = false;
+                _progress.Maximum = state.FilesDiscovered;
+                _progress.Value = Math.Min(state.FilesScanned, state.FilesDiscovered);
+            }
+            _status.Text = state.CurrentFile is null
+                ? $"Localizando arquivos… {state.FilesDiscovered} encontrado(s)."
+                : $"Pesquisando {state.FilesScanned}/{state.FilesDiscovered}: {System.IO.Path.GetFileName(state.CurrentFile)}";
+        });
         try
         {
-            var result = await Task.Run(() => FileTextSearch.Search(paths, pattern, query, ignoreCase, showLine));
+            var result = await Task.Run(() => FileTextSearch.Search(paths, pattern, query, ignoreCase, showLine, IncludeSubdirectories, cancellationToken, progress), cancellationToken);
             _results.Items.Clear();
             foreach (var group in result.Matches.GroupBy(match => match.FilePath, StringComparer.OrdinalIgnoreCase))
             {
@@ -201,9 +243,21 @@ internal sealed class FileTextSearchWindow : Window
             _status.Text = summary;
             if (result.Matches.Count == 0 && result.Errors.Count == 0) _status.Text = $"Nenhum resultado em {result.FilesScanned} arquivo(s).";
         }
+        catch (OperationCanceledException)
+        {
+            _status.Text = "Busca cancelada.";
+        }
         catch (Exception exception)
         {
             _status.Text = $"A pesquisa falhou: {exception.Message}";
+        }
+        finally
+        {
+            _searchCancellation?.Dispose();
+            _searchCancellation = null;
+            _searchButton.IsEnabled = true;
+            _cancelButton.Visibility = Visibility.Collapsed;
+            _progress.Visibility = Visibility.Collapsed;
         }
     }
 

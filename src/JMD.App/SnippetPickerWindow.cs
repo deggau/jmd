@@ -75,6 +75,7 @@ internal sealed class SnippetPickerWindow : Window
             FontWeight = FontWeights.SemiBold,
             Margin = new Thickness(0, 0, 0, 5)
         };
+        WindowDragBehavior.Attach(this, heading);
         DockPanel.SetDock(heading, Dock.Top);
         panel.Children.Add(heading);
         var note = new TextBlock

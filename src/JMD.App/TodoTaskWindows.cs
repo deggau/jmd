@@ -1167,6 +1167,7 @@ internal sealed class TodoTaskPickerWindow : Window
         var cancel = MakeButton("Cancelar", false); cancel.Click += (_, _) => DialogResult = false; footer.Children.Add(cancel);
         var add = MakeButton("Acrescentar", true); add.Margin = new Thickness(8, 0, 0, 0); add.Click += (_, _) => AcceptSelection(); footer.Children.Add(add);
         var title = new TextBlock { Text = "Escolher tarefa ativa", FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 6) };
+        WindowDragBehavior.Attach(this, title);
         DockPanel.SetDock(title, Dock.Top); root.Children.Add(title);
         var hint = new TextBlock { Text = "Selecione onde acrescentar o conteúdo copiado. As tarefas mais recentemente alteradas aparecem primeiro.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
         DockPanel.SetDock(hint, Dock.Top); root.Children.Add(hint);
@@ -1239,7 +1240,9 @@ internal sealed class TodoTaskPauseWindow : Window
         Background = new SolidColorBrush(Color.FromRgb(23, 25, 31)); WindowStartupLocation = WindowStartupLocation.CenterScreen;
 
         var panel = new StackPanel { Margin = new Thickness(22) };
-        panel.Children.Add(new TextBlock { Text = "Pausar tarefa", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 8) });
+        var heading = new TextBlock { Text = "Pausar tarefa", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 8) };
+        WindowDragBehavior.Attach(this, heading);
+        panel.Children.Add(heading);
         panel.Children.Add(new TextBlock { Text = taskTitle, Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 14) });
 
         panel.Children.Add(Label("Motivo da pausa"));
@@ -1292,7 +1295,9 @@ internal sealed class TodoTaskSolutionWindow : Window
         ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true;
         Background = new SolidColorBrush(Color.FromRgb(23, 25, 31)); WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var panel = new StackPanel { Margin = new Thickness(22) };
-        panel.Children.Add(new TextBlock { Text = "O que foi feito?", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 8) });
+        var heading = new TextBlock { Text = "O que foi feito?", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 8) };
+        WindowDragBehavior.Attach(this, heading);
+        panel.Children.Add(heading);
         panel.Children.Add(new TextBlock { Text = taskTitle, Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) });
         panel.Children.Add(new TextBlock { Text = "Descrição breve da solução (opcional)", Foreground = new SolidColorBrush(Color.FromRgb(190, 194, 204)), FontSize = 12 });
         _solution.AcceptsReturn = true; _solution.TextWrapping = TextWrapping.Wrap; _solution.MaxLength = 1000; _solution.Height = 90;
@@ -1422,6 +1427,7 @@ internal sealed class TodoTaskPanelWindow : Window
         var root = new DockPanel { Margin = new Thickness(18) };
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 16) };
         _title = new TextBlock { Text = "Tarefas", FontSize = 21, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+        WindowDragBehavior.Attach(this, _title);
         DockPanel.SetDock(_title, Dock.Left); header.Children.Add(_title);
         _businessmapButton = IconButton("\uE71B", "Mostrar tarefas do Businessmap");
         _businessmapButton.Click += async (_, _) => await ToggleBusinessmapAsync();

@@ -8,12 +8,15 @@ public sealed record FileTextSearchResult(
     IReadOnlyList<string> Errors,
     bool Truncated);
 
+public sealed record FileTextSearchProgress(int FilesDiscovered, int FilesScanned, string? CurrentFile);
+
 public static class FileTextSearch
 {
     public const int MaximumMatches = 5000;
 
     public static FileTextSearchResult Search(IEnumerable<string> paths, string filePattern, string text,
-        bool ignoreCase, bool showLine)
+        bool ignoreCase, bool showLine, bool includeSubdirectories = true,
+        CancellationToken cancellationToken = default, IProgress<FileTextSearchProgress>? progress = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException("O texto pesquisado não pode ficar vazio.", nameof(text));
@@ -27,6 +30,7 @@ public static class FileTextSearch
 
         foreach (var rawPath in paths.Where(path => !string.IsNullOrWhiteSpace(path)))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var path = rawPath.Trim().Trim('"');
             try
             {
@@ -39,13 +43,18 @@ public static class FileTextSearch
                 {
                     var options = new EnumerationOptions
                     {
-                        RecurseSubdirectories = true,
+                        RecurseSubdirectories = includeSubdirectories,
                         IgnoreInaccessible = true,
                         ReturnSpecialDirectories = false,
                         AttributesToSkip = FileAttributes.ReparsePoint
                     };
                     foreach (var candidatePattern in patterns)
-                        foreach (var candidate in Directory.EnumerateFiles(path, candidatePattern, options)) files.Add(candidate);
+                        foreach (var candidate in Directory.EnumerateFiles(path, candidatePattern, options))
+                        {
+                            cancellationToken.ThrowIfCancellationRequested();
+                            files.Add(candidate);
+                            progress?.Report(new FileTextSearchProgress(files.Count, 0, null));
+                        }
                 }
                 else
                 {
@@ -62,13 +71,16 @@ public static class FileTextSearch
         var truncated = false;
         foreach (var file in files.OrderBy(path => path, StringComparer.OrdinalIgnoreCase))
         {
+            cancellationToken.ThrowIfCancellationRequested();
             filesScanned++;
+            progress?.Report(new FileTextSearchProgress(files.Count, filesScanned, file));
             try
             {
                 var foundInFile = false;
                 var lineNumber = 0;
                 foreach (var line in File.ReadLines(file))
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     lineNumber++;
                     if (!line.Contains(text, comparison)) continue;
                     foundInFile = true;

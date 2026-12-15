@@ -1002,7 +1002,9 @@ public partial class MainWindow : Window
         layout.Children.Add(close);
         var content = new StackPanel();
         layout.Children.Add(content);
-        content.Children.Add(new TextBlock { Text = "Modelos de exemplo", Foreground = Brushes.White, FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) });
+        var heading = new TextBlock { Text = "Modelos de exemplo", Foreground = Brushes.White, FontSize = 17, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) };
+        WindowDragBehavior.Attach(window, heading);
+        content.Children.Add(heading);
         var versionModel = new Button
         {
             Content = "Mostrar versão do JMD",
@@ -2036,7 +2038,7 @@ public partial class MainWindow : Window
             if (explorerDirectory is not null) initialPaths = [explorerDirectory];
         }
         var initialQuery = await CaptureSelectedTextForFileSearchAsync();
-        var dialog = new FileTextSearchWindow(initialPaths, initialQuery, _settings.SearchFilesIgnoreCase, _settings.SearchFilesShowLine);
+        var dialog = new FileTextSearchWindow(initialPaths, initialQuery, _settings.SearchFilesIgnoreCase, _settings.SearchFilesShowLine, _settings.SearchFilesIncludeSubdirectories);
         PrepareWindowForCaptureExclusion(dialog);
         if (IsVisible) dialog.Owner = this;
         var wasShowingDialog = _showingDialog;
@@ -2047,6 +2049,7 @@ public partial class MainWindow : Window
             _showingDialog = wasShowingDialog;
             _settings.SearchFilesIgnoreCase = dialog.IgnoreCase;
             _settings.SearchFilesShowLine = dialog.ShowLine;
+            _settings.SearchFilesIncludeSubdirectories = dialog.IncludeSubdirectories;
             try { _settingsStore.Save(_settings); }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
@@ -2064,8 +2067,9 @@ public partial class MainWindow : Window
             if (shellType is null) return null;
             shellWindows = Activator.CreateInstance(shellType);
             if (shellWindows is null) return null;
+            var countValue = shellWindows.GetType().InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, shellWindows, null);
+            var count = Convert.ToInt32(countValue, System.Globalization.CultureInfo.InvariantCulture);
             dynamic windows = shellWindows;
-            var count = (int)windows.Count;
             for (var index = 0; index < count; index++)
             {
                 object? window = null;
@@ -2087,7 +2091,7 @@ public partial class MainWindow : Window
                 }
             }
         }
-        catch (Exception exception) when (exception is COMException or InvalidComObjectException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception exception) when (exception is COMException or InvalidComObjectException or UnauthorizedAccessException or ArgumentException or MissingMethodException or System.Reflection.TargetInvocationException)
         {
             return null;
         }

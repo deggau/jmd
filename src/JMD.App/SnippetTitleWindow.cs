@@ -25,7 +25,9 @@ internal sealed class SnippetTitleWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Topmost = true;
         var panel = new StackPanel { Margin = new Thickness(22) };
-        panel.Children.Add(new TextBlock { Text = "Salvar texto selecionado", Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) });
+        var heading = new TextBlock { Text = "Salvar texto selecionado", Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 6) };
+        WindowDragBehavior.Attach(this, heading);
+        panel.Children.Add(heading);
         panel.Children.Add(new TextBlock { Text = "Digite um título curto para encontrar esse texto depois.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 12, Margin = new Thickness(0, 0, 0, 14) });
         _title.Height = 42;
         _title.Padding = new Thickness(10, 8, 10, 8);

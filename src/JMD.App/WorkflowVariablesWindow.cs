@@ -54,7 +54,9 @@ internal sealed class WorkflowVariablesWindow : Window
         var header = new StackPanel();
         DockPanel.SetDock(header, Dock.Top);
         layout.Children.Add(header);
-        header.Children.Add(new TextBlock { Text = "Variáveis globais", Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.SemiBold });
+        var heading = new TextBlock { Text = "Variáveis globais", Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.SemiBold };
+        WindowDragBehavior.Attach(this, heading);
+        header.Children.Add(heading);
         header.Children.Add(new TextBlock { Text = "Use {{nome}} no texto de uma etapa. Segredos são protegidos pelo Windows para esta conta.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 10) });
         var add = MakeButton("+ Nova variável", false);
         add.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
@@ -199,7 +201,9 @@ internal sealed class WorkflowVariableEditWindow : Window
         footer.Children.Add(save);
         var form = new StackPanel();
         layout.Children.Add(form);
-        form.Children.Add(new TextBlock { Text = "Variável global", Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) });
+        var heading = new TextBlock { Text = "Variável global", Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) };
+        WindowDragBehavior.Attach(this, heading);
+        form.Children.Add(heading);
         AddField(form, "Nome", _name);
         _secret.Checked += (_, _) => UpdateVisibility();
         _secret.Unchecked += (_, _) => UpdateVisibility();
