@@ -2030,6 +2030,11 @@ public partial class MainWindow : Window
     private async Task SearchFilesAsync()
     {
         var initialPaths = ReadClipboardSearchPaths();
+        if (initialPaths.Count == 0 && _previousWindow != IntPtr.Zero)
+        {
+            var explorerDirectory = GetExplorerCurrentDirectory(_previousWindow);
+            if (explorerDirectory is not null) initialPaths = [explorerDirectory];
+        }
         var initialQuery = await CaptureSelectedTextForFileSearchAsync();
         var dialog = new FileTextSearchWindow(initialPaths, initialQuery, _settings.SearchFilesIgnoreCase, _settings.SearchFilesShowLine);
         PrepareWindowForCaptureExclusion(dialog);
@@ -2048,6 +2053,49 @@ public partial class MainWindow : Window
                 SetStatus($"Não foi possível salvar as opções da busca: {exception.Message}", false);
             }
         }
+    }
+
+    private static string? GetExplorerCurrentDirectory(IntPtr foregroundWindow)
+    {
+        object? shellWindows = null;
+        try
+        {
+            var shellType = Type.GetTypeFromProgID("Shell.Application");
+            if (shellType is null) return null;
+            shellWindows = Activator.CreateInstance(shellType);
+            if (shellWindows is null) return null;
+            dynamic windows = shellWindows;
+            var count = (int)windows.Count;
+            for (var index = 0; index < count; index++)
+            {
+                object? window = null;
+                try
+                {
+                    window = windows.Item(index);
+                    if (window is null) continue;
+                    dynamic explorer = window;
+                    if ((long)explorer.HWND != foregroundWindow.ToInt64()) continue;
+                    var location = Convert.ToString(explorer.LocationURL) ?? string.Empty;
+                    if (!Uri.TryCreate(location, UriKind.Absolute, out Uri? uri) || !uri!.IsFile) return null;
+                    var path = uri!.LocalPath;
+                    return Directory.Exists(path) ? path : null;
+                }
+                catch (COMException) { }
+                finally
+                {
+                    if (window is not null && Marshal.IsComObject(window)) Marshal.ReleaseComObject(window);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is COMException or InvalidComObjectException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+        finally
+        {
+            if (shellWindows is not null && Marshal.IsComObject(shellWindows)) Marshal.ReleaseComObject(shellWindows);
+        }
+        return null;
     }
 
     private async Task<string?> CaptureSelectedTextForFileSearchAsync()

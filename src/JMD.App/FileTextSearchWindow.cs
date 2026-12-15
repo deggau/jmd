@@ -8,7 +8,8 @@ using Button = System.Windows.Controls.Button;
 using CheckBox = System.Windows.Controls.CheckBox;
 using Application = System.Windows.Application;
 using Color = System.Windows.Media.Color;
-using ListBox = System.Windows.Controls.ListBox;
+using TreeView = System.Windows.Controls.TreeView;
+using TreeViewItem = System.Windows.Controls.TreeViewItem;
 using Orientation = System.Windows.Controls.Orientation;
 using Panel = System.Windows.Controls.Panel;
 using TextBox = System.Windows.Controls.TextBox;
@@ -22,8 +23,13 @@ internal sealed class FileTextSearchWindow : Window
     private readonly TextBox _query = new();
     private readonly CheckBox _ignoreCase = new();
     private readonly CheckBox _showLine = new();
-    private readonly ListBox _results = new();
+    private readonly TreeView _results = new();
     private readonly TextBlock _status = new();
+    private bool _expanded;
+    private double _normalWidth = 820;
+    private double _normalHeight = 620;
+    private double _normalLeft;
+    private double _normalTop;
 
     public bool IgnoreCase => _ignoreCase.IsChecked == true;
     public bool ShowLine => _showLine.IsChecked == true;
@@ -81,9 +87,26 @@ internal sealed class FileTextSearchWindow : Window
         DockPanel.SetDock(_status, Dock.Bottom);
         panel.Children.Add(_status);
 
-        var heading = new TextBlock { Text = "Buscar texto em arquivos", Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12) };
-        DockPanel.SetDock(heading, Dock.Top);
-        panel.Children.Add(heading);
+        var heading = new TextBlock { Text = "Buscar Textos em arquivos", Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12), Cursor = System.Windows.Input.Cursors.SizeAll };
+        heading.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
+        var expand = MakeButton("Expandir resultados", false);
+        expand.Margin = new Thickness(0, 0, 0, 12);
+        expand.Click += (_, _) =>
+        {
+            if (!_expanded) { _normalWidth = Width; _normalHeight = Height; _normalLeft = Left; _normalTop = Top; }
+            _expanded = !_expanded;
+            Width = _expanded ? SystemParameters.WorkArea.Width : _normalWidth;
+            Height = _expanded ? SystemParameters.WorkArea.Height : _normalHeight;
+            Left = _expanded ? SystemParameters.WorkArea.Left : _normalLeft;
+            Top = _expanded ? SystemParameters.WorkArea.Top : _normalTop;
+            expand.Content = _expanded ? "Restaurar tamanho" : "Expandir resultados";
+        };
+        var headingRow = new DockPanel();
+        DockPanel.SetDock(expand, Dock.Right);
+        headingRow.Children.Add(expand);
+        headingRow.Children.Add(heading);
+        DockPanel.SetDock(headingRow, Dock.Top);
+        panel.Children.Add(headingRow);
 
         var form = new StackPanel();
         DockPanel.SetDock(form, Dock.Top);
@@ -159,9 +182,19 @@ internal sealed class FileTextSearchWindow : Window
         try
         {
             var result = await Task.Run(() => FileTextSearch.Search(paths, pattern, query, ignoreCase, showLine));
-            _results.ItemsSource = result.Matches.Select(match => match.LineNumber is { } line
-                ? $"{match.FilePath} ({line}): {match.LineText}"
-                : match.FilePath).ToArray();
+            _results.Items.Clear();
+            foreach (var group in result.Matches.GroupBy(match => match.FilePath, StringComparer.OrdinalIgnoreCase))
+            {
+                var occurrences = group.ToArray();
+                var first = occurrences[0];
+                var label = System.IO.Path.GetFileName(group.Key);
+                var preview = first.LineNumber is { } line ? $"  ({line}) {first.LineText}" : string.Empty;
+                var root = new TreeViewItem { Header = MakeSelectableText($"{label}{preview}", true), IsExpanded = false };
+                root.ToolTip = group.Key;
+                foreach (var match in occurrences.Skip(1))
+                    root.Items.Add(MakeSelectableText(match.LineNumber is { } number ? $"({number}) {match.LineText}" : group.Key, false));
+                _results.Items.Add(root);
+            }
             var summary = $"{result.Matches.Count} ocorrência(s) em {result.FilesScanned} arquivo(s).";
             if (result.Truncated) summary += $" Limite de {FileTextSearch.MaximumMatches} resultados atingido.";
             if (result.Errors.Count > 0) summary += $" {result.Errors.Count} caminho(s)/arquivo(s) não puderam ser lidos.";
@@ -172,6 +205,24 @@ internal sealed class FileTextSearchWindow : Window
         {
             _status.Text = $"A pesquisa falhou: {exception.Message}";
         }
+    }
+
+    private static TextBox MakeSelectableText(string text, bool bold)
+    {
+        var box = new TextBox
+        {
+            Text = text,
+            IsReadOnly = true,
+            BorderThickness = new Thickness(0),
+            Background = Brushes.Transparent,
+            Foreground = Brushes.White,
+            Padding = new Thickness(3, 2, 3, 2),
+            IsTabStop = true,
+            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        return box;
     }
 
     private static void AddLabel(Panel parent, string text)
