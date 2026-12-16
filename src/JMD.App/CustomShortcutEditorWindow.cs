@@ -376,14 +376,23 @@ internal sealed class CustomShortcutEditorWindow : Window
                 actions.Children.Add(button);
             }
 
-            var type = new ComboBox { Margin = new Thickness(0, 8, 0, 5), Padding = new Thickness(6, 4, 6, 4), ItemsSource = new[]
+            var typeOptions = new[]
             {
-                "Abrir programa", "Abrir URL", "Pressionar tecla", "Digitar texto", "Aguardar", "Focar campo ou botão",
-                "Aguardar janela", "Aguardar controle", "Se controle corresponder", "Clique na janela", "Reposicionar janela", "Falar texto em voz alta",
-                "Solicitar valor", "Definir variável", "Copiar texto", "Copiar hiperlink", "Colar área de transferência", "Ir para etapa",
-                "Ouvir resposta por voz", "Se variável corresponder", "Executar comando do JMD", "Chamar workflow", "Ler texto de controle", "Mostrar notificação"
-            } };
-            type.SelectedIndex = step.Action switch
+                new WorkflowStepTypeOption(0, "Abrir programa"), new WorkflowStepTypeOption(1, "Abrir URL"),
+                new WorkflowStepTypeOption(2, "Pressionar tecla"), new WorkflowStepTypeOption(3, "Digitar texto"),
+                new WorkflowStepTypeOption(4, "Aguardar"), new WorkflowStepTypeOption(5, "Focar campo ou botão"),
+                new WorkflowStepTypeOption(6, "Aguardar janela"), new WorkflowStepTypeOption(7, "Aguardar controle"),
+                new WorkflowStepTypeOption(8, "Se controle corresponder"), new WorkflowStepTypeOption(9, "Clique na janela"),
+                new WorkflowStepTypeOption(10, "Reposicionar janela"), new WorkflowStepTypeOption(11, "Falar texto em voz alta"),
+                new WorkflowStepTypeOption(12, "Solicitar valor"), new WorkflowStepTypeOption(13, "Definir variável"),
+                new WorkflowStepTypeOption(14, "Copiar texto"), new WorkflowStepTypeOption(15, "Copiar hiperlink"),
+                new WorkflowStepTypeOption(16, "Colar área de transferência"), new WorkflowStepTypeOption(17, "Ir para etapa"),
+                new WorkflowStepTypeOption(18, "Ouvir resposta por voz"), new WorkflowStepTypeOption(19, "Se variável corresponder"),
+                new WorkflowStepTypeOption(20, "Executar comando do JMD"), new WorkflowStepTypeOption(21, "Chamar workflow"),
+                new WorkflowStepTypeOption(22, "Ler texto de controle"), new WorkflowStepTypeOption(23, "Mostrar notificação")
+            }.OrderBy(option => option.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
+            var type = new ComboBox { Margin = new Thickness(0, 8, 0, 5), Padding = new Thickness(6, 4, 6, 4), ItemsSource = typeOptions, DisplayMemberPath = nameof(WorkflowStepTypeOption.Name) };
+            var selectedKind = step.Action switch
             {
                 "Open" => WorkflowLaunchTargetPolicy.IsUrlTarget(step.Value) ? 1 : 0,
                 "OpenProgram" => 0, "OpenUrl" => 1, "Key" => 2, "Type" => 3, "Wait" => 4, "Focus" => 5,
@@ -391,6 +400,7 @@ internal sealed class CustomShortcutEditorWindow : Window
                 "PromptVariable" => 12, "SetVariable" => 13, "CopyText" => 14, "CopyHyperlink" => 15, "PasteClipboard" => 16, "Jump" => 17,
                 "ListenVoice" => 18, "IfVariable" => 19, "JmdCommand" => -1, "RunCommand" => 20, "CallWorkflow" => 21, "ReadControl" => 22, "Notify" => 23, _ => 3
             };
+            type.SelectedItem = typeOptions.FirstOrDefault(option => option.Kind == selectedKind);
             if (step.Action == "JmdCommand")
             {
                 type.IsEditable = true;
@@ -541,9 +551,10 @@ internal sealed class CustomShortcutEditorWindow : Window
             body.Children.Add(delay);
             void UpdateKind()
             {
+                var kind = GetStepTypeKind(type);
                 valueLabel.Visibility = Visibility.Visible;
                 value.Visibility = Visibility.Visible;
-                switch (type.SelectedIndex)
+                switch (kind)
                 {
                     case 0:
                         valueLabel.Text = "Programa e parâmetros";
@@ -691,39 +702,39 @@ internal sealed class CustomShortcutEditorWindow : Window
                         delayLabel.Text = "Pausa após mover (ms, opcional)";
                         break;
                 }
-                delayLabel.Visibility = type.SelectedIndex == 4 ? Visibility.Collapsed : Visibility.Visible;
-                delay.Visibility = type.SelectedIndex == 4 ? Visibility.Collapsed : Visibility.Visible;
-                if (type.SelectedIndex is 12 or 13 or 14 or 15 or 16 or 22 or 23) { delayLabel.Visibility = Visibility.Collapsed; delay.Visibility = Visibility.Collapsed; }
-                variablePanel.Visibility = type.SelectedIndex is 12 or 13 or 18 or 22 ? Visibility.Visible : Visibility.Collapsed;
-                workflowCommandPanel.Visibility = type.SelectedIndex == 20 ? Visibility.Visible : Visibility.Collapsed;
-                workflowCallPanel.Visibility = type.SelectedIndex == 21 ? Visibility.Visible : Visibility.Collapsed;
-                if (type.SelectedIndex == 18) variableLabel.Text = "Guardar transcrição na variável";
-                else if (type.SelectedIndex == 12) variableLabel.Text = "Guardar resposta na variável";
-                else if (type.SelectedIndex == 13) variableLabel.Text = "Nome da variável";
-                else if (type.SelectedIndex == 22) variableLabel.Text = "Guardar texto na variável";
-                displayTextPanel.Visibility = type.SelectedIndex == 15 ? Visibility.Visible : Visibility.Collapsed;
-                repeatPanel.Visibility = type.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
-                timeoutPanel.Visibility = type.SelectedIndex is 6 or 7 or 18 ? Visibility.Visible : Visibility.Collapsed;
-                monitorPanel.Visibility = type.SelectedIndex is 0 or 1 or 10 ? Visibility.Visible : Visibility.Collapsed;
-                chromeProfilePanel.Visibility = type.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
-                if (type.SelectedIndex is 12 or 13 or 14 or 15 or 16) chromeProfilePanel.Visibility = Visibility.Collapsed;
-                var conditionOptions = type.SelectedIndex == 19 ? variableConditions : controlConditions;
+                delayLabel.Visibility = kind == 4 ? Visibility.Collapsed : Visibility.Visible;
+                delay.Visibility = kind == 4 ? Visibility.Collapsed : Visibility.Visible;
+                if (kind is 12 or 13 or 14 or 15 or 16 or 22 or 23) { delayLabel.Visibility = Visibility.Collapsed; delay.Visibility = Visibility.Collapsed; }
+                variablePanel.Visibility = kind is 12 or 13 or 18 or 22 ? Visibility.Visible : Visibility.Collapsed;
+                workflowCommandPanel.Visibility = kind == 20 ? Visibility.Visible : Visibility.Collapsed;
+                workflowCallPanel.Visibility = kind == 21 ? Visibility.Visible : Visibility.Collapsed;
+                if (kind == 18) variableLabel.Text = "Guardar transcrição na variável";
+                else if (kind == 12) variableLabel.Text = "Guardar resposta na variável";
+                else if (kind == 13) variableLabel.Text = "Nome da variável";
+                else if (kind == 22) variableLabel.Text = "Guardar texto na variável";
+                displayTextPanel.Visibility = kind == 15 ? Visibility.Visible : Visibility.Collapsed;
+                repeatPanel.Visibility = kind == 2 ? Visibility.Visible : Visibility.Collapsed;
+                timeoutPanel.Visibility = kind is 6 or 7 or 18 ? Visibility.Visible : Visibility.Collapsed;
+                monitorPanel.Visibility = kind is 0 or 1 or 10 ? Visibility.Visible : Visibility.Collapsed;
+                chromeProfilePanel.Visibility = kind == 1 ? Visibility.Visible : Visibility.Collapsed;
+                if (kind is 12 or 13 or 14 or 15 or 16) chromeProfilePanel.Visibility = Visibility.Collapsed;
+                var conditionOptions = kind == 19 ? variableConditions : controlConditions;
                 if (!ReferenceEquals(condition.ItemsSource, conditionOptions))
                 {
                     step.ControlCondition = GetConditionName(condition.SelectedIndex, ReferenceEquals(condition.ItemsSource, variableConditions));
                     condition.ItemsSource = conditionOptions;
-                    condition.SelectedIndex = GetConditionIndex(step.ControlCondition, type.SelectedIndex == 19);
+                    condition.SelectedIndex = GetConditionIndex(step.ControlCondition, kind == 19);
                 }
-                conditionPanel.Visibility = type.SelectedIndex is 8 or 19 ? Visibility.Visible : Visibility.Collapsed;
-                expectedValuePanel.Visibility = (type.SelectedIndex == 8 && condition.SelectedIndex is >= 7 and <= 10) ||
-                    (type.SelectedIndex == 19 && condition.SelectedIndex is >= 2 and <= 5) ? Visibility.Visible : Visibility.Collapsed;
-                trueTargetPanel.Visibility = type.SelectedIndex is 8 or 19 ? Visibility.Visible : Visibility.Collapsed;
-                falseTargetPanel.Visibility = type.SelectedIndex is 8 or 19 ? Visibility.Visible : Visibility.Collapsed;
-                skipPanel.Visibility = (type.SelectedIndex is 8 or 19) && !step.UseExplicitControlTargets ? Visibility.Visible : Visibility.Collapsed;
-                jumpTargetPanel.Visibility = type.SelectedIndex == 17 ? Visibility.Visible : Visibility.Collapsed;
-                mousePanel.Visibility = type.SelectedIndex == 9 ? Visibility.Visible : Visibility.Collapsed;
-                selectTarget.Visibility = type.SelectedIndex is 5 or 7 or 8 or 9 ? Visibility.Visible : Visibility.Collapsed;
-                if (type.SelectedIndex == 8 && condition.SelectedIndex is 11 or 12)
+                conditionPanel.Visibility = kind is 8 or 19 ? Visibility.Visible : Visibility.Collapsed;
+                expectedValuePanel.Visibility = (kind == 8 && condition.SelectedIndex is >= 7 and <= 10) ||
+                    (kind == 19 && condition.SelectedIndex is >= 2 and <= 5) ? Visibility.Visible : Visibility.Collapsed;
+                trueTargetPanel.Visibility = kind is 8 or 19 ? Visibility.Visible : Visibility.Collapsed;
+                falseTargetPanel.Visibility = kind is 8 or 19 ? Visibility.Visible : Visibility.Collapsed;
+                skipPanel.Visibility = (kind is 8 or 19) && !step.UseExplicitControlTargets ? Visibility.Visible : Visibility.Collapsed;
+                jumpTargetPanel.Visibility = kind == 17 ? Visibility.Visible : Visibility.Collapsed;
+                mousePanel.Visibility = kind == 9 ? Visibility.Visible : Visibility.Collapsed;
+                selectTarget.Visibility = kind is 5 or 7 or 8 or 9 ? Visibility.Visible : Visibility.Collapsed;
+                if (kind == 8 && condition.SelectedIndex is 11 or 12)
                 {
                     valueLabel.Visibility = Visibility.Collapsed;
                     value.Visibility = Visibility.Collapsed;
@@ -778,21 +789,25 @@ internal sealed class CustomShortcutEditorWindow : Window
         RenderSteps();
     }
 
+    private static int GetStepTypeKind(ComboBox typeBox)
+        => typeBox.SelectedItem is WorkflowStepTypeOption option ? option.Kind : -1;
+
     private void SyncSteps()
     {
         foreach (var step in _steps)
         {
             if (step.TypeBox is { SelectedIndex: >= 0 } typeBox)
-                step.Action = typeBox.SelectedIndex switch
+                step.Action = GetStepTypeKind(typeBox) switch
                 {
                     0 => "OpenProgram", 1 => "OpenUrl", 2 => "Key", 3 => "Type", 4 => "Wait", 5 => "Focus",
                     6 => "WaitWindow", 7 => "WaitControl", 8 => "IfControl", 9 => "Click", 10 => "PositionWindow", 11 => "Speak",
                     12 => "PromptVariable", 13 => "SetVariable", 14 => "CopyText", 15 => "CopyHyperlink", 16 => "PasteClipboard", 17 => "Jump",
                     18 => "ListenVoice", 19 => "IfVariable", 20 => "RunCommand", 21 => "CallWorkflow", 22 => "ReadControl", 23 => "Notify", _ => "Type"
                 };
-            if (step.ValueBox is not null && step.TypeBox?.SelectedIndex is not (17 or 18)) step.Value = step.ValueBox.Text;
-            if (step.TypeBox?.SelectedIndex == 20 && step.WorkflowCommandBox?.SelectedItem is WorkflowJmdCommandOption workflowCommand) step.Value = workflowCommand.Id;
-            if (step.TypeBox?.SelectedIndex == 21 && step.WorkflowCallBox?.SelectedItem is WorkflowCallOption workflowCall) step.Value = workflowCall.Id;
+            var kind = step.TypeBox is null ? -1 : GetStepTypeKind(step.TypeBox);
+            if (step.ValueBox is not null && kind is not (17 or 18)) step.Value = step.ValueBox.Text;
+            if (kind == 20 && step.WorkflowCommandBox?.SelectedItem is WorkflowJmdCommandOption workflowCommand) step.Value = workflowCommand.Id;
+            if (kind == 21 && step.WorkflowCallBox?.SelectedItem is WorkflowCallOption workflowCall) step.Value = workflowCall.Id;
             if (step.InputMappingsBox is not null) step.InputMappings = step.InputMappingsBox.Text;
             if (step.OutputMappingsBox is not null) step.OutputMappings = step.OutputMappingsBox.Text;
             if (step.VariableNameBox is not null) step.VariableName = step.VariableNameBox.Text.Trim();
@@ -841,6 +856,7 @@ internal sealed class CustomShortcutEditorWindow : Window
     }
 
     private sealed record MonitorOption(string Display, string DeviceName);
+    private sealed record WorkflowStepTypeOption(int Kind, string Name);
     private sealed record WorkflowJmdCommandOption(string Name, string Id)
     {
         public override string ToString() => Name;

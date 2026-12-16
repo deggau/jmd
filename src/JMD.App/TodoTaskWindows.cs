@@ -1370,6 +1370,7 @@ internal sealed class TodoTaskPanelWindow : Window
     private readonly Action _showReport;
     private readonly Action<IReadOnlyList<TodoTaskEntry>> _undo;
     private readonly Button _historyButton;
+    private readonly Button _searchButton;
     private readonly Button _undoButton;
     private readonly Button _reportButton;
     private readonly Button _newTaskButton;
@@ -1382,7 +1383,11 @@ internal sealed class TodoTaskPanelWindow : Window
     private readonly WrapPanel _tagFilterOptions = new();
     private readonly HashSet<string> _selectedTagFilters = new(StringComparer.OrdinalIgnoreCase);
     private string _tagFilterOptionsKey = string.Empty;
-    private readonly TextBox _historySearchBox = new() { Height = 32, Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed, ToolTip = "Buscar no título, descrição ou tags" };
+    private readonly TextBox _historySearchBox = new() { Height = 32, Margin = new Thickness(0, 0, 0, 8), Visibility = Visibility.Collapsed, ToolTip = "Buscar em tarefas, checklist, arquivos e URLs" };
+    private readonly TextBox _taskSearchBox = new() { Height = 32, Padding = new Thickness(9, 5, 9, 5), FontSize = 12, Visibility = Visibility.Collapsed, ToolTip = "Buscar em tarefas, checklist, arquivos e URLs" };
+    private readonly System.Windows.Controls.CheckBox _includeHistoryToggle = new() { Content = "Incluir histórico", VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 8), Visibility = Visibility.Collapsed };
+    private readonly StackPanel _taskSearchPanel = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
+    private readonly System.Windows.Threading.DispatcherTimer _taskSearchDebounce = new() { Interval = TimeSpan.FromMilliseconds(220) };
     private readonly TextBlock _historySearchLabel = new() { Text = "Buscar no histórico", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(0, 0, 0, 3), Visibility = Visibility.Collapsed };
     private readonly ComboBox _historyPeriodFilter = new() { Height = 32, Width = 100, Margin = new Thickness(8, 0, 0, 8), Visibility = Visibility.Collapsed, ToolTip = "Filtrar pela data de conclusão" };
     private readonly System.Windows.Threading.DispatcherTimer _historySearchDebounce = new() { Interval = TimeSpan.FromMilliseconds(220) };
@@ -1393,10 +1398,13 @@ internal sealed class TodoTaskPanelWindow : Window
     private readonly List<DesktopPairedPeer> _onlinePeers = [];
     private string _selectedComputerId = LocalComputerFilter;
     private bool _loadingRemoteTasks;
+    private bool _remoteRefreshQueued;
     private string? _remoteTaskError;
     private List<TodoTaskEntry>? _pendingUndoSnapshot;
     private List<TodoTaskEntry>? _undoSnapshot;
     private bool _showHistory;
+    private bool _searchOpen;
+    private bool _searchIncludesHistory;
     private bool _modalChildActive;
     private bool _businessmapEnabled;
     private bool _showBusinessmap;
@@ -1415,6 +1423,7 @@ internal sealed class TodoTaskPanelWindow : Window
         _desktopTaskApi = new DesktopTaskApiClient(settings, settingsStore);
         _computerFilter.Style = (Style)System.Windows.Application.Current.FindResource("JeyModelComboBoxStyle");
         _historyPeriodFilter.Style = (Style)System.Windows.Application.Current.FindResource("JeyModelComboBoxStyle");
+        _includeHistoryToggle.Style = (Style)System.Windows.Application.Current.FindResource("CompactToggleCheckBoxStyle");
         _historyPeriodFilter.ItemsSource = new[] { "7 dias", "15 dias", "30 dias", "60 dias", "90 dias", "Tudo" };
         _historyPeriodFilter.SelectedIndex = 0;
         _computerFilter.ToolTip = "Filtrar tarefas por computador";
@@ -1433,8 +1442,11 @@ internal sealed class TodoTaskPanelWindow : Window
         _businessmapButton.Click += async (_, _) => await ToggleBusinessmapAsync();
         DockPanel.SetDock(_businessmapButton, Dock.Right); header.Children.Add(_businessmapButton);
         var collapse = IconButton("\uE76C", "Recolher painel"); collapse.Click += (_, _) => Hide(); DockPanel.SetDock(collapse, Dock.Right); header.Children.Add(collapse);
+        _searchButton = IconButton("\uE721", "Pesquisar tarefas");
+        _searchButton.Click += (_, _) => ToggleTaskSearch();
+        DockPanel.SetDock(_searchButton, Dock.Right); header.Children.Add(_searchButton);
         _historyButton = IconButton("\uE81C", "Ver tarefas concluídas");
-        _historyButton.Click += async (_, _) => { _showHistory = !_showHistory; _historyButton.ToolTip = _showHistory ? "Ver tarefas em aberto" : "Ver tarefas concluídas"; Refresh(); await RefreshRemoteTasksAsync(); };
+        _historyButton.Click += async (_, _) => await ToggleHistoryViewAsync();
         DockPanel.SetDock(_historyButton, Dock.Right); header.Children.Add(_historyButton); DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
         _reportButton = IconButton("\uE9D2", "Relatório de tarefas"); _reportButton.Click += (_, _) => _showReport(); DockPanel.SetDock(_reportButton, Dock.Right); header.Children.Add(_reportButton);
         var content = new DockPanel();
@@ -1479,6 +1491,19 @@ internal sealed class TodoTaskPanelWindow : Window
         _historySearchBox.Foreground = Brushes.White;
         _historySearchBox.Background = new SolidColorBrush(Color.FromRgb(36, 39, 48));
         _historySearchBox.BorderBrush = new SolidColorBrush(Color.FromRgb(58, 62, 72));
+        _taskSearchBox.Foreground = Brushes.White;
+        _taskSearchBox.Background = new SolidColorBrush(Color.FromRgb(36, 39, 48));
+        _taskSearchBox.BorderBrush = new SolidColorBrush(Color.FromRgb(58, 62, 72));
+        _taskSearchBox.TextChanged += (_, _) => { _taskSearchDebounce.Stop(); _taskSearchDebounce.Start(); };
+        _taskSearchDebounce.Tick += (_, _) => { _taskSearchDebounce.Stop(); Refresh(); };
+        _includeHistoryToggle.Checked += async (_, _) => await SetSearchIncludesHistoryAsync(true);
+        _includeHistoryToggle.Unchecked += async (_, _) => await SetSearchIncludesHistoryAsync(false);
+        var taskSearchRow = new DockPanel { LastChildFill = true };
+        DockPanel.SetDock(_includeHistoryToggle, Dock.Right);
+        taskSearchRow.Children.Add(_includeHistoryToggle);
+        taskSearchRow.Children.Add(_taskSearchBox);
+        _taskSearchPanel.Children.Add(taskSearchRow);
+        filterRow.Children.Add(_taskSearchPanel);
         filterRow.Children.Add(_historySearchLabel);
         _historySearchDebounce.Tick += (_, _) => { _historySearchDebounce.Stop(); Refresh(); };
         _historySearchBox.TextChanged += (_, _) => { _historySearchDebounce.Stop(); _historySearchDebounce.Start(); };
@@ -1510,7 +1535,7 @@ internal sealed class TodoTaskPanelWindow : Window
         }
         TryPromotePendingUndo();
         _list.Children.Clear();
-        _title.Text = _showHistory ? "Histórico" : "Tarefas";
+        _title.Text = _searchOpen ? "Pesquisar" : _showHistory ? "Histórico" : "Tarefas";
         var historyDays = _historyPeriodFilter.SelectedIndex switch
         {
             1 => 15, 2 => 30, 3 => 60, 4 => 90, 5 => (int?)null, _ => 7
@@ -1518,9 +1543,13 @@ internal sealed class TodoTaskPanelWindow : Window
         var historyCutoff = historyDays is { } days ? DateTimeOffset.UtcNow.AddDays(-days) : (DateTimeOffset?)null;
         bool IsInHistoryPeriod(DateTimeOffset? completedAt)
             => completedAt is { } completed && (historyCutoff is null || completed >= historyCutoff.Value);
-        var localTasks = _tasks.Where(task => _showHistory ? IsInHistoryPeriod(task.CompletedAt) : task.CompletedAt is null)
+        var localTasks = _tasks.Where(task => _searchOpen
+                ? task.CompletedAt is null || (_searchIncludesHistory && task.CompletedAt is not null)
+                : _showHistory ? IsInHistoryPeriod(task.CompletedAt) : task.CompletedAt is null)
             .Select(task => new RemoteTodoTask(task, Environment.MachineName, false, string.Empty));
-        var remoteTasks = _remoteTasks.Where(item => _showHistory ? IsInHistoryPeriod(item.Task.CompletedAt) : item.Task.CompletedAt is null);
+        var remoteTasks = _remoteTasks.Where(item => _searchOpen
+            ? item.Task.CompletedAt is null || (_searchIncludesHistory && item.Task.CompletedAt is not null)
+            : _showHistory ? IsInHistoryPeriod(item.Task.CompletedAt) : item.Task.CompletedAt is null);
         UpdateTagFilterOptions(localTasks.Concat(remoteTasks).SelectMany(item => item.Task.Tags).Distinct(StringComparer.OrdinalIgnoreCase));
         var entries = _selectedComputerId switch
         {
@@ -1533,28 +1562,31 @@ internal sealed class TodoTaskPanelWindow : Window
         _historySearchBox.Visibility = _showHistory ? Visibility.Visible : Visibility.Collapsed;
         _historySearchLabel.Visibility = _showHistory ? Visibility.Visible : Visibility.Collapsed;
         _historyPeriodFilter.Visibility = _showHistory ? Visibility.Visible : Visibility.Collapsed;
-        var search = _historySearchBox.Text.Trim();
-        if (_showHistory && search.Length > 0)
-            entries = entries.Where(item => item.Task.Title.Contains(search, StringComparison.CurrentCultureIgnoreCase)
-                || item.Task.Description.Contains(search, StringComparison.CurrentCultureIgnoreCase)
-                || item.Task.Tags.Any(tag => tag.Contains(search, StringComparison.CurrentCultureIgnoreCase))).ToList();
+        _taskSearchPanel.Visibility = _searchOpen ? Visibility.Visible : Visibility.Collapsed;
+        _taskSearchBox.Visibility = _searchOpen ? Visibility.Visible : Visibility.Collapsed;
+        _includeHistoryToggle.Visibility = _searchOpen ? Visibility.Visible : Visibility.Collapsed;
+        _searchButton.ToolTip = _searchOpen ? "Fechar pesquisa" : "Pesquisar tarefas";
+        var search = _searchOpen ? _taskSearchBox.Text.Trim() : _historySearchBox.Text.Trim();
+        if (search.Length > 0 && (_searchOpen || _showHistory))
+            entries = entries.Where(item => MatchesTaskSearch(item.Task, search)).ToList();
         if (_loadingRemoteTasks && _selectedComputerId != LocalComputerFilter)
             _list.Children.Add(new TextBlock { Text = "Consultando computadores pareados…", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 12, Margin = new Thickness(0, 0, 0, 8) });
         if (!string.IsNullOrWhiteSpace(_remoteTaskError) && _selectedComputerId != LocalComputerFilter)
             _list.Children.Add(new TextBlock { Text = _remoteTaskError, Foreground = new SolidColorBrush(Color.FromRgb(255, 190, 120)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 8) });
-        foreach (var dayGroup in entries.GroupBy(item => (_showHistory ? item.Task.CompletedAt : item.Task.CreatedAt)?.ToLocalTime().Date ?? DateTime.MinValue).OrderByDescending(group => group.Key))
+        foreach (var dayGroup in entries.GroupBy(item => (item.Task.CompletedAt ?? item.Task.CreatedAt).ToLocalTime().Date).OrderByDescending(group => group.Key))
         {
             var day = dayGroup.Key;
             var dayLabel = day == DateTime.Today ? "Hoje" : day == DateTime.Today.AddDays(-1) ? "Ontem" : day.ToString("dddd, dd/MM/yyyy", System.Globalization.CultureInfo.CurrentCulture);
             _list.Children.Add(new TextBlock { Text = dayLabel, Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 3, 0, 7) });
-            foreach (var item in dayGroup.OrderBy(item => _showHistory ? item.Task.CompletedAt : item.Task.CreatedAt))
+            foreach (var item in dayGroup.OrderBy(item => item.Task.CompletedAt ?? item.Task.CreatedAt))
             {
             var task = item.Task;
+            var isHistoryItem = task.CompletedAt is not null;
             var card = new Border { Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), CornerRadius = new CornerRadius(9), Padding = new Thickness(12), Margin = new Thickness(0, 0, 0, 9) };
             var layout = new StackPanel();
             var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 0, 4) };
             var peerId = item.IsRemote ? item.PeerId : null;
-            if (!_showHistory)
+            if (!isHistoryItem)
             {
                 if (_settings.AllowTodoTaskSolutionDescription)
                 {
@@ -1735,8 +1767,12 @@ internal sealed class TodoTaskPanelWindow : Window
                 body.Children.Add(description);
             }
             body.Children.Add(new TextBlock { Text = $"Criada {task.CreatedAt.LocalDateTime:g}" + (task.CompletedAt is null ? "" : $" · Concluída {task.CompletedAt.Value.LocalDateTime:g}") + (task.PausedAt is null ? "" : $" · Pausada {task.PausedAt.Value.LocalDateTime:g}"), Foreground = new SolidColorBrush(Color.FromRgb(135, 140, 151)), FontSize = 10 });
-            if (_showHistory && !string.IsNullOrWhiteSpace(task.SolutionDescription))
-                body.Children.Add(new TextBlock { Text = $"Solução: {task.SolutionDescription}", Foreground = new SolidColorBrush(Color.FromRgb(190, 194, 204)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
+            if (isHistoryItem && !string.IsNullOrWhiteSpace(task.SolutionDescription))
+            {
+                var solution = CreateSelectableTaskText($"Solução: {task.SolutionDescription}", new SolidColorBrush(Color.FromRgb(190, 194, 204)), 11);
+                solution.Margin = new Thickness(0, 5, 0, 0);
+                body.Children.Add(solution);
+            }
             if (task.PausedAt is not null && (!string.IsNullOrWhiteSpace(task.PausedBy) || !string.IsNullOrWhiteSpace(task.PauseReason)))
                 body.Children.Add(new TextBlock { Text = string.Join(" · ", new[] { string.IsNullOrWhiteSpace(task.PausedBy) ? null : $"Responsável: {task.PausedBy}", string.IsNullOrWhiteSpace(task.PauseReason) ? null : $"Motivo: {task.PauseReason}" }.Where(value => value is not null)), Foreground = new SolidColorBrush(Color.FromRgb(255, 204, 0)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
             if (task.ReminderIntervalMinutes is not null) body.Children.Add(new TextBlock { Text = TodoTaskDisplay.ReminderLabel(task), Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 10, Margin = new Thickness(0, 3, 0, 0) });
@@ -1756,7 +1792,62 @@ internal sealed class TodoTaskPanelWindow : Window
             layout.Children.Add(body); card.Child = layout; _list.Children.Add(card);
             }
         }
-        if (entries.Count == 0 && !_loadingRemoteTasks) _list.Children.Add(new TextBlock { Text = _showHistory ? "Nenhuma tarefa concluída." : "Nenhuma tarefa em aberto.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 13, Margin = new Thickness(0, 10, 0, 0) });
+        if (entries.Count == 0 && !_loadingRemoteTasks) _list.Children.Add(new TextBlock { Text = _searchOpen ? "Nenhuma tarefa encontrada." : _showHistory ? "Nenhuma tarefa concluída." : "Nenhuma tarefa em aberto.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 13, Margin = new Thickness(0, 10, 0, 0) });
+    }
+
+    private void ToggleTaskSearch()
+    {
+        _searchOpen = !_searchOpen;
+        if (_searchOpen)
+        {
+            _showHistory = false;
+            _taskSearchBox.Text = string.Empty;
+            _includeHistoryToggle.IsChecked = _searchIncludesHistory = false;
+            Refresh();
+            _taskSearchBox.Focus();
+            System.Windows.Input.Keyboard.Focus(_taskSearchBox);
+            _ = RefreshRemoteTasksAsync();
+            return;
+        }
+
+        _taskSearchBox.Text = string.Empty;
+        _searchIncludesHistory = false;
+        _includeHistoryToggle.IsChecked = false;
+        Refresh();
+    }
+
+    private async Task ToggleHistoryViewAsync()
+    {
+        _searchOpen = false;
+        _taskSearchBox.Text = string.Empty;
+        _searchIncludesHistory = false;
+        _includeHistoryToggle.IsChecked = false;
+        _showHistory = !_showHistory;
+        _historyButton.ToolTip = _showHistory ? "Ver tarefas em aberto" : "Ver tarefas concluídas";
+        Refresh();
+        await RefreshRemoteTasksAsync();
+    }
+
+    private async Task SetSearchIncludesHistoryAsync(bool includeHistory)
+    {
+        if (_searchIncludesHistory == includeHistory) return;
+        _searchIncludesHistory = includeHistory;
+        Refresh();
+        await RefreshRemoteTasksAsync();
+    }
+
+    private static bool MatchesTaskSearch(TodoTask task, string search)
+    {
+        static bool Contains(string? value, string query)
+            => !string.IsNullOrEmpty(value) && value.Contains(query, StringComparison.CurrentCultureIgnoreCase);
+
+        return Contains(task.Title, search)
+            || Contains(task.Description, search)
+            || task.Tags.Any(tag => Contains(tag, search))
+            || task.Checklist.Any(item => Contains(item.Title, search))
+            || Contains(task.Urls, search)
+            || task.Attachments.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Any(path => Contains(path, search) || Contains(System.IO.Path.GetFileName(path), search));
     }
 
     private void UpdateTagFilterOptions(IEnumerable<string> tags)
@@ -1812,16 +1903,28 @@ internal sealed class TodoTaskPanelWindow : Window
 
     public async Task RefreshRemoteTasksAsync()
     {
-        if (_loadingRemoteTasks || _settings.DesktopPeers.Count == 0) return;
+        if (_loadingRemoteTasks)
+        {
+            _remoteRefreshQueued = true;
+            return;
+        }
+        if (_settings.DesktopPeers.Count == 0) return;
         _loadingRemoteTasks = true;
         _remoteTaskError = null;
         Refresh();
         try
         {
-            var status = _showHistory ? "completed" : "open";
+            var statuses = _searchOpen && _searchIncludesHistory
+                ? new[] { "open", "completed" }
+                : new[] { _showHistory ? "completed" : "open" };
             var results = await Task.WhenAll(_settings.DesktopPeers.Select(async peer =>
             {
-                try { return (Peer: peer, Tasks: await _desktopTaskApi.GetTasksAsync(peer, status), Error: (string?)null); }
+                try
+                {
+                    var taskSets = await Task.WhenAll(statuses.Select(status => _desktopTaskApi.GetTasksAsync(peer, status)));
+                    var tasks = taskSets.SelectMany(taskSet => taskSet).DistinctBy(task => task.Id).ToArray();
+                    return (Peer: peer, Tasks: (IReadOnlyList<TodoTaskEntry>)tasks, Error: (string?)null);
+                }
                 catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or InvalidDataException or CryptographicException or System.Net.Sockets.SocketException or System.Net.NetworkInformation.NetworkInformationException or InvalidOperationException)
                 { return (Peer: peer, Tasks: (IReadOnlyList<TodoTaskEntry>)[], Error: $"{peer.Name}: {exception.Message}"); }
             }));
@@ -1844,6 +1947,11 @@ internal sealed class TodoTaskPanelWindow : Window
         {
             _loadingRemoteTasks = false;
             Refresh();
+            if (_remoteRefreshQueued)
+            {
+                _remoteRefreshQueued = false;
+                _ = RefreshRemoteTasksAsync();
+            }
         }
     }
 
@@ -1919,6 +2027,11 @@ internal sealed class TodoTaskPanelWindow : Window
         }
         _showBusinessmap = !_showBusinessmap;
         _showHistory = false;
+        _searchOpen = false;
+        _taskSearchBox.Text = string.Empty;
+        _searchIncludesHistory = false;
+        _includeHistoryToggle.IsChecked = false;
+        _searchButton.Visibility = _showBusinessmap ? Visibility.Collapsed : Visibility.Visible;
         _historyButton.Visibility = _showBusinessmap ? Visibility.Collapsed : Visibility.Visible;
         _reportButton.Visibility = _showBusinessmap ? Visibility.Collapsed : Visibility.Visible;
         _newTaskButton.Visibility = _showBusinessmap ? Visibility.Collapsed : Visibility.Visible;
@@ -1974,6 +2087,10 @@ internal sealed class TodoTaskPanelWindow : Window
     public void ShowOpenTasks()
     {
         _showHistory = false;
+        _searchOpen = false;
+        _taskSearchBox.Text = string.Empty;
+        _searchIncludesHistory = false;
+        _includeHistoryToggle.IsChecked = false;
         _historyButton.ToolTip = "Ver tarefas concluídas";
         Refresh();
     }

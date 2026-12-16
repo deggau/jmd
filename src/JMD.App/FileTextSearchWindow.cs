@@ -165,7 +165,7 @@ internal sealed class FileTextSearchWindow : Window
         options.Children.Add(_showLine);
         _includeSubdirectories.Content = "Incluir subpastas";
         _includeSubdirectories.Foreground = Brushes.White;
-        _includeSubdirectories.Margin = new Thickness(0, 0, 22, 0);
+        _includeSubdirectories.Margin = new Thickness(22, 0, 22, 0);
         _includeSubdirectories.IsChecked = true;
         options.Children.Add(_includeSubdirectories);
         form.Children.Add(options);
@@ -194,6 +194,7 @@ internal sealed class FileTextSearchWindow : Window
         var pattern = _pattern.Text;
         var ignoreCase = IgnoreCase;
         var showLine = ShowLine;
+        var includeSubdirectories = IncludeSubdirectories;
         if (paths.Length == 0)
         {
             _status.Text = "Informe ou cole o caminho de um arquivo ou pasta.";
@@ -223,7 +224,7 @@ internal sealed class FileTextSearchWindow : Window
         });
         try
         {
-            var result = await Task.Run(() => FileTextSearch.Search(paths, pattern, query, ignoreCase, showLine, IncludeSubdirectories, cancellationToken, progress), cancellationToken);
+            var result = await Task.Run(() => FileTextSearch.Search(paths, pattern, query, ignoreCase, showLine, includeSubdirectories, cancellationToken, progress), cancellationToken);
             _results.Items.Clear();
             foreach (var group in result.Matches.GroupBy(match => match.FilePath, StringComparer.OrdinalIgnoreCase))
             {
