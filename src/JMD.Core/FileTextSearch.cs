@@ -1,6 +1,6 @@
 namespace JMD.Core;
 
-public sealed record FileTextSearchMatch(string FilePath, int? LineNumber, string? LineText);
+public sealed record FileTextSearchMatch(string FilePath, int? LineNumber, string? LineText, string? ColumnName = null, bool IsDeleted = false);
 
 public sealed record FileTextSearchResult(
     IReadOnlyList<FileTextSearchMatch> Matches,
@@ -13,6 +13,7 @@ public sealed record FileTextSearchProgress(int FilesDiscovered, int FilesScanne
 public static class FileTextSearch
 {
     public const int MaximumMatches = 5000;
+    public const int MaximumPreviewLength = 400;
 
     public static FileTextSearchResult Search(IEnumerable<string> paths, string filePattern, string text,
         bool ignoreCase, bool showLine, bool includeSubdirectories = true,
@@ -76,13 +77,28 @@ public static class FileTextSearch
             progress?.Report(new FileTextSearchProgress(files.Count, filesScanned, file));
             try
             {
+                if (FoxProDbfSearch.IsDbfFile(file))
+                {
+                    foreach (var match in FoxProDbfSearch.Search(file, text, comparison, cancellationToken))
+                    {
+                        if (matches.Count >= MaximumMatches)
+                        {
+                            truncated = true;
+                            return new FileTextSearchResult(matches, filesScanned, errors, truncated);
+                        }
+                        matches.Add(match);
+                    }
+                    continue;
+                }
+
                 var foundInFile = false;
                 var lineNumber = 0;
                 foreach (var line in File.ReadLines(file))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     lineNumber++;
-                    if (!line.Contains(text, comparison)) continue;
+                    var matchIndex = line.IndexOf(text, comparison);
+                    if (matchIndex < 0) continue;
                     foundInFile = true;
                     if (showLine)
                     {
@@ -91,7 +107,7 @@ public static class FileTextSearch
                             truncated = true;
                             return new FileTextSearchResult(matches, filesScanned, errors, truncated);
                         }
-                        matches.Add(new FileTextSearchMatch(file, lineNumber, line));
+                        matches.Add(new FileTextSearchMatch(file, lineNumber, CreatePreview(line, matchIndex, text.Length)));
                     }
                     if (!showLine) break;
                 }
@@ -112,5 +128,19 @@ public static class FileTextSearch
         }
 
         return new FileTextSearchResult(matches, filesScanned, errors, truncated);
+    }
+
+    internal static string CreatePreview(string line, int matchIndex, int matchLength)
+    {
+        if (line.Length <= MaximumPreviewLength) return line;
+
+        var start = Math.Max(0, matchIndex - Math.Max(0, (MaximumPreviewLength - matchLength) / 2));
+        if (start + MaximumPreviewLength > line.Length)
+            start = line.Length - MaximumPreviewLength;
+
+        var preview = line.Substring(start, MaximumPreviewLength);
+        return (start > 0 ? "…" : string.Empty)
+            + preview
+            + (start + MaximumPreviewLength < line.Length ? "…" : string.Empty);
     }
 }

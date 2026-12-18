@@ -64,6 +64,108 @@ public sealed class FileTextSearchTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Fact]
+    public void Search_LimitsLongLinePreviewAndKeepsTheMatchVisible()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var file = Path.Combine(directory, "single-line.txt");
+            var content = new string('a', 1200) + "needle" + new string('b', 1200);
+            File.WriteAllText(file, content);
+
+            var result = FileTextSearch.Search([file], "*.txt", "needle", ignoreCase: true, showLine: true);
+
+            var preview = Assert.Single(result.Matches).LineText!;
+            Assert.True(preview.Length <= FileTextSearch.MaximumPreviewLength + 2);
+            Assert.Contains("needle", preview);
+            Assert.StartsWith("…", preview);
+            Assert.EndsWith("…", preview);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void Search_ReadsFoxProTablesAndMemoSource_IncludingDeletedRecords()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var tablePath = Path.Combine(directory, "form.scx");
+            WriteFoxProFormTable(tablePath);
+
+            var result = FileTextSearch.Search([tablePath], "*.scx", "Needle", ignoreCase: true, showLine: true);
+
+            Assert.Equal(2, result.Matches.Count);
+            Assert.All(result.Matches, match => Assert.Equal("Methods", match.ColumnName));
+            Assert.Equal([1, 2], result.Matches.Select(match => match.LineNumber));
+            Assert.Equal([false, true], result.Matches.Select(match => match.IsDeleted));
+            Assert.All(result.Matches, match => Assert.Contains("Needle", match.LineText));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private static void WriteFoxProFormTable(string tablePath)
+    {
+        const ushort headerLength = 97;
+        const ushort recordLength = 25;
+        var header = new byte[headerLength];
+        header[0] = 0x30;
+        BitConverter.GetBytes(2u).CopyTo(header, 4);
+        BitConverter.GetBytes(headerLength).CopyTo(header, 8);
+        BitConverter.GetBytes(recordLength).CopyTo(header, 10);
+        header[29] = 0x03;
+        WriteFieldDescriptor(header, 32, "Name", 'C', 20);
+        WriteFieldDescriptor(header, 64, "Methods", 'M', 4);
+        header[96] = 0x0D;
+
+        var activeMemo = new string('x', 16 * 1024 * 1024 + 1) + "\nNeedle in active source";
+        var activeMemoBytes = System.Text.Encoding.ASCII.GetBytes(activeMemo);
+        var deletedMemoBlock = (int)Math.Ceiling((512d + 8 + activeMemoBytes.Length) / 512d);
+        var deletedMemo = "PROCEDURE Init\nNeedle in deleted source";
+        var deletedMemoBytes = System.Text.Encoding.ASCII.GetBytes(deletedMemo);
+
+        using (var stream = File.Create(tablePath))
+        {
+            stream.Write(header);
+            WriteRecord(stream, ' ', "Active", 1);
+            WriteRecord(stream, '*', "Deleted", deletedMemoBlock);
+            stream.WriteByte(0x1A);
+        }
+
+        var memoPath = Path.ChangeExtension(tablePath, ".sct");
+        var memo = new byte[deletedMemoBlock * 512 + 8 + deletedMemoBytes.Length];
+        memo[6] = 0x02;
+        memo[7] = 0x00;
+        WriteMemo(memo, 512, activeMemo);
+        WriteMemo(memo, deletedMemoBlock * 512, deletedMemo);
+        File.WriteAllBytes(memoPath, memo);
+    }
+
+    private static void WriteFieldDescriptor(byte[] header, int offset, string name, char type, byte length)
+    {
+        System.Text.Encoding.ASCII.GetBytes(name).CopyTo(header, offset);
+        header[offset + 11] = (byte)type;
+        header[offset + 16] = length;
+    }
+
+    private static void WriteRecord(Stream stream, char deletedMarker, string name, int memoBlock)
+    {
+        stream.WriteByte((byte)deletedMarker);
+        var nameBytes = new byte[20];
+        System.Text.Encoding.ASCII.GetBytes(name).CopyTo(nameBytes, 0);
+        stream.Write(nameBytes);
+        stream.Write(BitConverter.GetBytes(memoBlock));
+    }
+
+    private static void WriteMemo(byte[] file, int offset, string text)
+    {
+        var bytes = System.Text.Encoding.ASCII.GetBytes(text);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(offset, 4), 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(offset + 4, 4), (uint)bytes.Length);
+        bytes.CopyTo(file, offset + 8);
+    }
+
     private static string CreateDirectory()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"jmd-file-search-{Guid.NewGuid():N}");

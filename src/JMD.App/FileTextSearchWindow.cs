@@ -175,7 +175,6 @@ internal sealed class FileTextSearchWindow : Window
         _results.Margin = new Thickness(0, 10, 0, 0);
         _results.Foreground = Brushes.White;
         _results.FocusVisualStyle = (Style)Application.Current.FindResource("AccentFocusCue");
-        _results.ItemContainerStyle = (Style)Application.Current.FindResource("KeyboardListItemStyle");
         panel.Children.Add(_results);
         return panel;
     }
@@ -231,11 +230,11 @@ internal sealed class FileTextSearchWindow : Window
                 var occurrences = group.ToArray();
                 var first = occurrences[0];
                 var label = System.IO.Path.GetFileName(group.Key);
-                var preview = first.LineNumber is { } line ? $"  ({line}) {first.LineText}" : string.Empty;
+                var preview = $"  {FormatMatch(first)}";
                 var root = new TreeViewItem { Header = MakeSelectableText($"{label}{preview}", true), IsExpanded = false };
                 root.ToolTip = group.Key;
                 foreach (var match in occurrences.Skip(1))
-                    root.Items.Add(MakeSelectableText(match.LineNumber is { } number ? $"({number}) {match.LineText}" : group.Key, false));
+                    root.Items.Add(MakeSelectableText(FormatMatch(match), false));
                 _results.Items.Add(root);
             }
             var summary = $"{result.Matches.Count} ocorrência(s) em {result.FilesScanned} arquivo(s).";
@@ -260,6 +259,13 @@ internal sealed class FileTextSearchWindow : Window
             _cancelButton.Visibility = Visibility.Collapsed;
             _progress.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private static string FormatMatch(FileTextSearchMatch match)
+    {
+        if (match.ColumnName is not null)
+            return $"(registro {match.LineNumber}{(match.IsDeleted ? " · excluído" : string.Empty)}) {match.ColumnName}: {match.LineText}";
+        return match.LineNumber is { } line ? $"({line}) {match.LineText}" : string.Empty;
     }
 
     private static TextBox MakeSelectableText(string text, bool bold)
