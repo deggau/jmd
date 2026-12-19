@@ -155,9 +155,10 @@
           <ListBox.ItemTemplate>
             <DataTemplate>
               <Grid Margin="0,0,0,9">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                <Border Grid.ColumnSpan="2" Background="{StaticResource CardBrush}" BorderBrush="#FF31343D" BorderThickness="1" CornerRadius="10" />
-                  <Button Tag="{Binding Id}" Click="CommandButton_Click" Padding="16"
+                <Border Grid.RowSpan="2" Grid.ColumnSpan="2" Background="{StaticResource CardBrush}" BorderBrush="#FF31343D" BorderThickness="1" CornerRadius="10" />
+                  <Button Grid.Row="0" Grid.Column="0" Tag="{Binding Id}" Click="CommandButton_Click" Padding="16"
                         Background="Transparent" BorderThickness="0"
                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Cursor="Hand"
                         FocusVisualStyle="{StaticResource AccentFocusCue}">
@@ -205,7 +206,7 @@
                     </Border>
                   </Grid>
                 </Button>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                   <StackPanel.Style>
                     <Style TargetType="StackPanel">
                       <Setter Property="Visibility" Value="Visible" />
@@ -239,6 +240,36 @@
                     </Button.Style>
                   </Button>
                 </StackPanel>
+                <Border Grid.Row="1" Grid.ColumnSpan="2" Margin="16,0,16,14" Padding="12"
+                        Background="#FF20232A" BorderBrush="#FF414651" BorderThickness="1" CornerRadius="8">
+                  <Border.Style>
+                    <Style TargetType="Border">
+                      <Setter Property="Visibility" Value="Collapsed" />
+                      <Style.Triggers><DataTrigger Binding="{Binding IsEditing}" Value="True"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
+                    </Style>
+                  </Border.Style>
+                  <StackPanel>
+                    <TextBlock Text="Tecla de atalho" Foreground="White" FontSize="12" FontWeight="SemiBold" />
+                    <TextBox Tag="{Binding Id}" Text="{Binding DraftShortcut, UpdateSourceTrigger=PropertyChanged}"
+                             PreviewKeyDown="InlineShortcutEditor_PreviewKeyDown" Margin="0,6,0,4" Height="32"
+                             Padding="8,5" Foreground="White" Background="#FF181A20" BorderBrush="#FF414651" />
+                    <TextBlock Text="Clique no campo e pressione a combinação. Backspace ou Delete limpa o atalho."
+                               Foreground="{StaticResource MutedBrush}" FontSize="10" TextWrapping="Wrap" />
+                    <TextBlock Text="Comandos Jey (uma frase por linha)" Foreground="White" FontSize="12" FontWeight="SemiBold" Margin="0,12,0,0" />
+                    <TextBox Tag="{Binding Id}" Text="{Binding DraftVoicePhrases, UpdateSourceTrigger=PropertyChanged}"
+                             AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
+                             MinHeight="62" MaxHeight="100" Margin="0,6,0,4" Padding="8,6"
+                             Foreground="White" Background="#FF181A20" BorderBrush="#FF414651" />
+                    <TextBlock Text="As frases são opcionais; cada linha vira um comando de voz do Jey."
+                               Foreground="{StaticResource MutedBrush}" FontSize="10" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                      <Button Tag="{Binding Id}" Click="CancelInlineShortcutEdit_Click" Content="Cancelar" Padding="10,5"
+                              Background="#FF30343E" Foreground="White" BorderThickness="0" Margin="0,0,8,0" />
+                      <Button Tag="{Binding Id}" Click="SaveInlineShortcutEdit_Click" Content="Salvar" Padding="12,5"
+                              Background="#FFB4F36A" Foreground="#FF17191F" BorderThickness="0" FontWeight="SemiBold" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
               </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>

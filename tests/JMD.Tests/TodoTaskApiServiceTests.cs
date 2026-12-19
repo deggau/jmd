@@ -87,6 +87,25 @@ public sealed class TodoTaskApiServiceTests : IDisposable
     }
 
     [Fact]
+    public void Scheduled_reminder_can_be_updated_or_cleared_and_older_clients_preserve_it()
+    {
+        var reminderAt = DateTimeOffset.Parse("2026-11-17T09:30:00-03:00");
+        var task = _service.Create(new TodoTaskApiTaskInput("Tarefa crítica", ScheduledReminderAt: reminderAt,
+            IsCriticalReminder: true, ScheduledReminderSpecified: true));
+
+        Assert.Equal(reminderAt, task.ScheduledReminderAt);
+        Assert.True(task.IsCriticalReminder);
+
+        var changed = _service.Update(task.Id, new TodoTaskApiTaskInput("Título atualizado"));
+        Assert.Equal(reminderAt, changed!.ScheduledReminderAt);
+        Assert.True(changed.IsCriticalReminder);
+
+        var cleared = _service.Update(task.Id, new TodoTaskApiTaskInput("Título atualizado", ScheduledReminderSpecified: true));
+        Assert.Null(cleared!.ScheduledReminderAt);
+        Assert.False(cleared.IsCriticalReminder);
+    }
+
+    [Fact]
     public void Add_attachments_to_existing_task_preserves_previous_files_and_records_device_origin()
     {
         var task = _service.Create(new TodoTaskApiTaskInput("Com comprovantes", Attachments: "C:\\old.pdf"));

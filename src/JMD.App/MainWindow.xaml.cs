@@ -94,6 +94,8 @@ public partial class MainWindow : Window
     private readonly Dictionary<string, TextBox> _shortcutEditors = new(StringComparer.Ordinal);
     private TextBox? _shortcutSearchBox;
     private TextBlock? _shortcutSearchEmptyState;
+    private CommandRow? _editingInlineCommand;
+    private bool _inlinePreviousHotkeysPausedForSearch;
     private readonly DraftStack _draftStack = new();
     private readonly Dictionary<string, TextBlock> _shortcutStatusLabels = new(StringComparer.Ordinal);
     private GlobalHotkeyService? _hotkeys;
@@ -139,6 +141,7 @@ public partial class MainWindow : Window
     private bool _checkingRemoteTaskReminders;
     private DateTime _lastRemoteTaskReminderCheck = DateTime.MinValue;
     private readonly HashSet<string> _remoteTaskReminderNotifications = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CriticalTaskReminderWindow> _criticalTaskReminderWindows = new(StringComparer.Ordinal);
     private AndroidSettingsPanel? _androidSettingsPanel;
     private DesktopConnectionsPanel? _desktopConnectionsPanel;
     private readonly System.Windows.Threading.DispatcherTimer _todoReminderTimer = new() { Interval = TimeSpan.FromSeconds(15) };
@@ -656,6 +659,7 @@ public partial class MainWindow : Window
 
     private void HideToBackground()
     {
+        CancelInlineShortcutEdit();
         if (_hotkeysPausedForSettings || _hotkeysPausedForSearch)
         {
             _hotkeysPausedForSettings = false;
@@ -1738,17 +1742,141 @@ public partial class MainWindow : Window
     private void EditShortcutButton_Click(object sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: string id }) return;
-        ShowShortcutSettings();
         var command = _commands.FirstOrDefault(item => item.Id == id);
-        if (command is null || !_shortcutCards.TryGetValue(id, out var card) ||
-            !_shortcutEditors.TryGetValue(id, out var editor)) return;
-        _shortcutSearchBox!.Text = command.Name;
+        if (command is null || command.IsCustomShortcut) return;
+        if (ReferenceEquals(_editingInlineCommand, command))
+        {
+            CancelInlineShortcutEdit();
+            return;
+        }
+        CancelInlineShortcutEdit();
+        _editingInlineCommand = command;
+        _inlinePreviousHotkeysPausedForSearch = _hotkeysPausedForSearch;
+        _hotkeysPausedForSettings = true;
+        _hotkeysPausedForSearch = false;
+        _hotkeys?.UnregisterAll();
+        var shortcut = GetShortcut(id);
+        command.DraftShortcut = shortcut == "Sem atalho" ? string.Empty : shortcut;
+        command.DraftVoicePhrases = GetVoicePhrasesText(id);
+        command.IsEditing = true;
         Dispatcher.BeginInvoke(() =>
         {
-            card.BringIntoView();
-            editor.Focus();
-            editor.SelectAll();
+            CommandsList.ScrollIntoView(command);
+            if (CommandsList.ItemContainerGenerator.ContainerFromItem(command) is { } container &&
+                FindVisualChildByTag<TextBox>(container, id) is { } editor)
+            {
+                editor.Focus();
+                editor.SelectAll();
+            }
         }, System.Windows.Threading.DispatcherPriority.Loaded);
+    }
+
+    private static T? FindVisualChildByTag<T>(DependencyObject parent, string tag) where T : FrameworkElement
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(parent); index++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, index);
+            if (child is T match && match.Tag as string == tag) return match;
+            var nested = FindVisualChildByTag<T>(child, tag);
+            if (nested is not null) return nested;
+        }
+        return null;
+    }
+
+    private void InlineShortcutEditor_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (sender is not TextBox editor || editor.Tag is not string id || _editingInlineCommand?.Id != id) return;
+        e.Handled = true;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if ((key is Key.Back or Key.Delete) && Keyboard.Modifiers == ModifierKeys.None)
+        {
+            _editingInlineCommand.DraftShortcut = string.Empty;
+            return;
+        }
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
+            return;
+
+        var modifiers = ShortcutModifiers.None;
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) modifiers |= ShortcutModifiers.Control;
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Alt)) modifiers |= ShortcutModifiers.Alt;
+        if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) modifiers |= ShortcutModifiers.Shift;
+        if (IsKeyDown(VkLWin) || IsKeyDown(VkRWin)) modifiers |= ShortcutModifiers.Windows;
+        if (modifiers == ShortcutModifiers.None)
+        {
+            SetStatus("Inclua Ctrl, Alt, Shift ou Win na combinação.", false);
+            return;
+        }
+        _editingInlineCommand.DraftShortcut = new ShortcutBinding(modifiers, KeyInterop.VirtualKeyFromKey(key)).ToString();
+    }
+
+    private void SaveInlineShortcutEdit_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string id } || _editingInlineCommand is not { } command || command.Id != id) return;
+        var shortcut = command.DraftShortcut.Trim();
+        if (shortcut.Length > 0 && !ShortcutParser.TryParse(shortcut, out _, out var shortcutError))
+        {
+            SetStatus(shortcutError ?? "Atalho inválido.", false);
+            return;
+        }
+        if (shortcut.Length > 0 && HasShortcutConflict(shortcut, id))
+        {
+            SetStatus("Essa combinação de teclas já está associada a outro comando.", false);
+            return;
+        }
+
+        var phrases = ParseVoicePhrases(command.DraftVoicePhrases);
+        var existingPhrases = _settings.VoicePhrases.Where(pair => pair.Key != id).SelectMany(pair => pair.Value);
+        if (VoicePhrasePolicy.HasDuplicate(phrases) || VoicePhrasePolicy.ConflictsWith(phrases, existingPhrases))
+        {
+            SetStatus("Uma dessas frases do Jey já está associada a outro comando. Escolha frases exclusivas.", false);
+            return;
+        }
+
+        var hadShortcut = _settings.Shortcuts.TryGetValue(id, out var previousShortcut);
+        var hadPhrases = _settings.VoicePhrases.TryGetValue(id, out var previousPhrases);
+        _settings.Shortcuts[id] = shortcut;
+        if (phrases.Count == 0) _settings.VoicePhrases.Remove(id);
+        else _settings.VoicePhrases[id] = phrases;
+        try
+        {
+            _settingsStore.Save(_settings);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            if (hadShortcut) _settings.Shortcuts[id] = previousShortcut!;
+            else _settings.Shortcuts.Remove(id);
+            if (hadPhrases) _settings.VoicePhrases[id] = previousPhrases!;
+            else _settings.VoicePhrases.Remove(id);
+            SetStatus($"Não foi possível salvar o atalho: {exception.Message}", false);
+            return;
+        }
+
+        command.Shortcut = IsJeyAction(id) && string.IsNullOrWhiteSpace(shortcut) ? "Sem atalho" : shortcut;
+        command.VoicePhrasesDisplay = GetVoicePhrasesDisplay(id);
+        UpdateVoiceCommandPhrases();
+        SetStatus("Atalho e comandos Jey atualizados.", true);
+        FinishInlineShortcutEdit();
+    }
+
+    private void CancelInlineShortcutEdit_Click(object sender, RoutedEventArgs e) => CancelInlineShortcutEdit();
+
+    private void CancelInlineShortcutEdit()
+    {
+        if (_editingInlineCommand is null) return;
+        _editingInlineCommand.IsEditing = false;
+        _editingInlineCommand = null;
+        FinishInlineShortcutEdit();
+    }
+
+    private void FinishInlineShortcutEdit()
+    {
+        if (_editingInlineCommand is not null) _editingInlineCommand.IsEditing = false;
+        _editingInlineCommand = null;
+        _hotkeysPausedForSettings = false;
+        _hotkeysPausedForSearch = _inlinePreviousHotkeysPausedForSearch;
+        RegisterConfiguredShortcuts(resetRegistrations: true);
+        RefreshCommandStatuses();
+        RefreshShortcutStatuses();
     }
 
     private void RemoveCustomCommandButton_Click(object sender, RoutedEventArgs e)
@@ -3280,7 +3408,8 @@ public partial class MainWindow : Window
             {
                 var remoteTask = await CreateRemoteTodoTaskAsync(peer, new TodoTaskApiTaskInput(dialog.TaskTitle, dialog.Description,
                     dialog.ReminderIntervalMinutes, dialog.CategoryColor, dialog.Urls, string.Empty, dialog.Checklist,
-                    DateTimeOffset.Now, Tags: dialog.Tags), dialog.Attachments);
+                    DateTimeOffset.Now, Tags: dialog.Tags, ScheduledReminderAt: dialog.ScheduledReminderAt,
+                    IsCriticalReminder: dialog.IsCriticalReminder, ScheduledReminderSpecified: true), dialog.Attachments);
                 _todoTaskPanel?.RefreshRemoteTasksAsync();
                 _discoveryStatusForTaskTransfer(peer.Name, remoteTask.Title);
                 return true;
@@ -3295,6 +3424,8 @@ public partial class MainWindow : Window
             dialog.ReminderIntervalMinutes, dialog.CategoryColor, dialog.Urls, dialog.Attachments));
         task.Checklist = dialog.Checklist.ToList();
         task.Tags = dialog.Tags.ToList();
+        task.ScheduledReminderAt = dialog.ScheduledReminderAt;
+        task.IsCriticalReminder = dialog.IsCriticalReminder;
         var attachmentErrors = OrganizeTodoTaskAttachments(task, dialog.Attachments);
         _todoTasks.Add(task);
         SaveTodoTasks();
@@ -3620,15 +3751,18 @@ public partial class MainWindow : Window
                     if (target is null) return;
                     var imported = await ImportRemoteTodoTaskAsync(target, ToTodoTaskEntry(task) with { Title = dialog.TaskTitle,
                         Description = dialog.Description, ReminderIntervalMinutes = dialog.ReminderIntervalMinutes,
-                        CategoryColor = dialog.CategoryColor, Urls = dialog.Urls, Checklist = dialog.Checklist.ToList(), Tags = dialog.Tags.ToList() }, task.Attachments);
+                        CategoryColor = dialog.CategoryColor, Urls = dialog.Urls, Checklist = dialog.Checklist.ToList(), Tags = dialog.Tags.ToList(),
+                        ScheduledReminderAt = dialog.ScheduledReminderAt, IsCriticalReminder = dialog.IsCriticalReminder,
+                        ScheduledReminderSentAt = task.ScheduledReminderAt == dialog.ScheduledReminderAt ? task.ScheduledReminderSentAt : null }, task.Attachments);
                     await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore)).DeleteRemoteTaskAsync(owner, task.Id);
                 }
                 else
                 {
                     var input = new TodoTaskApiTaskInput(dialog.TaskTitle, dialog.Description, dialog.ReminderIntervalMinutes,
                         dialog.CategoryColor, dialog.Urls, task.Attachments, dialog.Checklist, task.CreatedAt, task.CompletedAt,
-                        task.LastReminderAt, task.PausedAt, task.PauseReason, task.PausedBy);
-                    input = input with { Tags = dialog.Tags };
+                        task.LastReminderAt, task.PausedAt, task.PauseReason, task.PausedBy, Tags: dialog.Tags,
+                        ScheduledReminderAt: dialog.ScheduledReminderAt, IsCriticalReminder: dialog.IsCriticalReminder,
+                        ScheduledReminderSpecified: true);
                     await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore)).UpdateTaskAsync(owner, input, task.Id);
                 }
                 _todoTaskPanel?.RefreshRemoteTasksAsync();
@@ -3655,8 +3789,12 @@ public partial class MainWindow : Window
                         ? dialog.ReminderIntervalMinutes is null ? null : DateTimeOffset.Now
                         : task.LastReminderAt,
                     Checklist = dialog.Checklist.ToList(),
-                    Tags = dialog.Tags.ToList()
+                    Tags = dialog.Tags.ToList(),
+                    ScheduledReminderAt = dialog.ScheduledReminderAt,
+                    IsCriticalReminder = dialog.IsCriticalReminder,
+                    ScheduledReminderSentAt = task.ScheduledReminderAt == dialog.ScheduledReminderAt ? task.ScheduledReminderSentAt : null
                 }, task.Attachments);
+                CloseCriticalTaskReminder(task.Id);
                 _todoTasks.Remove(task);
                 SaveTodoTasks();
                 RecordTodoTaskChange("movida", task, $"Tarefa movida para {peer.Name}: {TodoTaskDisplay.Reference(task)} {task.Title}");
@@ -3677,10 +3815,18 @@ public partial class MainWindow : Window
         var tagsChanged = !task.Tags.SequenceEqual(dialog.Tags, StringComparer.OrdinalIgnoreCase);
         var changed = task.Title != dialog.TaskTitle || task.Description != dialog.Description || task.Urls != dialog.Urls || task.Attachments != dialog.Attachments || checklistChanged || tagsChanged;
         var reminderChanged = task.ReminderIntervalMinutes != dialog.ReminderIntervalMinutes;
-        changed |= reminderChanged || task.CategoryColor != dialog.CategoryColor;
+        var scheduledReminderChanged = task.ScheduledReminderAt != dialog.ScheduledReminderAt;
+        changed |= reminderChanged || scheduledReminderChanged || task.IsCriticalReminder != dialog.IsCriticalReminder || task.CategoryColor != dialog.CategoryColor;
         task.Title = dialog.TaskTitle;
         task.Description = dialog.Description;
         task.ReminderIntervalMinutes = dialog.ReminderIntervalMinutes;
+        task.ScheduledReminderAt = dialog.ScheduledReminderAt;
+        task.IsCriticalReminder = dialog.IsCriticalReminder;
+        if (scheduledReminderChanged)
+        {
+            task.ScheduledReminderSentAt = null;
+            CloseCriticalTaskReminder(task.Id);
+        }
         task.CategoryColor = dialog.CategoryColor;
         task.Urls = dialog.Urls;
         task.Checklist = newChecklist;
@@ -3798,6 +3944,7 @@ public partial class MainWindow : Window
         if (task.PausedAt is not null) UnpauseTodoTask(task);
         task.CompletedAt = DateTimeOffset.Now;
         task.SolutionDescription = solutionDescription ?? string.Empty;
+        CloseCriticalTaskReminder(task.Id);
         ActivationSoundService.PlayTodoTaskCompleted(_settings.TodoTaskCompletedSound);
         SaveTodoTasks();
         RecordTodoTaskChange("concluída", task, $"Tarefa concluída: {TodoTaskDisplay.Reference(task)} {task.Title}" +
@@ -3825,6 +3972,7 @@ public partial class MainWindow : Window
         task.PausedAt = DateTimeOffset.Now;
         task.PauseReason = dialog.Reason;
         task.PausedBy = dialog.Responsible;
+        CloseCriticalTaskReminder(task.Id);
         SaveTodoTasks();
         var pauseDetails = string.Join(" - ", new[]
         {
@@ -3891,6 +4039,7 @@ public partial class MainWindow : Window
             return;
         }
         _todoTasks.Remove(task);
+        CloseCriticalTaskReminder(task.Id);
         SaveTodoTasks();
         RecordTodoTaskChange("excluída", task, $"Tarefa excluída: {TodoTaskDisplay.Reference(task)} {task.Title}");
         _todoTaskPanel?.Refresh();
@@ -3927,6 +4076,10 @@ public partial class MainWindow : Window
         if (before.CategoryColor != after.CategoryColor) changes.Add($"Prioridade alterada para {after.CategoryColor}");
         if (before.ReminderIntervalMinutes != after.ReminderIntervalMinutes)
             changes.Add(after.ReminderIntervalMinutes is { } interval ? $"Lembrete alterado para cada {interval} minutos" : "Lembrete desativado");
+        if (before.ScheduledReminderAt != after.ScheduledReminderAt)
+            changes.Add(after.ScheduledReminderAt is { } scheduled ? $"Lembrete agendado para {scheduled.LocalDateTime:g}" : "Lembrete agendado removido");
+        if (before.IsCriticalReminder != after.IsCriticalReminder)
+            changes.Add(after.IsCriticalReminder ? "Notificação máxima ativada" : "Notificação máxima desativada");
         changes.AddRange(DescribeLineChanges(before.Attachments, after.Attachments, "anexo", taskLabel));
         changes.AddRange(DescribeLineChanges(before.Urls, after.Urls, "URL", taskLabel));
 
@@ -3983,12 +4136,32 @@ public partial class MainWindow : Window
         if (!IsNotificationTimeAllowed(DateTime.Now)) return;
 
         var now = DateTimeOffset.Now;
+        var scheduledTasks = _todoTasks.Where(task => task.CompletedAt is null && task.PausedAt is null &&
+            task.ScheduledReminderAt is { } reminderAt && reminderAt <= now &&
+            (task.ScheduledReminderSentAt is null || task.ScheduledReminderSentAt < reminderAt)).ToList();
+        foreach (var task in scheduledTasks)
+        {
+            var message = $"{TodoTaskDisplay.Reference(task)} {task.Title}";
+            if (task.IsCriticalReminder)
+            {
+                var alertSound = _settings.TaskReminderSound == ActivationSoundService.None
+                    ? ActivationSoundService.Fanfare : _settings.TaskReminderSound;
+                ActivationSoundService.PlayTaskReminder(alertSound);
+                ShowCriticalTaskReminder(task);
+            }
+            else
+                Notify("Lembrete agendado", message, true, displayDuration: TimeSpan.FromSeconds(12),
+                    clickTarget: NotificationClickTarget.ForTodoTask(task.Id));
+            task.ScheduledReminderSentAt = now;
+            _todoTaskStore.MarkScheduledReminderSent(task.Id, now);
+        }
         var dueTasks = _todoTasks.Where(task => task.CompletedAt is null && task.PausedAt is null && task.ReminderIntervalMinutes is { } interval &&
             now - (task.LastReminderAt ?? task.CreatedAt) >= TimeSpan.FromMinutes(interval)).ToList();
         foreach (var task in dueTasks)
         {
             task.LastReminderAt = now;
             _todoTaskStore.MarkReminderSent(task.Id, now);
+            if (scheduledTasks.Contains(task)) continue;
             ActivationSoundService.PlayTaskReminder(_settings.TaskReminderSound);
             Notify("Lembrete de tarefa", $"{TodoTaskDisplay.Reference(task)} {task.Title}", true,
                 displayDuration: TimeSpan.FromSeconds(12), clickTarget: NotificationClickTarget.ForTodoTask(task.Id));
@@ -4026,13 +4199,30 @@ public partial class MainWindow : Window
     private static TodoTaskEntry ToTodoTaskEntry(TodoTask task)
         => new(task.Id, task.Title, task.Description, task.CreatedAt, task.CompletedAt, task.TaskNumber,
             task.ReminderIntervalMinutes, task.CategoryColor, task.LastReminderAt, task.Urls, task.Attachments,
-            task.PausedAt, task.PauseReason, task.PausedBy, task.Checklist, task.Tags, task.SolutionDescription);
+            task.PausedAt, task.PauseReason, task.PausedBy, task.Checklist, task.Tags, task.SolutionDescription,
+            task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt);
+
+    private void ShowCriticalTaskReminder(TodoTask task)
+    {
+        if (_criticalTaskReminderWindows.TryGetValue(task.Id, out var existing) && existing.IsVisible) return;
+        var window = new CriticalTaskReminderWindow(task, ShowTodoTaskPanel);
+        _criticalTaskReminderWindows[task.Id] = window;
+        window.Closed += (_, _) => _criticalTaskReminderWindows.Remove(task.Id);
+        window.Show();
+        window.Activate();
+    }
+
+    private void CloseCriticalTaskReminder(string taskId)
+    {
+        if (_criticalTaskReminderWindows.TryGetValue(taskId, out var window)) window.Close();
+    }
 
     private static TodoTask FromTodoTaskEntry(TodoTaskEntry task)
         => new() { Id = task.Id, Title = task.Title, Description = task.Description, CreatedAt = task.CreatedAt, CompletedAt = task.CompletedAt,
             TaskNumber = task.TaskNumber, ReminderIntervalMinutes = task.ReminderIntervalMinutes, CategoryColor = task.CategoryColor,
             LastReminderAt = task.LastReminderAt, Urls = task.Urls, Attachments = task.Attachments, PausedAt = task.PausedAt,
-            PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [], SolutionDescription = task.SolutionDescription };
+            PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [], SolutionDescription = task.SolutionDescription,
+            ScheduledReminderAt = task.ScheduledReminderAt, IsCriticalReminder = task.IsCriticalReminder, ScheduledReminderSentAt = task.ScheduledReminderSentAt };
 
     private async Task TransformClipboardAsync(VoiceCommandInvocation? voiceCommand = null)
     {
@@ -4474,6 +4664,7 @@ public partial class MainWindow : Window
 
     public void ShowShortcutSettings()
     {
+        CancelInlineShortcutEdit();
         _navigation.ShowShortcutSettings();
         BuildSettingsPanel();
         CommandsList.Visibility = Visibility.Collapsed;
@@ -7214,6 +7405,15 @@ public partial class MainWindow : Window
 
     private void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
+        if (_editingInlineCommand is { } editing && Keyboard.FocusedElement is TextBox { Tag: string focusedId } && focusedId == editing.Id)
+        {
+            if (e.Key == Key.Escape)
+            {
+                CancelInlineShortcutEdit();
+                e.Handled = true;
+            }
+            return;
+        }
         if (TryFindCommandForSearchShortcut(e))
         {
             e.Handled = true;
@@ -7820,6 +8020,9 @@ internal sealed class CommandRow(string id, string name, string description, str
     private Brush _statusBrush = new SolidColorBrush(Color.FromRgb(150, 155, 167));
     private bool _visible = true;
     private string _voicePhrasesDisplay = string.Empty;
+    private string _draftShortcut = string.Empty;
+    private string _draftVoicePhrases = string.Empty;
+    private bool _isEditing;
     private bool _isCustomShortcut;
     private string? _iconDataUrl;
     private string _iconGlyph = "◇";
@@ -7841,6 +8044,9 @@ internal sealed class CommandRow(string id, string name, string description, str
     public bool HasIcon => _iconImage is not null;
     public string IconGlyph { get => _iconGlyph; set { _iconGlyph = value; Changed(nameof(IconGlyph)); } }
     public string Shortcut { get => _shortcut; set { _shortcut = value; Changed(nameof(Shortcut)); } }
+    public string DraftShortcut { get => _draftShortcut; set { _draftShortcut = value; Changed(nameof(DraftShortcut)); } }
+    public string DraftVoicePhrases { get => _draftVoicePhrases; set { _draftVoicePhrases = value; Changed(nameof(DraftVoicePhrases)); } }
+    public bool IsEditing { get => _isEditing; set { _isEditing = value; Changed(nameof(IsEditing)); } }
     public string Status { get => _status; set { _status = value; Changed(nameof(Status)); } }
     public Brush StatusBrush { get => _statusBrush; set { _statusBrush = value; Changed(nameof(StatusBrush)); } }
     public bool Visible { get => _visible; set { _visible = value; Changed(nameof(Visible)); } }

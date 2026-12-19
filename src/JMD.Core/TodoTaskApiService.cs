@@ -15,7 +15,11 @@ public sealed record TodoTaskApiTaskInput(
     string PauseReason = "",
     string PausedBy = "",
     IReadOnlyList<string>? Tags = null,
-    string? SolutionDescription = null);
+    string? SolutionDescription = null,
+    DateTimeOffset? ScheduledReminderAt = null,
+    bool IsCriticalReminder = false,
+    DateTimeOffset? ScheduledReminderSentAt = null,
+    bool ScheduledReminderSpecified = false);
 
 public sealed record TodoTaskApiChecklistCompletion(bool IsCompleted, string? SolutionDescription = null);
 public sealed record TodoTaskApiTaskCompletion(string? SolutionDescription = null);
@@ -68,7 +72,10 @@ public sealed class TodoTaskApiService
                 PauseReason = input.PauseReason,
                 PausedBy = input.PausedBy,
                 Tags = NormalizeTags(input.Tags),
-                SolutionDescription = input.SolutionDescription ?? string.Empty
+                SolutionDescription = input.SolutionDescription ?? string.Empty,
+                ScheduledReminderAt = input.ScheduledReminderAt,
+                IsCriticalReminder = input.IsCriticalReminder,
+                ScheduledReminderSentAt = input.ScheduledReminderSentAt
             };
             _tasks.SaveAll(_tasks.GetAll().Select(existing => existing.Id == task.Id ? task : existing));
             Record("criada", task, string.Empty, TaskSummary("Tarefa criada", task), source, deviceName);
@@ -105,7 +112,10 @@ public sealed class TodoTaskApiService
                 PauseReason = input.PauseReason,
                 PausedBy = input.PausedBy,
                 Checklist = input.Checklist?.ToList() ?? [], Tags = NormalizeTags(input.Tags),
-                SolutionDescription = input.SolutionDescription ?? string.Empty
+                SolutionDescription = input.SolutionDescription ?? string.Empty,
+                ScheduledReminderAt = input.ScheduledReminderAt,
+                IsCriticalReminder = input.IsCriticalReminder,
+                ScheduledReminderSentAt = input.ScheduledReminderSentAt
             };
             tasks.Add(imported);
             _tasks.SaveAll(tasks.Where(task => task.Id != allocated.Id));
@@ -130,6 +140,10 @@ public sealed class TodoTaskApiService
                 ReminderIntervalMinutes = input.ReminderIntervalMinutes,
                 LastReminderAt = input.ReminderIntervalMinutes is null ? null
                     : previous.ReminderIntervalMinutes != input.ReminderIntervalMinutes ? _now() : previous.LastReminderAt,
+                ScheduledReminderAt = input.ScheduledReminderSpecified ? input.ScheduledReminderAt : previous.ScheduledReminderAt,
+                IsCriticalReminder = input.ScheduledReminderSpecified ? input.IsCriticalReminder : previous.IsCriticalReminder,
+                ScheduledReminderSentAt = !input.ScheduledReminderSpecified || previous.ScheduledReminderAt == input.ScheduledReminderAt
+                    ? previous.ScheduledReminderSentAt : null,
                 CategoryColor = input.CategoryColor, Urls = input.Urls, Attachments = input.Attachments,
                 Checklist = input.Checklist?.ToList() ?? [], Tags = input.Tags is null ? previous.Tags : NormalizeTags(input.Tags),
                 SolutionDescription = input.SolutionDescription ?? previous.SolutionDescription
@@ -323,6 +337,7 @@ public sealed class TodoTaskApiService
     private static bool EditableFieldsEqual(TodoTaskEntry left, TodoTaskEntry right)
         => left.Title == right.Title && left.Description == right.Description &&
            left.ReminderIntervalMinutes == right.ReminderIntervalMinutes && left.CategoryColor == right.CategoryColor &&
+           left.ScheduledReminderAt == right.ScheduledReminderAt && left.IsCriticalReminder == right.IsCriticalReminder &&
            left.Urls == right.Urls && left.Attachments == right.Attachments &&
            (left.Tags ?? []).SequenceEqual(right.Tags ?? [], StringComparer.OrdinalIgnoreCase) &&
            (left.Checklist ?? []).SequenceEqual(right.Checklist ?? []);
@@ -335,6 +350,10 @@ public sealed class TodoTaskApiService
         if (before.CategoryColor != after.CategoryColor) changes.Add($"Prioridade alterada para {after.CategoryColor}");
         if (before.ReminderIntervalMinutes != after.ReminderIntervalMinutes)
             changes.Add(after.ReminderIntervalMinutes is { } interval ? $"Lembrete alterado para cada {interval} minutos" : "Lembrete desativado");
+        if (before.ScheduledReminderAt != after.ScheduledReminderAt)
+            changes.Add(after.ScheduledReminderAt is { } scheduled ? $"Lembrete agendado para {scheduled.LocalDateTime:g}" : "Lembrete agendado removido");
+        if (before.IsCriticalReminder != after.IsCriticalReminder)
+            changes.Add(after.IsCriticalReminder ? "Lembrete máximo ativado" : "Lembrete máximo desativado");
         changes.AddRange(DescribeLineChanges(before.Attachments, after.Attachments, "anexo"));
         changes.AddRange(DescribeLineChanges(before.Urls, after.Urls, "URL"));
 
@@ -372,6 +391,8 @@ public sealed class TodoTaskApiService
             throw new ArgumentException("Informe uma prioridade válida.", nameof(input));
         if (input.ReminderIntervalMinutes is <= 0 or > 10080)
             throw new ArgumentException("O intervalo do lembrete deve estar entre 1 e 10080 minutos.", nameof(input));
+        if (input.IsCriticalReminder && input.ScheduledReminderAt is null)
+            throw new ArgumentException("A notificação máxima exige data e horário agendados.", nameof(input));
         var tags = input.Tags ?? [];
         if (tags.Count > 20 || tags.Any(tag => string.IsNullOrWhiteSpace(tag) || tag.Trim().Length > 40))
             throw new ArgumentException("Informe até 20 tags com no máximo 40 caracteres cada.", nameof(input));

@@ -66,7 +66,10 @@ public sealed record TodoTaskEntry(
     string PausedBy = "",
     List<TodoTaskChecklistEntry>? Checklist = null,
     List<string>? Tags = null,
-    string SolutionDescription = "");
+    string SolutionDescription = "",
+    DateTimeOffset? ScheduledReminderAt = null,
+    bool IsCriticalReminder = false,
+    DateTimeOffset? ScheduledReminderSentAt = null);
 
 public sealed class TodoTaskStore
 {
@@ -98,7 +101,10 @@ public sealed class TodoTaskStore
                 PausedBy TEXT NOT NULL DEFAULT '',
                 ChecklistJson TEXT NOT NULL DEFAULT '',
                 TagsJson TEXT NOT NULL DEFAULT '[]',
-                SolutionDescription TEXT NOT NULL DEFAULT ''
+                SolutionDescription TEXT NOT NULL DEFAULT '',
+                ScheduledReminderAtUtc TEXT NULL,
+                IsCriticalReminder INTEGER NOT NULL DEFAULT 0,
+                ScheduledReminderSentAtUtc TEXT NULL
             );
             CREATE INDEX IF NOT EXISTS IX_TodoTasks_Status_CreatedAtUtc
                 ON TodoTasks (CompletedAtUtc, CreatedAtUtc, Id);
@@ -123,6 +129,9 @@ public sealed class TodoTaskStore
         EnsureColumn(connection, "ChecklistJson", "TEXT NOT NULL DEFAULT ''");
         EnsureColumn(connection, "TagsJson", "TEXT NOT NULL DEFAULT '[]'");
         EnsureColumn(connection, "SolutionDescription", "TEXT NOT NULL DEFAULT ''");
+        EnsureColumn(connection, "ScheduledReminderAtUtc", "TEXT NULL");
+        EnsureColumn(connection, "IsCriticalReminder", "INTEGER NOT NULL DEFAULT 0");
+        EnsureColumn(connection, "ScheduledReminderSentAtUtc", "TEXT NULL");
         MigrateTaskNumbers(connection);
     }
 
@@ -131,7 +140,7 @@ public sealed class TodoTaskStore
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, Title, Description, CreatedAtUtc, CompletedAtUtc, TaskNumber, ReminderIntervalMinutes, CategoryColor, LastReminderAtUtc, Urls, Attachments, PausedAtUtc, PauseReason, PausedBy, ChecklistJson, TagsJson, SolutionDescription
+            SELECT Id, Title, Description, CreatedAtUtc, CompletedAtUtc, TaskNumber, ReminderIntervalMinutes, CategoryColor, LastReminderAtUtc, Urls, Attachments, PausedAtUtc, PauseReason, PausedBy, ChecklistJson, TagsJson, SolutionDescription, ScheduledReminderAtUtc, IsCriticalReminder, ScheduledReminderSentAtUtc
             FROM TodoTasks
             ORDER BY CreatedAtUtc, Id;
             """;
@@ -150,7 +159,10 @@ public sealed class TodoTaskStore
                 reader.GetString(12), reader.GetString(13),
                 string.IsNullOrWhiteSpace(reader.GetString(14)) || reader.GetString(14) == "[]" ? null : System.Text.Json.JsonSerializer.Deserialize<List<TodoTaskChecklistEntry>>(reader.GetString(14)),
                 string.IsNullOrWhiteSpace(reader.GetString(15)) || reader.GetString(15) == "[]" ? null : System.Text.Json.JsonSerializer.Deserialize<List<string>>(reader.GetString(15)),
-                reader.GetString(16)));
+                reader.GetString(16),
+                reader.IsDBNull(17) ? null : DateTimeOffset.Parse(reader.GetString(17), System.Globalization.CultureInfo.InvariantCulture),
+                reader.GetInt32(18) != 0,
+                reader.IsDBNull(19) ? null : DateTimeOffset.Parse(reader.GetString(19), System.Globalization.CultureInfo.InvariantCulture)));
         }
         return tasks;
     }
@@ -193,8 +205,8 @@ public sealed class TodoTaskStore
             using var insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                INSERT INTO TodoTasks (Id, Title, Description, CreatedAtUtc, CompletedAtUtc, CreatedLocalDate, TaskNumber, ReminderIntervalMinutes, CategoryColor, LastReminderAtUtc, Urls, Attachments, PausedAtUtc, PauseReason, PausedBy, ChecklistJson, TagsJson, SolutionDescription)
-                VALUES ($id, $title, $description, $createdAt, $completedAt, $localDate, $taskNumber, $reminderInterval, $categoryColor, $lastReminderAt, $urls, $attachments, $pausedAt, $pauseReason, $pausedBy, $checklist, $tags, $solutionDescription);
+                INSERT INTO TodoTasks (Id, Title, Description, CreatedAtUtc, CompletedAtUtc, CreatedLocalDate, TaskNumber, ReminderIntervalMinutes, CategoryColor, LastReminderAtUtc, Urls, Attachments, PausedAtUtc, PauseReason, PausedBy, ChecklistJson, TagsJson, SolutionDescription, ScheduledReminderAtUtc, IsCriticalReminder, ScheduledReminderSentAtUtc)
+                VALUES ($id, $title, $description, $createdAt, $completedAt, $localDate, $taskNumber, $reminderInterval, $categoryColor, $lastReminderAt, $urls, $attachments, $pausedAt, $pauseReason, $pausedBy, $checklist, $tags, $solutionDescription, $scheduledReminderAt, $criticalReminder, $scheduledReminderSentAt);
                 """;
             insert.Parameters.AddWithValue("$id", task.Id);
             insert.Parameters.AddWithValue("$title", task.Title);
@@ -214,6 +226,9 @@ public sealed class TodoTaskStore
             insert.Parameters.AddWithValue("$checklist", System.Text.Json.JsonSerializer.Serialize(task.Checklist ?? []));
             insert.Parameters.AddWithValue("$tags", System.Text.Json.JsonSerializer.Serialize(task.Tags ?? []));
             insert.Parameters.AddWithValue("$solutionDescription", task.SolutionDescription ?? string.Empty);
+            insert.Parameters.AddWithValue("$scheduledReminderAt", (object?)task.ScheduledReminderAt?.ToUniversalTime().ToString("O") ?? DBNull.Value);
+            insert.Parameters.AddWithValue("$criticalReminder", task.IsCriticalReminder ? 1 : 0);
+            insert.Parameters.AddWithValue("$scheduledReminderSentAt", (object?)task.ScheduledReminderSentAt?.ToUniversalTime().ToString("O") ?? DBNull.Value);
             insert.ExecuteNonQuery();
             UpdateSequence(connection, transaction, localDate, taskNumber);
         }
@@ -307,6 +322,16 @@ public sealed class TodoTaskStore
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = "UPDATE TodoTasks SET LastReminderAtUtc = $sentAt WHERE Id = $id AND CompletedAtUtc IS NULL AND PausedAtUtc IS NULL;";
+        command.Parameters.AddWithValue("$id", taskId);
+        command.Parameters.AddWithValue("$sentAt", sentAt.ToUniversalTime().ToString("O"));
+        command.ExecuteNonQuery();
+    }
+
+    public void MarkScheduledReminderSent(string taskId, DateTimeOffset sentAt)
+    {
+        using var connection = OpenConnection();
+        using var command = connection.CreateCommand();
+        command.CommandText = "UPDATE TodoTasks SET ScheduledReminderSentAtUtc = $sentAt WHERE Id = $id AND CompletedAtUtc IS NULL AND PausedAtUtc IS NULL;";
         command.Parameters.AddWithValue("$id", taskId);
         command.Parameters.AddWithValue("$sentAt", sentAt.ToUniversalTime().ToString("O"));
         command.ExecuteNonQuery();

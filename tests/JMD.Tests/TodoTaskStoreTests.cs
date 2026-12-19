@@ -15,8 +15,11 @@ public sealed class TodoTaskStoreTests : IDisposable
         var created = new DateTimeOffset(2026, 10, 21, 11, 30, 0, TimeSpan.FromHours(-3));
         var completed = created.AddHours(2);
         var lastReminder = completed.AddMinutes(-15);
+        var scheduledReminder = completed.AddDays(1);
+        var scheduledReminderSent = scheduledReminder.AddMinutes(2);
         var task = new TodoTaskEntry("task-1", "Revisar PR", "Verificar os comentários", created, completed, 4, 30, "Laranja", lastReminder,
-            SolutionDescription: "Ajustei o tratamento dos comentários.");
+            SolutionDescription: "Ajustei o tratamento dos comentários.", ScheduledReminderAt: scheduledReminder,
+            IsCriticalReminder: true, ScheduledReminderSentAt: scheduledReminderSent);
         var store = new TodoTaskStore(DatabasePath);
 
         store.SaveAll([task]);
@@ -37,6 +40,16 @@ public sealed class TodoTaskStoreTests : IDisposable
         Assert.Equal(20, loaded.ReminderIntervalMinutes);
         Assert.Equal("Vermelho", loaded.CategoryColor);
         Assert.Equal(sentAt, loaded.LastReminderAt);
+
+        var scheduledAt = sentAt.AddDays(1);
+        var scheduledTask = store.GetAll().Single();
+        store.SaveAll([scheduledTask with { ScheduledReminderAt = scheduledAt, IsCriticalReminder = true }]);
+        store.MarkScheduledReminderSent(scheduledTask.Id, scheduledAt.AddSeconds(5));
+
+        var reloaded = Assert.Single(new TodoTaskStore(DatabasePath).GetAll());
+        Assert.Equal(scheduledAt, reloaded.ScheduledReminderAt);
+        Assert.True(reloaded.IsCriticalReminder);
+        Assert.Equal(scheduledAt.AddSeconds(5), reloaded.ScheduledReminderSentAt);
     }
 
     [Fact]

@@ -32,6 +32,9 @@ internal sealed class TodoTask
     public DateTimeOffset? CompletedAt { get; set; }
     public int TaskNumber { get; set; }
     public int? ReminderIntervalMinutes { get; set; }
+    public DateTimeOffset? ScheduledReminderAt { get; set; }
+    public bool IsCriticalReminder { get; set; }
+    public DateTimeOffset? ScheduledReminderSentAt { get; set; }
     public string CategoryColor { get; set; } = "Verde";
     public DateTimeOffset? LastReminderAt { get; set; }
     public string Urls { get; set; } = "";
@@ -482,9 +485,19 @@ internal static class TodoTaskDisplay
     }
 
     public static string ReminderLabel(TodoTask task)
-        => task.ReminderIntervalMinutes is { } interval
-            ? task.PausedAt is null ? $"Lembrete a cada {interval} min" : $"Lembrete suspenso · a cada {interval} min"
-            : "";
+    {
+        var labels = new List<string>();
+        if (task.ReminderIntervalMinutes is { } interval)
+            labels.Add(task.PausedAt is null ? $"A cada {interval} min" : $"Intervalo suspenso · a cada {interval} min");
+        if (task.ScheduledReminderAt is { } scheduled)
+        {
+            var label = task.PausedAt is not null ? "Suspenso"
+                : task.ScheduledReminderSentAt is { } sent && sent >= scheduled ? "Avisado"
+                : task.IsCriticalReminder ? "⚠ Lembrete máximo" : "Agendado";
+            labels.Add($"{label} em {scheduled.ToLocalTime():dd/MM HH:mm}");
+        }
+        return string.Join(" · ", labels);
+    }
 }
 
 internal sealed class TodoTaskEditWindow : Window
@@ -494,6 +507,9 @@ internal sealed class TodoTaskEditWindow : Window
     private readonly TextBox _title = new();
     private readonly TextBox _description = new();
     private readonly TextBox _reminderInterval = new();
+    private readonly DatePicker _reminderDate = new();
+    private readonly TextBox _reminderTime = new();
+    private readonly System.Windows.Controls.CheckBox _criticalReminder = new();
     private readonly TextBox _urls = new();
     private readonly TextBox _attachments = new();
     private readonly WrapPanel _tagOptions = new();
@@ -510,6 +526,18 @@ internal sealed class TodoTaskEditWindow : Window
     public string TaskTitle => _title.Text.Trim();
     public string Description => _description.Text.Trim();
     public int? ReminderIntervalMinutes => int.TryParse(_reminderInterval.Text.Trim(), out var interval) ? interval : null;
+    public DateTimeOffset? ScheduledReminderAt
+    {
+        get
+        {
+            if (_reminderDate.SelectedDate is not { } date ||
+                !TimeSpan.TryParseExact(_reminderTime.Text.Trim(), ["h\\:mm", "hh\\:mm"], System.Globalization.CultureInfo.InvariantCulture, out var time) ||
+                time < TimeSpan.Zero || time >= TimeSpan.FromDays(1)) return null;
+            return new DateTimeOffset(DateTime.SpecifyKind(date.Date.Add(time), DateTimeKind.Local));
+        }
+    }
+    public bool IsCriticalReminder => _criticalReminder.IsChecked == true;
+    private bool HasInvalidReminderTime => _reminderDate.SelectedDate is not null && ScheduledReminderAt is null;
     public string CategoryColor => _categoryColor;
     public string Urls => _urls.Text.Trim();
     public string Attachments => _attachments.Text.Trim();
@@ -631,7 +659,15 @@ internal sealed class TodoTaskEditWindow : Window
             categories.Children.Add(choice);
         }
         panel.Children.Add(categories);
-        panel.Children.Add(Label("Lembrete a cada X minutos (deixe vazio para desativar)"));
+        var reminderHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 2) };
+        var reminderLabel = Label("Lembrete por intervalo (opcional)");
+        reminderHeader.Children.Add(reminderLabel);
+        var scheduleButton = CreateButton("\uE823");
+        scheduleButton.FontFamily = new FontFamily("Segoe MDL2 Assets");
+        scheduleButton.Width = 30; scheduleButton.Height = 28; scheduleButton.Padding = new Thickness(0);
+        scheduleButton.ToolTip = "Agendar lembrete por data e horário";
+        System.Windows.Automation.AutomationProperties.SetName(scheduleButton, "Agendar lembrete");
+        panel.Children.Add(reminderHeader);
         StyleBox(_reminderInterval);
         _reminderInterval.Text = task?.ReminderIntervalMinutes?.ToString(System.Globalization.CultureInfo.CurrentCulture) ?? "";
         _reminderInterval.Margin = new Thickness(0, 4, 0, 8);
@@ -642,7 +678,41 @@ internal sealed class TodoTaskEditWindow : Window
             if (e.DataObject.GetDataPresent(System.Windows.DataFormats.Text) && e.DataObject.GetData(System.Windows.DataFormats.Text) is string value && value.All(char.IsDigit)) return;
             e.CancelCommand();
         });
-        panel.Children.Add(_reminderInterval);
+        var intervalRow = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+        _reminderInterval.Margin = new Thickness(0, 4, 0, 0);
+        DockPanel.SetDock(scheduleButton, Dock.Right); intervalRow.Children.Add(scheduleButton);
+        intervalRow.Children.Add(_reminderInterval);
+        panel.Children.Add(intervalRow);
+
+        _reminderDate.SelectedDate = task?.ScheduledReminderAt?.ToLocalTime().Date;
+        _criticalReminder.Content = "Notificação máxima: som e popup até dispensar";
+        _criticalReminder.IsChecked = task?.IsCriticalReminder == true;
+        _criticalReminder.Foreground = new SolidColorBrush(Color.FromRgb(255, 190, 120));
+        _criticalReminder.Margin = new Thickness(0, 8, 0, 0);
+        _criticalReminder.Style = (Style)System.Windows.Application.Current.FindResource("CompactToggleCheckBoxStyle");
+        var scheduleContent = new StackPanel { Margin = new Thickness(12) };
+        scheduleContent.Children.Add(new TextBlock { Text = "Data do lembrete", Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold });
+        _reminderDate.Margin = new Thickness(0, 5, 0, 0);
+        scheduleContent.Children.Add(_reminderDate);
+        scheduleContent.Children.Add(new TextBlock { Text = "Horário", Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) });
+        StyleBox(_reminderTime); _reminderTime.Text = task?.ScheduledReminderAt?.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) ?? "09:00";
+        _reminderTime.Margin = new Thickness(0, 4, 0, 0); _reminderTime.ToolTip = "Use o formato 24 horas, por exemplo 14:30.";
+        scheduleContent.Children.Add(_reminderTime);
+        scheduleContent.Children.Add(_criticalReminder);
+        var scheduleActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+        var clearSchedule = CreateButton("Limpar");
+        clearSchedule.Click += (_, _) => { _reminderDate.SelectedDate = null; _criticalReminder.IsChecked = false; };
+        var applySchedule = CreateButton("Concluir");
+        scheduleActions.Children.Add(clearSchedule); scheduleActions.Children.Add(applySchedule);
+        scheduleContent.Children.Add(scheduleActions);
+        var schedulePopup = new System.Windows.Controls.Primitives.Popup
+        {
+            PlacementTarget = scheduleButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+            StaysOpen = false, AllowsTransparency = true,
+            Child = new Border { Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), BorderBrush = new SolidColorBrush(Color.FromRgb(72, 77, 89)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = scheduleContent }
+        };
+        scheduleButton.Click += (_, _) => schedulePopup.IsOpen = true;
+        applySchedule.Click += (_, _) => schedulePopup.IsOpen = false;
         _validation.Foreground = new SolidColorBrush(Color.FromRgb(255, 145, 135));
         _validation.FontSize = 11;
         _validation.Margin = new Thickness(0, 0, 0, 8);
@@ -660,6 +730,19 @@ internal sealed class TodoTaskEditWindow : Window
             {
                 _validation.Text = "Informe um intervalo entre 1 e 10080 minutos.";
                 _reminderInterval.Focus();
+                return;
+            }
+            if (HasInvalidReminderTime)
+            {
+                _validation.Text = "Informe um horário válido no formato 24 horas, como 14:30.";
+                _reminderTime.Focus();
+                schedulePopup.IsOpen = true;
+                return;
+            }
+            if (IsCriticalReminder && ScheduledReminderAt is null)
+            {
+                _validation.Text = "Defina data e horário para ativar a notificação máxima.";
+                schedulePopup.IsOpen = true;
                 return;
             }
             var checklist = Checklist;
@@ -1146,6 +1229,36 @@ internal sealed class TodoTaskEditWindow : Window
 }
 
 internal sealed record TodoTaskPickerOption(TodoTask Task, DateTimeOffset ModifiedAt);
+
+internal sealed class CriticalTaskReminderWindow : Window
+{
+    public CriticalTaskReminderWindow(TodoTask task, Action openTasks)
+    {
+        Title = "Lembrete máximo de tarefa";
+        Width = 430; SizeToContent = SizeToContent.Height;
+        WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
+        ShowInTaskbar = true; Topmost = true; ShowActivated = true;
+        Background = new SolidColorBrush(Color.FromRgb(28, 23, 24));
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        var panel = new StackPanel { Margin = new Thickness(22) };
+        var header = new TextBlock { Text = "⚠  LEMBRETE CRÍTICO", Foreground = new SolidColorBrush(Color.FromRgb(255, 140, 90)), FontSize = 14, FontWeight = FontWeights.Bold };
+        panel.Children.Add(header);
+        WindowDragBehavior.Attach(this, header);
+        panel.Children.Add(new TextBlock { Text = "Não deixe esta tarefa passar", Foreground = Brushes.White, FontSize = 19, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12, 0, 8) });
+        panel.Children.Add(new TextBlock { Text = $"{TodoTaskDisplay.Reference(task)} {task.Title}", Foreground = new SolidColorBrush(Color.FromRgb(220, 223, 230)), FontSize = 14, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+        if (task.ScheduledReminderAt is { } scheduled)
+            panel.Children.Add(new TextBlock { Text = $"Agendada para {scheduled.ToLocalTime():dd/MM/yyyy 'às' HH:mm}", Foreground = new SolidColorBrush(Color.FromRgb(255, 170, 130)), FontSize = 12, Margin = new Thickness(0, 0, 0, 12) });
+        if (!string.IsNullOrWhiteSpace(task.Description))
+            panel.Children.Add(new TextBlock { Text = task.Description, Foreground = new SolidColorBrush(Color.FromRgb(170, 175, 186)), FontSize = 12, TextWrapping = TextWrapping.Wrap, MaxHeight = 100, Margin = new Thickness(0, 0, 0, 14) });
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+        var open = new Button { Content = "Abrir tarefas", Padding = new Thickness(12, 8, 12, 8), Margin = new Thickness(0, 0, 8, 0), Background = new SolidColorBrush(Color.FromRgb(255, 140, 90)), Foreground = Brushes.Black, BorderThickness = new Thickness(0), FontWeight = FontWeights.SemiBold };
+        open.Click += (_, _) => { openTasks(); Close(); };
+        var dismiss = new Button { Content = "Dispensar", Padding = new Thickness(12, 8, 12, 8), Background = new SolidColorBrush(Color.FromRgb(55, 55, 62)), Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+        dismiss.Click += (_, _) => Close();
+        actions.Children.Add(open); actions.Children.Add(dismiss); panel.Children.Add(actions);
+        Content = new Border { BorderBrush = new SolidColorBrush(Color.FromRgb(230, 90, 74)), BorderThickness = new Thickness(2), CornerRadius = new CornerRadius(12), Background = Background, Child = panel };
+    }
+}
 
 internal sealed class TodoTaskPickerWindow : Window
 {
@@ -1775,7 +1888,8 @@ internal sealed class TodoTaskPanelWindow : Window
             }
             if (task.PausedAt is not null && (!string.IsNullOrWhiteSpace(task.PausedBy) || !string.IsNullOrWhiteSpace(task.PauseReason)))
                 body.Children.Add(new TextBlock { Text = string.Join(" · ", new[] { string.IsNullOrWhiteSpace(task.PausedBy) ? null : $"Responsável: {task.PausedBy}", string.IsNullOrWhiteSpace(task.PauseReason) ? null : $"Motivo: {task.PauseReason}" }.Where(value => value is not null)), Foreground = new SolidColorBrush(Color.FromRgb(255, 204, 0)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
-            if (task.ReminderIntervalMinutes is not null) body.Children.Add(new TextBlock { Text = TodoTaskDisplay.ReminderLabel(task), Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 10, Margin = new Thickness(0, 3, 0, 0) });
+            if (task.ReminderIntervalMinutes is not null || task.ScheduledReminderAt is not null)
+                body.Children.Add(new TextBlock { Text = TodoTaskDisplay.ReminderLabel(task), Foreground = task.IsCriticalReminder ? new SolidColorBrush(Color.FromRgb(255, 190, 120)) : new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 10, Margin = new Thickness(0, 3, 0, 0) });
             var resourceLinks = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
             foreach (var url in task.Urls.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
@@ -2007,7 +2121,8 @@ internal sealed class TodoTaskPanelWindow : Window
     private static TodoTask FromRemoteEntry(TodoTaskEntry task)
         => new() { Id = task.Id, Title = task.Title, Description = task.Description, CreatedAt = task.CreatedAt, CompletedAt = task.CompletedAt,
             TaskNumber = task.TaskNumber, ReminderIntervalMinutes = task.ReminderIntervalMinutes, CategoryColor = task.CategoryColor,
-            LastReminderAt = task.LastReminderAt, Urls = task.Urls, Attachments = task.Attachments, PausedAt = task.PausedAt,
+            LastReminderAt = task.LastReminderAt, ScheduledReminderAt = task.ScheduledReminderAt, IsCriticalReminder = task.IsCriticalReminder,
+            ScheduledReminderSentAt = task.ScheduledReminderSentAt, Urls = task.Urls, Attachments = task.Attachments, PausedAt = task.PausedAt,
             PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [], SolutionDescription = task.SolutionDescription };
 
     private sealed record RemoteTodoTask(TodoTask Task, string ComputerName, bool IsRemote, string PeerId);
@@ -2262,7 +2377,8 @@ internal sealed class TodoTaskPanelWindow : Window
     private List<TodoTaskEntry> CaptureTaskSnapshot()
         => _tasks.Select(task => new TodoTaskEntry(task.Id, task.Title, task.Description, task.CreatedAt, task.CompletedAt,
             task.TaskNumber, task.ReminderIntervalMinutes, task.CategoryColor, task.LastReminderAt, task.Urls, task.Attachments,
-            task.PausedAt, task.PauseReason, task.PausedBy, [.. task.Checklist], [.. task.Tags], task.SolutionDescription)).ToList();
+            task.PausedAt, task.PauseReason, task.PausedBy, [.. task.Checklist], [.. task.Tags], task.SolutionDescription,
+            task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt)).ToList();
 
     private static bool TaskSnapshotsEqual(IReadOnlyList<TodoTaskEntry> left, IReadOnlyList<TodoTaskEntry> right)
         => left.Count == right.Count && left.Zip(right).All(pair =>
