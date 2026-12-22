@@ -46,6 +46,11 @@ internal sealed class TodoTask
     public string SolutionDescription { get; set; } = "";
     public List<TodoTaskChecklistEntry> Checklist { get; set; } = [];
     public List<string> Tags { get; set; } = [];
+    public bool IsRecurring { get; set; }
+    public int RecurrenceInterval { get; set; } = 1;
+    public string RecurrenceUnit { get; set; } = "day";
+    public List<DayOfWeek> RecurrenceWeekdays { get; set; } = [];
+    public DateTimeOffset? RecurrenceEndDate { get; set; }
 }
 
 internal static class TodoTaskTagPalette
@@ -524,6 +529,12 @@ internal sealed class TodoTaskEditWindow : Window
     private readonly StackPanel _checklistPanel = new();
     private readonly ComboBox? _destinationPicker;
     private readonly List<(TextBox Title, TextBox Weight, bool Completed)> _checklistRows = [];
+    private readonly Button _recurrenceButton = new();
+    private readonly StackPanel _recurrenceOptions = new();
+    private readonly TextBox _recurrenceInterval = new();
+    private readonly ComboBox _recurrenceUnit = new();
+    private readonly DatePicker _recurrenceEndDate = new();
+    private readonly List<System.Windows.Controls.CheckBox> _recurrenceWeekdays = [];
     private readonly Dictionary<string, Button> _categoryButtons = new(StringComparer.Ordinal);
     private readonly List<UIElement> _tabOrderTail = [];
     private string _categoryColor = "Verde";
@@ -541,6 +552,11 @@ internal sealed class TodoTaskEditWindow : Window
         }
     }
     public bool IsCriticalReminder => _criticalReminder.IsChecked == true;
+    public bool IsRecurring => _recurrenceButton.Tag as bool? == true;
+    public int RecurrenceInterval => int.TryParse(_recurrenceInterval.Text, out var interval) ? interval : 1;
+    public string RecurrenceUnit => (_recurrenceUnit.SelectedItem as ComboBoxItem)?.Tag as string ?? "day";
+    public IReadOnlyList<DayOfWeek> RecurrenceWeekdays => _recurrenceWeekdays.Where(check => check.IsChecked == true).Select(check => (DayOfWeek)check.Tag!).ToArray();
+    public DateTimeOffset? RecurrenceEndDate => _recurrenceEndDate.SelectedDate is { } date ? new DateTimeOffset(DateTime.SpecifyKind(date.Date, DateTimeKind.Local)) : null;
     public IReadOnlyList<string> LinkedTaskIds => _linkedTaskIds.ToArray();
     private bool HasInvalidReminderTime => _reminderDate.SelectedDate is not null && ScheduledReminderAt is null;
     public string CategoryColor => _categoryColor;
@@ -579,8 +595,58 @@ internal sealed class TodoTaskEditWindow : Window
             if (e.ButtonState == System.Windows.Input.MouseButtonState.Pressed) DragMove();
         };
         panel.Children.Add(titleBar);
-        panel.Children.Add(Label("Título"));
-        StyleBox(_title); _title.Text = task?.Title ?? ""; _title.Margin = new Thickness(0, 4, 0, 12); panel.Children.Add(_title);
+        var titleLabelRow = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
+        _recurrenceButton.Content = "\uE895";
+        _recurrenceButton.FontFamily = new FontFamily("Segoe MDL2 Assets");
+        _recurrenceButton.Width = 31; _recurrenceButton.Height = 27; _recurrenceButton.Padding = new Thickness(0);
+        _recurrenceButton.Background = new SolidColorBrush(Color.FromRgb(8, 10, 14));
+        _recurrenceButton.BorderBrush = new SolidColorBrush(Color.FromRgb(45, 49, 59));
+        _recurrenceButton.Foreground = new SolidColorBrush(Color.FromRgb(137, 207, 255));
+        _recurrenceButton.ToolTip = "Tarefa recorrente";
+        System.Windows.Automation.AutomationProperties.SetName(_recurrenceButton, "Tarefa recorrente");
+        _recurrenceButton.Tag = task?.IsRecurring == true;
+        _recurrenceButton.Click += (_, _) =>
+        {
+            _recurrenceButton.Tag = !IsRecurring;
+            _recurrenceOptions.Visibility = IsRecurring ? Visibility.Visible : Visibility.Collapsed;
+            _recurrenceButton.BorderBrush = new SolidColorBrush(IsRecurring ? Color.FromRgb(137, 207, 255) : Color.FromRgb(45, 49, 59));
+            _recurrenceButton.Background = new SolidColorBrush(IsRecurring ? Color.FromRgb(22, 33, 43) : Color.FromRgb(8, 10, 14));
+        };
+        DockPanel.SetDock(_recurrenceButton, Dock.Right); titleLabelRow.Children.Add(_recurrenceButton);
+        titleLabelRow.Children.Add(Label("Título")); panel.Children.Add(titleLabelRow);
+        StyleBox(_title); _title.Text = task?.Title ?? ""; _title.Margin = new Thickness(0, 4, 0, 8); panel.Children.Add(_title);
+        _recurrenceOptions.Margin = new Thickness(0, 0, 0, 10);
+        _recurrenceOptions.Visibility = task?.IsRecurring == true ? Visibility.Visible : Visibility.Collapsed;
+        _recurrenceOptions.Children.Add(Label("Recorrência"));
+        var recurrenceRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 4, 0, 5) };
+        recurrenceRow.Children.Add(new TextBlock { Text = "A cada", Foreground = new SolidColorBrush(Color.FromRgb(205, 209, 218)), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 7, 0) });
+        StyleBox(_recurrenceInterval); _recurrenceInterval.Width = 52; _recurrenceInterval.Text = (task?.RecurrenceInterval ?? 1).ToString();
+        _recurrenceInterval.PreviewTextInput += (_, e) => e.Handled = e.Text.Any(character => !char.IsDigit(character));
+        _recurrenceUnit.Width = 115; _recurrenceUnit.Height = 32; _recurrenceUnit.Margin = new Thickness(7, 0, 0, 0);
+        _recurrenceUnit.Style = (Style)System.Windows.Application.Current.FindResource("JeyModelComboBoxStyle");
+        _recurrenceUnit.Items.Add(new ComboBoxItem { Content = "dia(s)", Tag = "day" });
+        _recurrenceUnit.Items.Add(new ComboBoxItem { Content = "semana(s)", Tag = "week" });
+        _recurrenceUnit.Items.Add(new ComboBoxItem { Content = "mês(es)", Tag = "month" });
+        _recurrenceUnit.SelectedIndex = task?.RecurrenceUnit switch { "week" => 1, "month" => 2, _ => 0 };
+        _recurrenceUnit.SelectionChanged += (_, _) => _recurrenceWeekdays.ForEach(check => check.IsEnabled = RecurrenceUnit == "day");
+        recurrenceRow.Children.Add(_recurrenceInterval); recurrenceRow.Children.Add(_recurrenceUnit);
+        recurrenceRow.Children.Add(new TextBlock { Text = "entre ocorrências", Foreground = new SolidColorBrush(Color.FromRgb(175, 180, 190)), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) });
+        _recurrenceOptions.Children.Add(recurrenceRow);
+        _recurrenceOptions.Children.Add(new TextBlock { Text = "Nos dias da semana (opcional, para recorrência diária):", Foreground = new SolidColorBrush(Color.FromRgb(175, 180, 190)), FontSize = 10, Margin = new Thickness(0, 2, 0, 3) });
+        var weekdaysRow = new WrapPanel();
+        foreach (var (day, label) in new[] { (DayOfWeek.Monday, "Seg"), (DayOfWeek.Tuesday, "Ter"), (DayOfWeek.Wednesday, "Qua"), (DayOfWeek.Thursday, "Qui"), (DayOfWeek.Friday, "Sex"), (DayOfWeek.Saturday, "Sáb"), (DayOfWeek.Sunday, "Dom") })
+        {
+            var check = new System.Windows.Controls.CheckBox { Content = label, Tag = day, IsChecked = task?.RecurrenceWeekdays?.Contains(day) == true, Margin = new Thickness(0, 2, 9, 2), Foreground = new SolidColorBrush(Color.FromRgb(205, 209, 218)), FontSize = 10 };
+            _recurrenceWeekdays.Add(check); weekdaysRow.Children.Add(check);
+        }
+        _recurrenceWeekdays.ForEach(check => check.IsEnabled = RecurrenceUnit == "day");
+        _recurrenceOptions.Children.Add(weekdaysRow);
+        _recurrenceOptions.Children.Add(Label("Encerrar após (opcional)"));
+        _recurrenceEndDate.Language = System.Windows.Markup.XmlLanguage.GetLanguage("pt-BR");
+        _recurrenceEndDate.SelectedDate = task?.RecurrenceEndDate?.ToLocalTime().Date;
+        _recurrenceEndDate.Margin = new Thickness(0, 3, 0, 0); _recurrenceEndDate.Width = 150; _recurrenceEndDate.HorizontalAlignment = HorizontalAlignment.Left;
+        _recurrenceOptions.Children.Add(_recurrenceEndDate);
+        panel.Children.Add(_recurrenceOptions);
         panel.Children.Add(Label("Descrição"));
         StyleBox(_description); _description.AcceptsReturn = true; _description.TextWrapping = TextWrapping.Wrap; _description.Height = 100; _description.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         _description.Text = task?.Description ?? initialDescription; _description.Margin = new Thickness(0, 4, 0, 10); panel.Children.Add(_description);
@@ -779,6 +845,12 @@ internal sealed class TodoTaskEditWindow : Window
             {
                 _validation.Text = "Defina data e horário para ativar a notificação máxima.";
                 schedulePopup.IsOpen = true;
+                return;
+            }
+            if (IsRecurring && (RecurrenceInterval is < 1 or > 365))
+            {
+                _validation.Text = "Informe uma recorrência entre 1 e 365 dias, semanas ou meses.";
+                _recurrenceInterval.Focus();
                 return;
             }
             var checklist = Checklist;
@@ -1720,11 +1792,13 @@ internal sealed class TodoTaskPanelWindow : Window
             => completedAt is { } completed && (historyCutoff is null || completed >= historyCutoff.Value);
         var localTasks = _tasks.Where(task => _searchOpen
                 ? task.CompletedAt is null || (_searchIncludesHistory && task.CompletedAt is not null)
-                : _showHistory ? IsInHistoryPeriod(task.CompletedAt) : task.CompletedAt is null)
+                : _showHistory ? IsInHistoryPeriod(task.CompletedAt) : task.CompletedAt is null && task.CreatedAt <= DateTimeOffset.Now)
+            .Where(task => !_searchOpen || task.CompletedAt is not null || task.CreatedAt <= DateTimeOffset.Now)
             .Select(task => new RemoteTodoTask(task, Environment.MachineName, false, string.Empty));
         var remoteTasks = _remoteTasks.Where(item => _searchOpen
             ? item.Task.CompletedAt is null || (_searchIncludesHistory && item.Task.CompletedAt is not null)
-            : _showHistory ? IsInHistoryPeriod(item.Task.CompletedAt) : item.Task.CompletedAt is null);
+            : _showHistory ? IsInHistoryPeriod(item.Task.CompletedAt) : item.Task.CompletedAt is null && item.Task.CreatedAt <= DateTimeOffset.Now)
+            .Where(item => !_searchOpen || item.Task.CompletedAt is not null || item.Task.CreatedAt <= DateTimeOffset.Now);
         UpdateTagFilterOptions(localTasks.Concat(remoteTasks).SelectMany(item => item.Task.Tags).Distinct(StringComparer.OrdinalIgnoreCase));
         var entries = _selectedComputerId switch
         {
@@ -1902,6 +1976,12 @@ internal sealed class TodoTaskPanelWindow : Window
             body.Children.Add(taskBadges);
             var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
             titleRow.Children.Add(new Border { Width = 10, Height = 10, Background = TodoTaskEditWindow.CategoryBrush(task.CategoryColor), CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 4, 7, 0), ToolTip = $"Prioridade {task.CategoryColor}" });
+            if (task.IsRecurring)
+            {
+                var recurrenceIcon = new TextBlock { Text = "\uE895", FontFamily = new FontFamily("Segoe MDL2 Assets"), Foreground = new SolidColorBrush(Color.FromRgb(137, 207, 255)), FontSize = 12, Margin = new Thickness(0, 2, 6, 0), ToolTip = "Tarefa recorrente" };
+                System.Windows.Automation.AutomationProperties.SetName(recurrenceIcon, "Tarefa recorrente");
+                titleRow.Children.Add(recurrenceIcon);
+            }
             var selectableTitle = CreateSelectableTaskText(task.Title, Brushes.White, 14, FontWeights.SemiBold);
             selectableTitle.MaxWidth = 280;
             titleRow.Children.Add(selectableTitle);

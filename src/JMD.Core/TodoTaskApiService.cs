@@ -20,7 +20,12 @@ public sealed record TodoTaskApiTaskInput(
     bool IsCriticalReminder = false,
     DateTimeOffset? ScheduledReminderSentAt = null,
     bool ScheduledReminderSpecified = false,
-    IReadOnlyList<string>? LinkedTaskIds = null);
+    IReadOnlyList<string>? LinkedTaskIds = null,
+    bool IsRecurring = false,
+    int RecurrenceInterval = 1,
+    string RecurrenceUnit = "day",
+    IReadOnlyList<DayOfWeek>? RecurrenceWeekdays = null,
+    DateTimeOffset? RecurrenceEndDate = null);
 
 public sealed record TodoTaskApiChecklistCompletion(bool IsCompleted, string? SolutionDescription = null);
 public sealed record TodoTaskApiTaskCompletion(string? SolutionDescription = null);
@@ -77,7 +82,10 @@ public sealed class TodoTaskApiService
                 ScheduledReminderAt = input.ScheduledReminderAt,
                 IsCriticalReminder = input.IsCriticalReminder,
                 ScheduledReminderSentAt = input.ScheduledReminderSentAt,
-                LinkedTaskIds = input.LinkedTaskIds?.Distinct(StringComparer.Ordinal).ToList()
+                LinkedTaskIds = input.LinkedTaskIds?.Distinct(StringComparer.Ordinal).ToList(),
+                IsRecurring = input.IsRecurring, RecurrenceInterval = input.RecurrenceInterval,
+                RecurrenceUnit = input.RecurrenceUnit, RecurrenceWeekdays = input.RecurrenceWeekdays?.Distinct().ToList(),
+                RecurrenceEndDate = input.RecurrenceEndDate
             };
             _tasks.SaveAll(_tasks.GetAll().Select(existing => existing.Id == task.Id ? task : existing));
             Record("criada", task, string.Empty, TaskSummary("Tarefa criada", task), source, deviceName);
@@ -118,7 +126,10 @@ public sealed class TodoTaskApiService
                 ScheduledReminderAt = input.ScheduledReminderAt,
                 IsCriticalReminder = input.IsCriticalReminder,
                 ScheduledReminderSentAt = input.ScheduledReminderSentAt,
-                LinkedTaskIds = input.LinkedTaskIds?.Distinct(StringComparer.Ordinal).ToList()
+                LinkedTaskIds = input.LinkedTaskIds?.Distinct(StringComparer.Ordinal).ToList(),
+                IsRecurring = input.IsRecurring, RecurrenceInterval = input.RecurrenceInterval,
+                RecurrenceUnit = input.RecurrenceUnit, RecurrenceWeekdays = input.RecurrenceWeekdays?.Distinct().ToList(),
+                RecurrenceEndDate = input.RecurrenceEndDate
             };
             tasks.Add(imported);
             _tasks.SaveAll(tasks.Where(task => task.Id != allocated.Id));
@@ -150,7 +161,10 @@ public sealed class TodoTaskApiService
                 LinkedTaskIds = input.LinkedTaskIds?.Distinct(StringComparer.Ordinal).ToList() ?? previous.LinkedTaskIds,
                 CategoryColor = input.CategoryColor, Urls = input.Urls, Attachments = input.Attachments,
                 Checklist = input.Checklist?.ToList() ?? [], Tags = input.Tags is null ? previous.Tags : NormalizeTags(input.Tags),
-                SolutionDescription = input.SolutionDescription ?? previous.SolutionDescription
+                SolutionDescription = input.SolutionDescription ?? previous.SolutionDescription,
+                IsRecurring = input.IsRecurring, RecurrenceInterval = input.RecurrenceInterval,
+                RecurrenceUnit = input.RecurrenceUnit, RecurrenceWeekdays = input.RecurrenceWeekdays?.Distinct().ToList(),
+                RecurrenceEndDate = input.RecurrenceEndDate
             };
             if (EditableFieldsEqual(previous, updated)) return previous;
             tasks[index] = updated;
@@ -219,6 +233,7 @@ public sealed class TodoTaskApiService
             }
             _tasks.SaveAll(tasks);
             foreach (var entry in historyEvents) Record(entry.Action, entry.Task, string.Empty, entry.After, source, deviceName);
+            if (updated.CompletedAt is not null && task.CompletedAt is null) CreateNextRecurringOccurrence(updated, source, deviceName);
             TasksChanged?.Invoke();
             return updated;
         }
@@ -243,6 +258,7 @@ public sealed class TodoTaskApiService
             _tasks.SaveAll(tasks);
             Record(completed ? "concluída" : "reaberta", task, string.Empty,
                 TaskSummary(completed ? "Tarefa concluída" : "Tarefa reaberta", task), source, deviceName);
+            if (completed) CreateNextRecurringOccurrence(task, source, deviceName);
             TasksChanged?.Invoke();
             return task;
         }
@@ -337,6 +353,27 @@ public sealed class TodoTaskApiService
             sourceDeviceName: normalizedSource == "JMDroid" ? deviceName : null, taskId: task.Id);
     }
 
+    private void CreateNextRecurringOccurrence(TodoTaskEntry completedTask, string source, string? deviceName)
+    {
+        if (!completedTask.IsRecurring) return;
+        var nextDate = TodoTaskRecurrencePolicy.GetNextOccurrence(completedTask.CreatedAt.ToLocalTime().Date,
+            completedTask.RecurrenceInterval, completedTask.RecurrenceUnit, completedTask.RecurrenceWeekdays,
+            completedTask.RecurrenceEndDate?.ToLocalTime().Date);
+        if (nextDate is not { } date) return;
+        var nextAt = new DateTimeOffset(date, TimeZoneInfo.Local.GetUtcOffset(date));
+        var next = _tasks.Create(completedTask.Title, completedTask.Description, nextAt,
+            completedTask.ReminderIntervalMinutes, completedTask.CategoryColor, completedTask.Urls, completedTask.Attachments) with
+        {
+            Checklist = (completedTask.Checklist ?? []).Select(item => item with { IsCompleted = false }).ToList(),
+            Tags = (completedTask.Tags ?? []).ToList(), IsRecurring = true,
+            RecurrenceInterval = completedTask.RecurrenceInterval, RecurrenceUnit = completedTask.RecurrenceUnit,
+            RecurrenceWeekdays = (completedTask.RecurrenceWeekdays ?? []).ToList(), RecurrenceEndDate = completedTask.RecurrenceEndDate,
+            LinkedTaskIds = []
+        };
+        _tasks.SaveAll(_tasks.GetAll().Append(next));
+        Record("criada", next, string.Empty, $"Próxima ocorrência recorrente agendada para {date:dd/MM/yyyy}: {next.Title}", source, deviceName);
+    }
+
     private static string TaskSummary(string prefix, TodoTaskEntry task)
         => $"{prefix}: {task.Title}" + (string.IsNullOrWhiteSpace(task.Description) ? string.Empty : $" — {task.Description}")
             + (string.IsNullOrWhiteSpace(task.SolutionDescription) ? string.Empty : $" · Solução: {task.SolutionDescription}");
@@ -348,7 +385,9 @@ public sealed class TodoTaskApiService
            left.Urls == right.Urls && left.Attachments == right.Attachments &&
            (left.Tags ?? []).SequenceEqual(right.Tags ?? [], StringComparer.OrdinalIgnoreCase) &&
            (left.LinkedTaskIds ?? []).SequenceEqual(right.LinkedTaskIds ?? [], StringComparer.Ordinal) &&
-           (left.Checklist ?? []).SequenceEqual(right.Checklist ?? []);
+           (left.Checklist ?? []).SequenceEqual(right.Checklist ?? []) && left.IsRecurring == right.IsRecurring &&
+           left.RecurrenceInterval == right.RecurrenceInterval && left.RecurrenceUnit == right.RecurrenceUnit &&
+           (left.RecurrenceWeekdays ?? []).SequenceEqual(right.RecurrenceWeekdays ?? []) && left.RecurrenceEndDate?.Date == right.RecurrenceEndDate?.Date;
 
     private static string DescribeTaskChanges(TodoTaskEntry before, TodoTaskEntry after)
     {
@@ -362,6 +401,11 @@ public sealed class TodoTaskApiService
             changes.Add(after.ScheduledReminderAt is { } scheduled ? $"Lembrete agendado para {scheduled.LocalDateTime:g}" : "Lembrete agendado removido");
         if (before.IsCriticalReminder != after.IsCriticalReminder)
             changes.Add(after.IsCriticalReminder ? "Lembrete máximo ativado" : "Lembrete máximo desativado");
+        if (before.IsRecurring != after.IsRecurring || before.RecurrenceInterval != after.RecurrenceInterval || before.RecurrenceUnit != after.RecurrenceUnit ||
+            !(before.RecurrenceWeekdays ?? []).SequenceEqual(after.RecurrenceWeekdays ?? []) || before.RecurrenceEndDate?.Date != after.RecurrenceEndDate?.Date)
+            changes.Add(after.IsRecurring
+                ? $"Recorrência configurada a cada {after.RecurrenceInterval} {after.RecurrenceUnit}(s)" + (after.RecurrenceEndDate is { } end ? $", até {end:dd/MM/yyyy}" : string.Empty)
+                : "Recorrência desativada");
         changes.AddRange(DescribeLineChanges(before.Attachments, after.Attachments, "anexo"));
         changes.AddRange(DescribeLineChanges(before.Urls, after.Urls, "URL"));
 
@@ -401,6 +445,8 @@ public sealed class TodoTaskApiService
             throw new ArgumentException("O intervalo do lembrete deve estar entre 1 e 10080 minutos.", nameof(input));
         if (input.IsCriticalReminder && input.ScheduledReminderAt is null)
             throw new ArgumentException("A notificação máxima exige data e horário agendados.", nameof(input));
+        if (input.IsRecurring && (input.RecurrenceInterval is < 1 or > 365 || input.RecurrenceUnit is not ("day" or "week" or "month")))
+            throw new ArgumentException("A recorrência deve usar um intervalo de 1 a 365 dias, semanas ou meses.", nameof(input));
         var tags = input.Tags ?? [];
         if (tags.Count > 20 || tags.Any(tag => string.IsNullOrWhiteSpace(tag) || tag.Trim().Length > 40))
             throw new ArgumentException("Informe até 20 tags com no máximo 40 caracteres cada.", nameof(input));
