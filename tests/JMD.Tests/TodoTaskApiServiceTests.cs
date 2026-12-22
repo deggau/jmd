@@ -35,6 +35,34 @@ public sealed class TodoTaskApiServiceTests : IDisposable
     }
 
     [Fact]
+    public void Remote_api_preserves_recurring_critical_reminder_and_creates_next_occurrence()
+    {
+        var input = new TodoTaskApiTaskInput("Revisar backup", Checklist:
+            [new TodoTaskChecklistEntry("Conferir logs", 100)], CreatedAt: DateTimeOffset.Parse("2026-11-16T12:00:00Z"),
+            IsCriticalReminder: true, ScheduledReminderSpecified: true, IsRecurring: true, RecurrenceInterval: 1,
+            RecurrenceUnit: "day", RecurrenceWeekdays: [DayOfWeek.Tuesday, DayOfWeek.Thursday],
+            RecurrenceEndDate: DateTimeOffset.Parse("2026-11-30T00:00:00Z"));
+        var jsonOptions = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var receivedByOtherJmd = System.Text.Json.JsonSerializer.Deserialize<TodoTaskApiTaskInput>(
+            System.Text.Json.JsonSerializer.Serialize(input, jsonOptions), jsonOptions)!;
+
+        var created = _service.Create(receivedByOtherJmd, "JMD Desktop", "Outro JMD");
+        Assert.True(created.IsRecurring);
+        Assert.True(created.IsCriticalReminder);
+        Assert.Null(created.ScheduledReminderAt);
+        Assert.Equal([DayOfWeek.Tuesday, DayOfWeek.Thursday], created.RecurrenceWeekdays);
+
+        _service.SetCompleted(created.Id, true, "JMD Desktop", "Outro JMD");
+
+        var next = Assert.Single(_service.GetTasks("open"));
+        Assert.NotEqual(created.Id, next.Id);
+        Assert.True(next.IsRecurring);
+        Assert.True(next.IsCriticalReminder);
+        Assert.Null(next.ScheduledReminderAt);
+        Assert.All(next.Checklist!, item => Assert.False(item.IsCompleted));
+    }
+
+    [Fact]
     public void Solution_description_is_optional_and_returned_by_task_queries()
     {
         var task = _service.Create(new TodoTaskApiTaskInput("Resolver", Description: "Falha no cadastro"));

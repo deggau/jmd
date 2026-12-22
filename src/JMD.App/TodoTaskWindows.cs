@@ -611,6 +611,9 @@ internal sealed class TodoTaskEditWindow : Window
             _recurrenceOptions.Visibility = IsRecurring ? Visibility.Visible : Visibility.Collapsed;
             _recurrenceButton.BorderBrush = new SolidColorBrush(IsRecurring ? Color.FromRgb(137, 207, 255) : Color.FromRgb(45, 49, 59));
             _recurrenceButton.Background = new SolidColorBrush(IsRecurring ? Color.FromRgb(22, 33, 43) : Color.FromRgb(8, 10, 14));
+            _criticalReminder.Content = IsRecurring
+                ? "Notificação máxima em cada ocorrência: som e popup até dispensar"
+                : "Notificação máxima: som e popup até dispensar";
         };
         DockPanel.SetDock(_recurrenceButton, Dock.Right); titleLabelRow.Children.Add(_recurrenceButton);
         titleLabelRow.Children.Add(Label("Título")); panel.Children.Add(titleLabelRow);
@@ -785,7 +788,9 @@ internal sealed class TodoTaskEditWindow : Window
         // so weekday/month names render correctly even when the host thread culture differs.
         _reminderDate.Language = System.Windows.Markup.XmlLanguage.GetLanguage("pt-BR");
         _reminderDate.SelectedDate = task?.ScheduledReminderAt?.ToLocalTime().Date;
-        _criticalReminder.Content = "Notificação máxima: som e popup até dispensar";
+        _criticalReminder.Content = task?.IsRecurring == true
+            ? "Notificação máxima em cada ocorrência: som e popup até dispensar"
+            : "Notificação máxima: som e popup até dispensar";
         _criticalReminder.IsChecked = task?.IsCriticalReminder == true;
         _criticalReminder.Foreground = new SolidColorBrush(Color.FromRgb(255, 190, 120));
         _criticalReminder.Margin = new Thickness(0, 8, 0, 0);
@@ -803,7 +808,7 @@ internal sealed class TodoTaskEditWindow : Window
         scheduleContent.Children.Add(_criticalReminder);
         var scheduleActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
         var clearSchedule = CreateButton("Limpar");
-        clearSchedule.Click += (_, _) => { _reminderDate.SelectedDate = null; _criticalReminder.IsChecked = false; };
+        clearSchedule.Click += (_, _) => { _reminderDate.SelectedDate = null; if (!IsRecurring) _criticalReminder.IsChecked = false; };
         var applySchedule = CreateButton("Concluir");
         scheduleActions.Children.Add(clearSchedule); scheduleActions.Children.Add(applySchedule);
         scheduleContent.Children.Add(scheduleActions);
@@ -841,7 +846,7 @@ internal sealed class TodoTaskEditWindow : Window
                 schedulePopup.IsOpen = true;
                 return;
             }
-            if (IsCriticalReminder && ScheduledReminderAt is null)
+            if (IsCriticalReminder && ScheduledReminderAt is null && !IsRecurring)
             {
                 _validation.Text = "Defina data e horário para ativar a notificação máxima.";
                 schedulePopup.IsOpen = true;

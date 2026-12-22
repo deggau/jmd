@@ -20,7 +20,7 @@ internal sealed class DesktopTaskApiClient
         UseProxy = false,
         ConnectTimeout = TimeSpan.FromSeconds(3),
         SslOptions = { RemoteCertificateValidationCallback = (_, _, _, _) => true }
-    }) { Timeout = TimeSpan.FromSeconds(15) };
+    }) { Timeout = TimeSpan.FromSeconds(45) };
     private readonly UserSettings _settings;
     private readonly SettingsStore _settingsStore;
 

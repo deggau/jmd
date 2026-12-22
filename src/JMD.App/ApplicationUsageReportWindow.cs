@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -17,11 +19,14 @@ namespace JMD.App;
 
 internal sealed class ApplicationUsageReportWindow : Window
 {
+    private static readonly Dictionary<string, ImageSource?> SoftwareIcons = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object SoftwareIconsLock = new();
     private readonly ApplicationUsageStore _store;
     private readonly DatePicker _startPicker = new() { Width = 132 };
     private readonly DatePicker _endPicker = new() { Width = 132 };
     private readonly UsageTimelineView _timeline = new();
     private readonly StackPanel _softwareList = new();
+    private readonly StackPanel _detailList = new();
     private readonly TextBlock _rangeLabel = new();
     private readonly TextBlock _focusTotal = new();
     private readonly TextBlock _idleTotal = new();
@@ -89,7 +94,13 @@ internal sealed class ApplicationUsageReportWindow : Window
         var timelineStack = new DockPanel();
         var hint = new TextBlock { Text = "Arraste a seleção para ajustar o intervalo. Cinza: sem dados (PC desligado/suspenso ou monitoramento desativado).", Foreground = Muted(), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
         DockPanel.SetDock(hint, Dock.Bottom); timelineStack.Children.Add(hint);
-        timelineStack.Children.Add(_timeline);
+        var reportTabs = new System.Windows.Controls.TabControl { Background = Brushes.Transparent, BorderThickness = new Thickness(0) };
+        var timelineTab = new System.Windows.Controls.TabItem { Header = "Linha do tempo", Content = _timeline };
+        var detailScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _detailList };
+        var detailTab = new System.Windows.Controls.TabItem { Header = "Detalhes", Content = detailScroll };
+        reportTabs.Items.Add(timelineTab);
+        reportTabs.Items.Add(detailTab);
+        timelineStack.Children.Add(reportTabs);
         timelinePanel.Child = timelineStack;
         body.Children.Add(timelinePanel);
 
@@ -154,17 +165,19 @@ internal sealed class ApplicationUsageReportWindow : Window
         _idleTotal.Text = FormatDuration(idleSeconds);
         _interactionTotal.Text = interactions.ToString("N0", CultureInfo.CurrentCulture);
         _softwareList.Children.Clear();
+        _detailList.Children.Clear();
         _rangeLabel.Text = FormatRange();
         if (rows.Count == 0)
         {
             _softwareList.Children.Add(new TextBlock { Text = "Sem atividade registrada neste intervalo.", Foreground = Muted(), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
+            _detailList.Children.Add(new TextBlock { Text = "Sem períodos detalhados neste intervalo.", Foreground = Muted(), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0) });
             return;
         }
         foreach (var row in rows)
         {
             var card = new Border { Background = new SolidColorBrush(Color.FromRgb(39, 42, 50)), BorderBrush = ApplicationUsageColors.For(row.Name), BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(5), Padding = new Thickness(9), Margin = new Thickness(0, 0, 0, 7) };
             var content = new StackPanel();
-            content.Children.Add(new TextBlock { Text = row.Name, Foreground = Brushes.White, FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+            content.Children.Add(CreateSoftwareHeading(row.Name));
             content.Children.Add(new TextBlock { Text = $"Em foco {FormatDuration(row.Active)} · Inativo {FormatDuration(row.Idle)}", Foreground = ApplicationUsageColors.For(row.Name), FontSize = 11, Margin = new Thickness(0, 3, 0, 0) });
             content.Children.Add(new TextBlock { Text = $"Cliques {row.Clicks} · Duplos {row.DoubleClicks} · Direito {row.RightClicks}\nAtalhos {row.Shortcuts} · Teclas de texto {row.TypedKeys}", Foreground = Muted(), FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
             if (row.Windows.Length > 0)
@@ -172,6 +185,85 @@ internal sealed class ApplicationUsageReportWindow : Window
             card.Child = content;
             _softwareList.Children.Add(card);
         }
+
+        foreach (var segment in selected.OrderByDescending(item => item.StartedAt))
+        {
+            var identity = GetDetailedIdentity(segment.ProcessName, segment.WindowTitle, segment.BrowserSite);
+            var detailCard = new Border { Background = new SolidColorBrush(Color.FromRgb(39, 42, 50)), BorderBrush = ApplicationUsageColors.For(segment.ProcessName), BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(5), Padding = new Thickness(9), Margin = new Thickness(0, 0, 0, 7) };
+            var detailContent = new StackPanel();
+            detailContent.Children.Add(CreateSoftwareHeading(identity.Name, segment.ProcessName));
+            detailContent.Children.Add(new TextBlock { Text = $"{segment.StartedAt.ToLocalTime():dd/MM HH:mm:ss} – {segment.EndedAt.ToLocalTime():HH:mm:ss} · {FormatDuration(segment.ActiveSeconds)} em foco · {segment.ProcessName}", Foreground = ApplicationUsageColors.For(segment.ProcessName), FontSize = 10, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
+            detailContent.Children.Add(new TextBlock { Text = $"Cliques {segment.LeftClicks} · Duplos {segment.DoubleClicks} · Direito {segment.RightClicks} · Atalhos {segment.Shortcuts} · Teclas {segment.TypedKeys}", Foreground = Muted(), FontSize = 10, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
+            if (!string.IsNullOrWhiteSpace(identity.Context))
+                detailContent.Children.Add(new TextBlock { Text = identity.Context, Foreground = Muted(), FontSize = 9, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
+            detailCard.Child = detailContent;
+            _detailList.Children.Add(detailCard);
+        }
+    }
+
+    private static (string Name, string Context) GetDetailedIdentity(string processName, string windowTitle, string browserSite)
+    {
+        var title = (windowTitle ?? string.Empty).Trim();
+        if (!string.IsNullOrWhiteSpace(browserSite))
+            return (browserSite, $"Navegador: {processName} · {title}");
+        var browserSuffix = processName.ToLowerInvariant() switch
+        {
+            "chrome" => " - Google Chrome",
+            "msedge" => " - Microsoft Edge",
+            "firefox" => " - Mozilla Firefox",
+            "brave" => " - Brave",
+            _ => string.Empty
+        };
+        if (browserSuffix.Length == 0) return (string.IsNullOrWhiteSpace(title) ? processName : title, string.IsNullOrWhiteSpace(title) ? string.Empty : processName);
+
+        var tabTitle = title;
+        if (tabTitle.EndsWith(browserSuffix, StringComparison.OrdinalIgnoreCase))
+            tabTitle = tabTitle[..^browserSuffix.Length].Trim();
+        if (string.IsNullOrWhiteSpace(tabTitle)) tabTitle = processName;
+        var separator = tabTitle.LastIndexOf(" - ", StringComparison.Ordinal);
+        if (separator > 0) tabTitle = tabTitle[..separator].Trim();
+        return (tabTitle, $"Navegador: {processName} · título da janela: {title}");
+    }
+
+    private static FrameworkElement CreateSoftwareHeading(string name, string? processName = null)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var icon = GetSoftwareIcon(processName ?? name);
+        if (icon is not null)
+            row.Children.Add(new System.Windows.Controls.Image { Source = icon, Width = 20, Height = 20, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center });
+        row.Children.Add(new TextBlock { Text = name, Foreground = Brushes.White, FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        return row;
+    }
+
+    private static ImageSource? GetSoftwareIcon(string processName)
+    {
+        lock (SoftwareIconsLock)
+        {
+            if (SoftwareIcons.TryGetValue(processName, out var cached)) return cached;
+        }
+        ImageSource? source = null;
+        try
+        {
+            foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(processName)))
+            {
+                using (process)
+                {
+                    string? path;
+                    try { path = process.MainModule?.FileName; }
+                    catch (System.ComponentModel.Win32Exception) { continue; }
+                    if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) continue;
+                    using var icon = System.Drawing.Icon.ExtractAssociatedIcon(path);
+                    if (icon is null) continue;
+                    source = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, System.Windows.Media.Imaging.BitmapSizeOptions.FromWidthAndHeight(32, 32));
+                    source.Freeze();
+                    break;
+                }
+            }
+        }
+        catch (ArgumentException) { }
+        catch (InvalidOperationException) { }
+        lock (SoftwareIconsLock) SoftwareIcons[processName] = source;
+        return source;
     }
 
     private void AddKpi(Grid grid, int column, string caption, TextBlock value, Color accent)

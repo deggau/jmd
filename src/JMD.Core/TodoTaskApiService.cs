@@ -366,11 +366,12 @@ public sealed class TodoTaskApiService
         {
             Checklist = (completedTask.Checklist ?? []).Select(item => item with { IsCompleted = false }).ToList(),
             Tags = (completedTask.Tags ?? []).ToList(), IsRecurring = true,
+            IsCriticalReminder = completedTask.IsCriticalReminder,
             RecurrenceInterval = completedTask.RecurrenceInterval, RecurrenceUnit = completedTask.RecurrenceUnit,
             RecurrenceWeekdays = (completedTask.RecurrenceWeekdays ?? []).ToList(), RecurrenceEndDate = completedTask.RecurrenceEndDate,
             LinkedTaskIds = []
         };
-        _tasks.SaveAll(_tasks.GetAll().Append(next));
+        _tasks.SaveAll(_tasks.GetAll().Where(task => task.Id != next.Id).Append(next));
         Record("criada", next, string.Empty, $"Próxima ocorrência recorrente agendada para {date:dd/MM/yyyy}: {next.Title}", source, deviceName);
     }
 
@@ -443,8 +444,8 @@ public sealed class TodoTaskApiService
             throw new ArgumentException("Informe uma prioridade válida.", nameof(input));
         if (input.ReminderIntervalMinutes is <= 0 or > 10080)
             throw new ArgumentException("O intervalo do lembrete deve estar entre 1 e 10080 minutos.", nameof(input));
-        if (input.IsCriticalReminder && input.ScheduledReminderAt is null)
-            throw new ArgumentException("A notificação máxima exige data e horário agendados.", nameof(input));
+        if (input.IsCriticalReminder && input.ScheduledReminderAt is null && !input.IsRecurring)
+            throw new ArgumentException("A notificação máxima exige data e horário agendados, exceto em tarefas recorrentes.", nameof(input));
         if (input.IsRecurring && (input.RecurrenceInterval is < 1 or > 365 || input.RecurrenceUnit is not ("day" or "week" or "month")))
             throw new ArgumentException("A recorrência deve usar um intervalo de 1 a 365 dias, semanas ou meses.", nameof(input));
         var tags = input.Tags ?? [];

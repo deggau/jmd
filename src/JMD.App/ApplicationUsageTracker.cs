@@ -4,13 +4,14 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Channels;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Threading;
 using Microsoft.Data.Sqlite;
 
 namespace JMD.App;
 
 internal sealed record ApplicationUsageSession(
-    string Id, string SessionId, DateTimeOffset StartedAt, DateTimeOffset EndedAt, string ProcessName, string WindowTitle,
+    string Id, string SessionId, DateTimeOffset StartedAt, DateTimeOffset EndedAt, string ProcessName, string WindowTitle, string BrowserSite,
     long ActiveSeconds, long IdleSeconds, long LeftClicks, long DoubleClicks, long RightClicks,
     long Shortcuts, long TypedKeys);
 
@@ -49,6 +50,13 @@ internal sealed class ApplicationUsageStore
             CREATE INDEX IF NOT EXISTS idx_app_usage_started ON app_usage_segments(started_utc);
             """;
         command.ExecuteNonQuery();
+        try
+        {
+            using var migration = connection.CreateCommand();
+            migration.CommandText = "ALTER TABLE app_usage_segments ADD COLUMN browser_site TEXT NOT NULL DEFAULT '';";
+            migration.ExecuteNonQuery();
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 1 && ex.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase)) { }
     }
 
     public void Save(ApplicationUsageSession session)
@@ -56,9 +64,9 @@ internal sealed class ApplicationUsageStore
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            INSERT INTO app_usage_segments (id, session_id, started_utc, ended_utc, process_name, window_title,
+            INSERT INTO app_usage_segments (id, session_id, started_utc, ended_utc, process_name, window_title, browser_site,
                 active_seconds, idle_seconds, left_clicks, double_clicks, right_clicks, shortcuts, typed_keys)
-            VALUES ($id, $session, $started, $ended, $process, $title, $active, $idle, $left, $double, $right, $shortcuts, $typed);
+            VALUES ($id, $session, $started, $ended, $process, $title, $site, $active, $idle, $left, $double, $right, $shortcuts, $typed);
             """;
         command.Parameters.AddWithValue("$id", session.Id);
         command.Parameters.AddWithValue("$session", session.SessionId);
@@ -66,6 +74,7 @@ internal sealed class ApplicationUsageStore
         command.Parameters.AddWithValue("$ended", session.EndedAt.UtcDateTime.ToString("O"));
         command.Parameters.AddWithValue("$process", session.ProcessName);
         command.Parameters.AddWithValue("$title", session.WindowTitle);
+        command.Parameters.AddWithValue("$site", session.BrowserSite);
         command.Parameters.AddWithValue("$active", session.ActiveSeconds);
         command.Parameters.AddWithValue("$idle", session.IdleSeconds);
         command.Parameters.AddWithValue("$left", session.LeftClicks);
@@ -105,7 +114,7 @@ internal sealed class ApplicationUsageStore
         using var connection = Open();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT id, session_id, started_utc, ended_utc, process_name, window_title, active_seconds,
+            SELECT id, session_id, started_utc, ended_utc, process_name, window_title, browser_site, active_seconds,
                    idle_seconds, left_clicks, double_clicks, right_clicks, shortcuts, typed_keys
             FROM app_usage_segments
             WHERE started_utc < $end AND ended_utc >= $start
@@ -119,8 +128,8 @@ internal sealed class ApplicationUsageStore
             results.Add(new ApplicationUsageSession(reader.GetString(0), reader.GetString(1),
                 DateTimeOffset.Parse(reader.GetString(2), System.Globalization.CultureInfo.InvariantCulture),
                 DateTimeOffset.Parse(reader.GetString(3), System.Globalization.CultureInfo.InvariantCulture),
-                reader.GetString(4), reader.GetString(5), reader.GetInt64(6), reader.GetInt64(7),
-                reader.GetInt64(8), reader.GetInt64(9), reader.GetInt64(10), reader.GetInt64(11), reader.GetInt64(12)));
+                reader.GetString(4), reader.GetString(5), reader.GetString(6), reader.GetInt64(7), reader.GetInt64(8),
+                reader.GetInt64(9), reader.GetInt64(10), reader.GetInt64(11), reader.GetInt64(12), reader.GetInt64(13)));
         return results;
     }
 
@@ -227,7 +236,8 @@ internal sealed class ApplicationUsageTracker : IDisposable
             return;
         }
 
-        if (_session?.ProcessId != processId || _session.WindowHandle != foreground)
+        var title = _session?.ProcessId == processId && _session.WindowHandle == foreground && IsBrowser(_session.ProcessName) ? GetTitle(foreground) : null;
+        if (_session?.ProcessId != processId || _session.WindowHandle != foreground || title is not null && !string.Equals(title, _session.WindowTitle, StringComparison.Ordinal))
         {
             PersistCurrent();
             _session = CreateSession(processId, foreground, now);
@@ -260,7 +270,32 @@ internal sealed class ApplicationUsageTracker : IDisposable
         catch (ArgumentException) { }
         catch (InvalidOperationException) { }
         var title = GetTitle(foreground);
-        return new Session(Guid.NewGuid().ToString("N"), processId, foreground, now, processName, title);
+        return new Session(Guid.NewGuid().ToString("N"), processId, foreground, now, processName, title, IsBrowser(processName) ? GetBrowserSite(foreground) : string.Empty);
+    }
+
+    private static bool IsBrowser(string processName) => processName.Equals("chrome", StringComparison.OrdinalIgnoreCase) || processName.Equals("msedge", StringComparison.OrdinalIgnoreCase) || processName.Equals("firefox", StringComparison.OrdinalIgnoreCase) || processName.Equals("brave", StringComparison.OrdinalIgnoreCase);
+
+    private static string GetBrowserSite(IntPtr window)
+    {
+        try
+        {
+            var root = AutomationElement.FromHandle(window);
+            var fields = root.FindAll(TreeScope.Descendants, new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+            foreach (AutomationElement field in fields)
+            {
+                var id = field.Current.AutomationId;
+                if (!id.Contains("address", StringComparison.OrdinalIgnoreCase) && !id.Contains("omnibox", StringComparison.OrdinalIgnoreCase) && !id.Contains("url", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!field.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern) || pattern is not ValuePattern valuePattern) continue;
+                var text = valuePattern.Current.Value?.Trim();
+                if (string.IsNullOrWhiteSpace(text)) return string.Empty;
+                if (!text.Contains("://", StringComparison.Ordinal)) text = "https://" + text;
+                return Uri.TryCreate(text, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host) ? uri.Host.ToLowerInvariant() : string.Empty;
+            }
+        }
+        catch (ElementNotAvailableException) { }
+        catch (InvalidOperationException) { }
+        catch (UnauthorizedAccessException) { }
+        return string.Empty;
     }
 
     private void PersistCurrent()
@@ -406,7 +441,7 @@ internal sealed class ApplicationUsageTracker : IDisposable
         _disposed = true;
     }
 
-    private sealed class Session(string id, uint processId, IntPtr windowHandle, DateTimeOffset startedAt, string processName, string windowTitle)
+    private sealed class Session(string id, uint processId, IntPtr windowHandle, DateTimeOffset startedAt, string processName, string windowTitle, string browserSite)
     {
         public string Id { get; } = id;
         public uint ProcessId { get; } = processId;
@@ -416,12 +451,13 @@ internal sealed class ApplicationUsageTracker : IDisposable
         public DateTimeOffset EndedAt { get; set; } = startedAt;
         public string ProcessName { get; } = processName;
         public string WindowTitle { get; } = windowTitle;
+        public string BrowserSite { get; } = browserSite;
         public long ActiveSeconds, IdleSeconds, LeftClicks, DoubleClicks, RightClicks, Shortcuts, TypedKeys;
         private long SegmentNumber;
         public bool HasSegmentData => EndedAt > SegmentStartedAt || ActiveSeconds + IdleSeconds + LeftClicks + DoubleClicks + RightClicks + Shortcuts + TypedKeys > 0;
         public ApplicationUsageSession ToRecord()
         {
-            return new ApplicationUsageSession($"{Id}:{Interlocked.Increment(ref SegmentNumber)}", Id, SegmentStartedAt, EndedAt, ProcessName, WindowTitle,
+            return new ApplicationUsageSession($"{Id}:{Interlocked.Increment(ref SegmentNumber)}", Id, SegmentStartedAt, EndedAt, ProcessName, WindowTitle, BrowserSite,
                 ActiveSeconds, IdleSeconds, LeftClicks, DoubleClicks, RightClicks, Shortcuts, TypedKeys);
         }
 

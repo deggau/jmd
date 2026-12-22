@@ -3423,7 +3423,7 @@ public partial class MainWindow : Window
             }
         }
         var capture = TodoTaskClipboardCapturePolicy.Resolve(copiedContent?.Text, copiedContent?.Html, selectedFiles);
-        var availablePeers = _settings.DesktopPeers.ToArray();
+        var availablePeers = await GetConnectedDesktopPeersAsync();
         var dialog = new TodoTaskEditWindow(initialDescription: capture.Description, initialUrls: capture.Urls,
             initialAttachments: capture.Attachments, connectedPeers: availablePeers,
             suggestedTags: _todoTaskStore.GetSuggestedTags(), hideTagSuggestion: _todoTaskStore.HideTagSuggestion, availableTasks: _todoTasks.ToArray());
@@ -3444,7 +3444,13 @@ public partial class MainWindow : Window
                 _discoveryStatusForTaskTransfer(peer.Name, remoteTask.Title);
                 return true;
             }
-            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException or CryptographicException)
+            catch (TaskCanceledException)
+            {
+                MessageBox.Show($"O JMD {peer.Name} não respondeu dentro do limite de 45 segundos. Verifique se ele continua aberto e conectado à mesma rede.",
+                    "Tempo esgotado ao criar tarefa", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return false;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or IOException or InvalidOperationException or CryptographicException)
             {
                 MessageBox.Show($"Não foi possível criar a tarefa em {peer.Name}:\n{exception.Message}", "Não foi possível criar a tarefa", MessageBoxButton.OK, MessageBoxImage.Warning);
                 return false;
@@ -4261,6 +4267,17 @@ public partial class MainWindow : Window
             task.ScheduledReminderSentAt = now;
             _todoTaskStore.MarkScheduledReminderSent(task.Id, now);
         }
+        var recurringCriticalTasks = _todoTasks.Where(task => task.IsRecurring && task.IsCriticalReminder && task.CompletedAt is null &&
+            task.PausedAt is null && task.ScheduledReminderAt is null && task.CreatedAt <= now && task.ScheduledReminderSentAt is null).ToList();
+        foreach (var task in recurringCriticalTasks)
+        {
+            var alertSound = _settings.TaskReminderSound == ActivationSoundService.None
+                ? ActivationSoundService.Fanfare : _settings.TaskReminderSound;
+            ActivationSoundService.PlayTaskReminder(alertSound);
+            ShowCriticalTaskReminder(task);
+            task.ScheduledReminderSentAt = now;
+            _todoTaskStore.MarkScheduledReminderSent(task.Id, now);
+        }
         var dueTasks = _todoTasks.Where(task => task.CompletedAt is null && task.PausedAt is null && task.ReminderIntervalMinutes is { } interval &&
             now - (task.LastReminderAt ?? task.CreatedAt) >= TimeSpan.FromMinutes(interval)).ToList();
         foreach (var task in dueTasks)
@@ -4356,6 +4373,7 @@ public partial class MainWindow : Window
         next.Checklist = completedTask.Checklist.Select(entry => entry with { IsCompleted = false }).ToList();
         next.Tags = completedTask.Tags.ToList();
         next.IsRecurring = true;
+        next.IsCriticalReminder = completedTask.IsCriticalReminder;
         next.RecurrenceInterval = completedTask.RecurrenceInterval;
         next.RecurrenceUnit = completedTask.RecurrenceUnit;
         next.RecurrenceWeekdays = completedTask.RecurrenceWeekdays.ToList();
