@@ -383,6 +383,8 @@ internal sealed class UserSettings
     public bool KeepAwakeEnabled { get; set; }
     public bool HideFromScreenCapture { get; set; }
     public bool UseJmdNotifications { get; set; }
+    public bool StartWithWindows { get; set; }
+    public bool ApplicationUsageTrackingEnabled { get; set; }
     public bool NotificationScheduleEnabled { get; set; } = true;
     public bool NotifyRemoteTodoTasks { get; set; }
     public bool AllowTodoTaskSolutionDescription { get; set; }

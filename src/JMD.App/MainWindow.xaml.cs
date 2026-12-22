@@ -109,6 +109,7 @@ public partial class MainWindow : Window
     private bool _updatingCaptureExclusionToggle;
     private bool _usesRoundedWindowRegion;
     private bool _loadingAdvancedNotificationToggle;
+    private bool _loadingStartWithWindowsToggle;
     private bool _loadingTodoTaskSolutionSetting;
     private bool _loadingNotificationSchedule;
     private bool _loadingAdvancedSoundSettings;
@@ -128,6 +129,11 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<WakeRecognitionHistoryRow> _wakeRecognitionHistory = [];
     private readonly TodoTaskStore _todoTaskStore;
     private readonly ObservableCollection<TodoTask> _todoTasks;
+    private ApplicationUsageStore? _applicationUsageStore;
+    private ApplicationUsageTracker? _applicationUsageTracker;
+    private ApplicationUsageReportWindow? _applicationUsageReportWindow;
+    private string? _applicationUsageDatabasePath;
+    private bool _loadingApplicationUsageToggle;
     private TodoTaskPanelWindow? _todoTaskPanel;
     private TodoTaskReportWindow? _todoTaskReportWindow;
     private JmdroidApiServer? _jmdroidApiServer;
@@ -178,6 +184,17 @@ public partial class MainWindow : Window
         _settings = _settingsStore.Load();
         InitializeBackupSettings();
         var appDataDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JMD");
+        _applicationUsageDatabasePath = Path.Combine(appDataDirectory, "app-usage.db");
+        if (_settings.ApplicationUsageTrackingEnabled)
+        {
+            try { StartApplicationUsageTracking(); }
+            catch (Exception exception) when (exception is InvalidOperationException or IOException or UnauthorizedAccessException)
+            {
+                _settings.ApplicationUsageTrackingEnabled = false;
+                try { _settingsStore.Save(_settings); } catch (Exception saveException) when (saveException is IOException or UnauthorizedAccessException) { }
+                SetStatus($"Não foi possível iniciar o monitoramento de uso: {exception.Message}", false);
+            }
+        }
         _todoTaskStore = new TodoTaskStore(Path.Combine(appDataDirectory, "tasks.db"));
         var legacyTasksPath = Path.Combine(appDataDirectory, "tasks.json");
         List<TodoTask> legacyTasks = [];
@@ -240,6 +257,12 @@ public partial class MainWindow : Window
         _loadingAdvancedNotificationToggle = true;
         AdvancedNotificationsToggle.IsChecked = _settings.UseJmdNotifications;
         _loadingAdvancedNotificationToggle = false;
+        _loadingStartWithWindowsToggle = true;
+        StartWithWindowsToggle.IsChecked = _settings.StartWithWindows;
+        _loadingStartWithWindowsToggle = false;
+        _loadingApplicationUsageToggle = true;
+        ApplicationUsageTrackingToggle.IsChecked = _settings.ApplicationUsageTrackingEnabled;
+        _loadingApplicationUsageToggle = false;
         _loadingTodoTaskSolutionSetting = true;
         TodoTaskSolutionDescriptionToggle.IsChecked = _settings.AllowTodoTaskSolutionDescription;
         _loadingTodoTaskSolutionSetting = false;
@@ -437,6 +460,8 @@ public partial class MainWindow : Window
             "Reexibe a mais recente. Enquanto ela estiver visível, pressione novamente para ver a anterior.", GetShortcut("repeatNotification")));
         _commands.Add(new CommandRow("searchFiles", "Buscar texto em arquivos",
             "Procura um trecho de texto em arquivos e pastas, incluindo caminhos de rede.", GetShortcut("searchFiles")));
+        _commands.Add(new CommandRow("applicationUsageReport", "Relatório de uso de aplicativos",
+            "Mostra a linha do tempo de aplicativos em foco, tempo ocioso e interações.", GetShortcut("applicationUsageReport")));
         _commands.Add(new CommandRow("todoCreate", "Criar tarefa",
             "Abre o cadastro de uma tarefa e aproveita o texto selecionado na descrição.", GetShortcut("todoCreate"))
         {
@@ -2312,7 +2337,7 @@ public partial class MainWindow : Window
     private static readonly string[] ShortcutIds =
     [
         "palette", "clipboard", "selection", "upperCase", "lowerCase", "titleCase", "jsonPretty", "jsonCompact",
-        "snippets", "saveSnippet", "draftSave", "draftRestore", "repeatNotification", "searchFiles", "todoCreate", "todoAppendSelection", "todoPanel", "todoPanelClose", "screenShare", "desktopScreenShare", "about",
+        "snippets", "saveSnippet", "draftSave", "draftRestore", "repeatNotification", "searchFiles", "applicationUsageReport", "todoCreate", "todoAppendSelection", "todoPanel", "todoPanelClose", "screenShare", "desktopScreenShare", "about",
         "checkUpdates", "transcribe", "createCustomShortcut", "disableJmdForApp", "enableJmdForApp",
         .. SystemPowerCommandCatalog.All.Select(command => command.Id)
     ];
@@ -2455,6 +2480,9 @@ public partial class MainWindow : Window
                     break;
                 case "searchFiles":
                     await SearchFilesAsync();
+                    break;
+                case "applicationUsageReport":
+                    ShowApplicationUsageReport();
                     break;
                 case "disableJmdForApp":
                     DisableJmdForForegroundApp();
@@ -4698,6 +4726,7 @@ public partial class MainWindow : Window
         else if (id == "draftRestore") await RestoreDraftAsync();
         else if (id == "repeatNotification") RepeatRecentNotification();
         else if (id == "searchFiles") await SearchFilesAsync();
+        else if (id == "applicationUsageReport") ShowApplicationUsageReport();
         else if (id == "todoCreate") await CreateTodoTaskAsync();
         else if (id == "todoAppendSelection") await AppendSelectionToTodoTaskAsync();
         else if (id == "todoPanel") ShowTodoTaskPanel();
@@ -6934,6 +6963,93 @@ public partial class MainWindow : Window
         }
     }
 
+    private void StartWithWindowsToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loadingStartWithWindowsToggle) return;
+        var enabled = StartWithWindowsToggle.IsChecked == true;
+        var previousValue = _settings.StartWithWindows;
+        try
+        {
+            WindowsStartupRegistration.SetEnabled(enabled);
+            _settings.StartWithWindows = enabled;
+            _settingsStore.Save(_settings);
+            SetStatus(enabled ? "O JMD iniciará junto com o Windows." : "Inicialização do JMD com o Windows desativada.", true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)
+        {
+            _settings.StartWithWindows = previousValue;
+            _loadingStartWithWindowsToggle = true;
+            StartWithWindowsToggle.IsChecked = previousValue;
+            _loadingStartWithWindowsToggle = false;
+            SetStatus($"Não foi possível alterar a inicialização do JMD: {exception.Message}", false);
+        }
+    }
+
+    private void ApplicationUsageTrackingToggle_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loadingApplicationUsageToggle) return;
+        var enabled = ApplicationUsageTrackingToggle.IsChecked == true;
+        var previousValue = _settings.ApplicationUsageTrackingEnabled;
+        try
+        {
+            if (enabled) StartApplicationUsageTracking();
+            else StopApplicationUsageTracking();
+            _settings.ApplicationUsageTrackingEnabled = enabled;
+            _settingsStore.Save(_settings);
+            SetStatus(enabled ? "Monitoramento de uso de aplicativos ativado." : "Monitoramento de uso de aplicativos desativado.", true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)
+        {
+            try
+            {
+                if (previousValue) StartApplicationUsageTracking();
+                else StopApplicationUsageTracking();
+            }
+            catch (Exception recoveryException) when (recoveryException is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException) { }
+            _settings.ApplicationUsageTrackingEnabled = previousValue;
+            _loadingApplicationUsageToggle = true;
+            ApplicationUsageTrackingToggle.IsChecked = previousValue;
+            _loadingApplicationUsageToggle = false;
+            SetStatus($"Não foi possível alterar o monitoramento de uso: {exception.Message}", false);
+        }
+    }
+
+    private void ApplicationUsageReportButton_Click(object sender, RoutedEventArgs e) => ShowApplicationUsageReport();
+
+    private void StartApplicationUsageTracking()
+    {
+        _applicationUsageStore ??= new ApplicationUsageStore(_applicationUsageDatabasePath
+            ?? throw new InvalidOperationException("O caminho do banco de atividade não foi inicializado."));
+        _applicationUsageTracker ??= new ApplicationUsageTracker(_applicationUsageStore);
+        _applicationUsageTracker.Start();
+    }
+
+    private void StopApplicationUsageTracking() => _applicationUsageTracker?.Stop();
+
+    private async void ShowApplicationUsageReport()
+    {
+        if (_applicationUsageReportWindow is { IsVisible: true } existing)
+        {
+            existing.Activate();
+            return;
+        }
+        try
+        {
+            if (_applicationUsageTracker is not null)
+                await _applicationUsageTracker.FlushAsync();
+            _applicationUsageStore ??= new ApplicationUsageStore(_applicationUsageDatabasePath
+                ?? throw new InvalidOperationException("O caminho do banco de atividade não foi inicializado."));
+            var report = _applicationUsageReportWindow = new ApplicationUsageReportWindow(_applicationUsageStore) { Owner = this };
+            report.Closed += (_, _) => _applicationUsageReportWindow = null;
+            report.Show();
+            report.Activate();
+        }
+        catch (Exception exception) when (exception is IOException or InvalidOperationException or TimeoutException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            MessageBox.Show($"Não foi possível abrir o relatório de uso: {exception.Message}", "Relatório de uso", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void TodoTaskSolutionDescriptionToggle_Changed(object sender, RoutedEventArgs e)
     {
         if (_loadingTodoTaskSolutionSetting) return;
@@ -8010,6 +8126,8 @@ public partial class MainWindow : Window
         DeleteBenchmarkRecordingFile();
         StopVoiceWakeWord();
         StopHistoryAudioPlayback();
+        _applicationUsageTracker?.Dispose();
+        _applicationUsageTracker = null;
         _hotkeys?.Dispose();
         _displayAwake.Dispose();
     }

@@ -712,6 +712,28 @@
                 </StackPanel>
               </StackPanel>
             </Border>
+            <TextBlock Text="Inicialização" Foreground="White" FontSize="16" FontWeight="SemiBold" Margin="0,18,0,10" />
+            <Border Background="#FF22252D" BorderBrush="#FF31343D" BorderThickness="1" CornerRadius="10" Padding="14">
+              <StackPanel>
+                <CheckBox x:Name="StartWithWindowsToggle" Content="Iniciar o JMD junto com o Windows"
+                          Style="{StaticResource CompactToggleCheckBoxStyle}" FontSize="13" FontWeight="SemiBold"
+                          Checked="StartWithWindowsToggle_Changed" Unchecked="StartWithWindowsToggle_Changed" />
+                <TextBlock Text="O JMD será iniciado em segundo plano e ficará disponível na área de notificação."
+                           Foreground="#FF969BA7" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0" />
+              </StackPanel>
+            </Border>
+            <TextBlock Text="Uso de aplicativos" Foreground="White" FontSize="16" FontWeight="SemiBold" Margin="0,18,0,10" />
+            <Border Background="#FF22252D" BorderBrush="#FF31343D" BorderThickness="1" CornerRadius="10" Padding="14">
+              <StackPanel>
+                <CheckBox x:Name="ApplicationUsageTrackingToggle" Content="Registrar aplicativos em foco e interações"
+                          Style="{StaticResource CompactToggleCheckBoxStyle}" FontSize="13" FontWeight="SemiBold"
+                          Checked="ApplicationUsageTrackingToggle_Changed" Unchecked="ApplicationUsageTrackingToggle_Changed" />
+                <TextBlock Text="Registra tempo em foco e inatividade, cliques, atalhos, teclas de texto e títulos das janelas para dar contexto ao relatório. O conteúdo digitado ou colado não é salvo; os dados ficam neste computador."
+                           Foreground="#FF969BA7" FontSize="11" TextWrapping="Wrap" Margin="0,8,0,10" />
+                <Button Content="Abrir relatório · Ctrl+Alt+H" Click="ApplicationUsageReportButton_Click"
+                        HorizontalAlignment="Left" Padding="10,6" Background="#FF30343E" Foreground="White" BorderThickness="0" />
+              </StackPanel>
+            </Border>
             <TextBlock Text="Tarefas" Foreground="White" FontSize="16" FontWeight="SemiBold" Margin="0,18,0,10" />
             <Border Background="#FF22252D" BorderBrush="#FF31343D" BorderThickness="1" CornerRadius="10" Padding="14">
               <StackPanel>

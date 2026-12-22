@@ -158,6 +158,7 @@ public static class ShortcutDefaults
         "draftRestore" => "Ctrl+Shift+Down",
         "repeatNotification" => "Ctrl+Shift+N",
         "searchFiles" => "Ctrl+Alt+L",
+        "applicationUsageReport" => "Ctrl+Alt+H",
         "screenShare" => "Ctrl+Alt+Shift+V",
         "desktopScreenShare" => "Ctrl+Alt+Shift+D",
         "disableJmdForApp" => "Ctrl+Alt+0",
