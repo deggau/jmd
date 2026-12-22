@@ -3398,7 +3398,7 @@ public partial class MainWindow : Window
         var availablePeers = _settings.DesktopPeers.ToArray();
         var dialog = new TodoTaskEditWindow(initialDescription: capture.Description, initialUrls: capture.Urls,
             initialAttachments: capture.Attachments, connectedPeers: availablePeers,
-            suggestedTags: _todoTaskStore.GetSuggestedTags(), hideTagSuggestion: _todoTaskStore.HideTagSuggestion);
+            suggestedTags: _todoTaskStore.GetSuggestedTags(), hideTagSuggestion: _todoTaskStore.HideTagSuggestion, availableTasks: _todoTasks.ToArray());
         if (!ShowTodoTaskDialog(dialog)) return false;
         if (dialog.TargetPeerId is { } targetPeerId)
         {
@@ -3426,6 +3426,7 @@ public partial class MainWindow : Window
         task.Tags = dialog.Tags.ToList();
         task.ScheduledReminderAt = dialog.ScheduledReminderAt;
         task.IsCriticalReminder = dialog.IsCriticalReminder;
+        UpdateTodoTaskLinks(task, dialog.LinkedTaskIds);
         var attachmentErrors = OrganizeTodoTaskAttachments(task, dialog.Attachments);
         _todoTasks.Add(task);
         SaveTodoTasks();
@@ -3737,7 +3738,8 @@ public partial class MainWindow : Window
     {
         var availablePeers = _settings.DesktopPeers.ToArray();
         var dialog = new TodoTaskEditWindow(task, connectedPeers: availablePeers, selectedPeerId: ownerPeerId,
-            suggestedTags: _todoTaskStore.GetSuggestedTags(), hideTagSuggestion: _todoTaskStore.HideTagSuggestion);
+            suggestedTags: _todoTaskStore.GetSuggestedTags(), hideTagSuggestion: _todoTaskStore.HideTagSuggestion,
+            availableTasks: _todoTaskPanel?.GetTasksForLink(ownerPeerId) ?? _todoTasks.ToArray());
         if (!ShowTodoTaskDialog(dialog)) return;
         if (ownerPeerId is not null)
         {
@@ -3753,7 +3755,8 @@ public partial class MainWindow : Window
                         Description = dialog.Description, ReminderIntervalMinutes = dialog.ReminderIntervalMinutes,
                         CategoryColor = dialog.CategoryColor, Urls = dialog.Urls, Checklist = dialog.Checklist.ToList(), Tags = dialog.Tags.ToList(),
                         ScheduledReminderAt = dialog.ScheduledReminderAt, IsCriticalReminder = dialog.IsCriticalReminder,
-                        ScheduledReminderSentAt = task.ScheduledReminderAt == dialog.ScheduledReminderAt ? task.ScheduledReminderSentAt : null }, task.Attachments);
+                        ScheduledReminderSentAt = task.ScheduledReminderAt == dialog.ScheduledReminderAt ? task.ScheduledReminderSentAt : null,
+                        LinkedTaskIds = dialog.LinkedTaskIds.ToList() }, task.Attachments);
                     await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore)).DeleteRemoteTaskAsync(owner, task.Id);
                 }
                 else
@@ -3762,8 +3765,9 @@ public partial class MainWindow : Window
                         dialog.CategoryColor, dialog.Urls, task.Attachments, dialog.Checklist, task.CreatedAt, task.CompletedAt,
                         task.LastReminderAt, task.PausedAt, task.PauseReason, task.PausedBy, Tags: dialog.Tags,
                         ScheduledReminderAt: dialog.ScheduledReminderAt, IsCriticalReminder: dialog.IsCriticalReminder,
-                        ScheduledReminderSpecified: true);
-                    await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore)).UpdateTaskAsync(owner, input, task.Id);
+                        ScheduledReminderSpecified: true, LinkedTaskIds: dialog.LinkedTaskIds);
+                    await UpdateRemoteTodoTaskWithReciprocalLinksAsync(owner, task, input,
+                        _todoTaskPanel?.GetTasksForLink(ownerPeerId) ?? []);
                 }
                 _todoTaskPanel?.RefreshRemoteTasksAsync();
             }
@@ -3792,7 +3796,8 @@ public partial class MainWindow : Window
                     Tags = dialog.Tags.ToList(),
                     ScheduledReminderAt = dialog.ScheduledReminderAt,
                     IsCriticalReminder = dialog.IsCriticalReminder,
-                    ScheduledReminderSentAt = task.ScheduledReminderAt == dialog.ScheduledReminderAt ? task.ScheduledReminderSentAt : null
+                    ScheduledReminderSentAt = task.ScheduledReminderAt == dialog.ScheduledReminderAt ? task.ScheduledReminderSentAt : null,
+                    LinkedTaskIds = dialog.LinkedTaskIds.ToList()
                 }, task.Attachments);
                 CloseCriticalTaskReminder(task.Id);
                 _todoTasks.Remove(task);
@@ -3813,7 +3818,8 @@ public partial class MainWindow : Window
         var newChecklist = dialog.Checklist.ToList();
         var checklistChanged = !task.Checklist.SequenceEqual(newChecklist);
         var tagsChanged = !task.Tags.SequenceEqual(dialog.Tags, StringComparer.OrdinalIgnoreCase);
-        var changed = task.Title != dialog.TaskTitle || task.Description != dialog.Description || task.Urls != dialog.Urls || task.Attachments != dialog.Attachments || checklistChanged || tagsChanged;
+        var linkedTasksChanged = !task.LinkedTaskIds.SequenceEqual(dialog.LinkedTaskIds, StringComparer.Ordinal);
+        var changed = task.Title != dialog.TaskTitle || task.Description != dialog.Description || task.Urls != dialog.Urls || task.Attachments != dialog.Attachments || checklistChanged || tagsChanged || linkedTasksChanged;
         var reminderChanged = task.ReminderIntervalMinutes != dialog.ReminderIntervalMinutes;
         var scheduledReminderChanged = task.ScheduledReminderAt != dialog.ScheduledReminderAt;
         changed |= reminderChanged || scheduledReminderChanged || task.IsCriticalReminder != dialog.IsCriticalReminder || task.CategoryColor != dialog.CategoryColor;
@@ -3831,6 +3837,7 @@ public partial class MainWindow : Window
         task.Urls = dialog.Urls;
         task.Checklist = newChecklist;
         task.Tags = dialog.Tags.ToList();
+        UpdateTodoTaskLinks(task, dialog.LinkedTaskIds);
         if (reminderChanged) task.LastReminderAt = task.ReminderIntervalMinutes is null ? null : DateTimeOffset.Now;
         SaveTodoTasks();
         if (changed) RecordTodoTaskChange("editada", task, DescribeTodoTaskChanges(previousTask, task));
@@ -3880,10 +3887,54 @@ public partial class MainWindow : Window
         return imported;
     }
 
-    private static TodoTaskApiTaskInput ToTodoTaskApiInput(TodoTask task, TodoTaskEditWindow dialog)
-        => new(dialog.TaskTitle, dialog.Description, dialog.ReminderIntervalMinutes, dialog.CategoryColor, dialog.Urls, string.Empty,
-            dialog.Checklist, task.CreatedAt, task.CompletedAt, task.LastReminderAt, task.PausedAt, task.PauseReason, task.PausedBy,
-            task.Tags, task.SolutionDescription);
+    private async Task UpdateRemoteTodoTaskWithReciprocalLinksAsync(DesktopPairedPeer peer, TodoTask task,
+        TodoTaskApiTaskInput input, IReadOnlyList<TodoTask> candidates)
+    {
+        var nextIds = (input.LinkedTaskIds ?? []).Where(id => id != task.Id).Distinct(StringComparer.Ordinal).ToArray();
+        var previousIds = task.LinkedTaskIds.ToHashSet(StringComparer.Ordinal);
+        var nextSet = nextIds.ToHashSet(StringComparer.Ordinal);
+        var changedTargets = new List<(TodoTask Task, List<string> PreviousIds)>();
+        var client = _desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore);
+        try
+        {
+            foreach (var linked in candidates.Where(candidate => candidate.Id != task.Id &&
+                         (previousIds.Contains(candidate.Id) || nextSet.Contains(candidate.Id))))
+            {
+                var oldIds = linked.LinkedTaskIds.ToList();
+                var updatedIds = oldIds.ToList();
+                if (nextSet.Contains(linked.Id))
+                {
+                    if (!updatedIds.Contains(task.Id, StringComparer.Ordinal)) updatedIds.Add(task.Id);
+                }
+                else updatedIds.RemoveAll(id => id == task.Id);
+                if (oldIds.SequenceEqual(updatedIds, StringComparer.Ordinal)) continue;
+                var updated = await client.UpdateTaskAsync(peer, ToTodoTaskApiInput(linked, updatedIds), linked.Id);
+                if (updated is null) throw new InvalidOperationException($"A tarefa vinculada {TodoTaskDisplay.Reference(linked)} não foi encontrada no computador {peer.Name}.");
+                changedTargets.Add((linked, oldIds));
+                linked.LinkedTaskIds = updatedIds;
+            }
+
+            var result = await client.UpdateTaskAsync(peer, input, task.Id);
+            if (result is null) throw new InvalidOperationException("A tarefa não foi encontrada no computador remoto.");
+            task.LinkedTaskIds = nextIds.ToList();
+        }
+        catch
+        {
+            foreach (var changed in changedTargets.AsEnumerable().Reverse())
+            {
+                try { await client.UpdateTaskAsync(peer, ToTodoTaskApiInput(changed.Task, changed.PreviousIds), changed.Task.Id); }
+                catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException or CryptographicException) { }
+                changed.Task.LinkedTaskIds = changed.PreviousIds;
+            }
+            throw;
+        }
+    }
+
+    private static TodoTaskApiTaskInput ToTodoTaskApiInput(TodoTask task, IReadOnlyList<string>? linkedTaskIds = null)
+        => new(task.Title, task.Description, task.ReminderIntervalMinutes, task.CategoryColor, task.Urls, task.Attachments,
+            task.Checklist, task.CreatedAt, task.CompletedAt, task.LastReminderAt, task.PausedAt, task.PauseReason, task.PausedBy,
+            task.Tags, task.SolutionDescription, task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt,
+            ScheduledReminderSpecified: true, LinkedTaskIds: linkedTaskIds ?? task.LinkedTaskIds);
 
     private void _discoveryStatusForTaskTransfer(string computerName, string taskTitle)
     {
@@ -4039,6 +4090,8 @@ public partial class MainWindow : Window
             return;
         }
         _todoTasks.Remove(task);
+        foreach (var linked in _todoTasks)
+            linked.LinkedTaskIds.RemoveAll(id => string.Equals(id, task.Id, StringComparison.Ordinal));
         CloseCriticalTaskReminder(task.Id);
         SaveTodoTasks();
         RecordTodoTaskChange("excluída", task, $"Tarefa excluída: {TodoTaskDisplay.Reference(task)} {task.Title}");
@@ -4080,6 +4133,8 @@ public partial class MainWindow : Window
             changes.Add(after.ScheduledReminderAt is { } scheduled ? $"Lembrete agendado para {scheduled.LocalDateTime:g}" : "Lembrete agendado removido");
         if (before.IsCriticalReminder != after.IsCriticalReminder)
             changes.Add(after.IsCriticalReminder ? "Notificação máxima ativada" : "Notificação máxima desativada");
+        if (!before.LinkedTaskIds.SequenceEqual(after.LinkedTaskIds, StringComparer.Ordinal))
+            changes.Add("Vínculos entre tarefas atualizados");
         changes.AddRange(DescribeLineChanges(before.Attachments, after.Attachments, "anexo", taskLabel));
         changes.AddRange(DescribeLineChanges(before.Urls, after.Urls, "URL", taskLabel));
 
@@ -4200,7 +4255,7 @@ public partial class MainWindow : Window
         => new(task.Id, task.Title, task.Description, task.CreatedAt, task.CompletedAt, task.TaskNumber,
             task.ReminderIntervalMinutes, task.CategoryColor, task.LastReminderAt, task.Urls, task.Attachments,
             task.PausedAt, task.PauseReason, task.PausedBy, task.Checklist, task.Tags, task.SolutionDescription,
-            task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt);
+            task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt, task.LinkedTaskIds);
 
     private void ShowCriticalTaskReminder(TodoTask task)
     {
@@ -4222,7 +4277,25 @@ public partial class MainWindow : Window
             TaskNumber = task.TaskNumber, ReminderIntervalMinutes = task.ReminderIntervalMinutes, CategoryColor = task.CategoryColor,
             LastReminderAt = task.LastReminderAt, Urls = task.Urls, Attachments = task.Attachments, PausedAt = task.PausedAt,
             PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [], SolutionDescription = task.SolutionDescription,
-            ScheduledReminderAt = task.ScheduledReminderAt, IsCriticalReminder = task.IsCriticalReminder, ScheduledReminderSentAt = task.ScheduledReminderSentAt };
+            ScheduledReminderAt = task.ScheduledReminderAt, IsCriticalReminder = task.IsCriticalReminder, ScheduledReminderSentAt = task.ScheduledReminderSentAt,
+            LinkedTaskIds = task.LinkedTaskIds ?? [] };
+
+    private void UpdateTodoTaskLinks(TodoTask task, IReadOnlyList<string> linkedTaskIds)
+    {
+        var nextIds = linkedTaskIds.Where(id => !string.Equals(id, task.Id, StringComparison.Ordinal))
+            .Distinct(StringComparer.Ordinal).ToArray();
+        var nextSet = nextIds.ToHashSet(StringComparer.Ordinal);
+        var previousSet = task.LinkedTaskIds.ToHashSet(StringComparer.Ordinal);
+        foreach (var linked in _todoTasks.Where(candidate => previousSet.Contains(candidate.Id) || nextSet.Contains(candidate.Id)))
+        {
+            if (nextSet.Contains(linked.Id))
+            {
+                if (!linked.LinkedTaskIds.Contains(task.Id, StringComparer.Ordinal)) linked.LinkedTaskIds.Add(task.Id);
+            }
+            else linked.LinkedTaskIds.RemoveAll(id => string.Equals(id, task.Id, StringComparison.Ordinal));
+        }
+        task.LinkedTaskIds = nextIds.ToList();
+    }
 
     private async Task TransformClipboardAsync(VoiceCommandInvocation? voiceCommand = null)
     {

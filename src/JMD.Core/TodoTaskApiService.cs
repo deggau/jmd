@@ -19,7 +19,8 @@ public sealed record TodoTaskApiTaskInput(
     DateTimeOffset? ScheduledReminderAt = null,
     bool IsCriticalReminder = false,
     DateTimeOffset? ScheduledReminderSentAt = null,
-    bool ScheduledReminderSpecified = false);
+    bool ScheduledReminderSpecified = false,
+    IReadOnlyList<string>? LinkedTaskIds = null);
 
 public sealed record TodoTaskApiChecklistCompletion(bool IsCompleted, string? SolutionDescription = null);
 public sealed record TodoTaskApiTaskCompletion(string? SolutionDescription = null);
@@ -75,7 +76,8 @@ public sealed class TodoTaskApiService
                 SolutionDescription = input.SolutionDescription ?? string.Empty,
                 ScheduledReminderAt = input.ScheduledReminderAt,
                 IsCriticalReminder = input.IsCriticalReminder,
-                ScheduledReminderSentAt = input.ScheduledReminderSentAt
+                ScheduledReminderSentAt = input.ScheduledReminderSentAt,
+                LinkedTaskIds = input.LinkedTaskIds?.Distinct(StringComparer.Ordinal).ToList()
             };
             _tasks.SaveAll(_tasks.GetAll().Select(existing => existing.Id == task.Id ? task : existing));
             Record("criada", task, string.Empty, TaskSummary("Tarefa criada", task), source, deviceName);
@@ -115,7 +117,8 @@ public sealed class TodoTaskApiService
                 SolutionDescription = input.SolutionDescription ?? string.Empty,
                 ScheduledReminderAt = input.ScheduledReminderAt,
                 IsCriticalReminder = input.IsCriticalReminder,
-                ScheduledReminderSentAt = input.ScheduledReminderSentAt
+                ScheduledReminderSentAt = input.ScheduledReminderSentAt,
+                LinkedTaskIds = input.LinkedTaskIds?.Distinct(StringComparer.Ordinal).ToList()
             };
             tasks.Add(imported);
             _tasks.SaveAll(tasks.Where(task => task.Id != allocated.Id));
@@ -144,6 +147,7 @@ public sealed class TodoTaskApiService
                 IsCriticalReminder = input.ScheduledReminderSpecified ? input.IsCriticalReminder : previous.IsCriticalReminder,
                 ScheduledReminderSentAt = !input.ScheduledReminderSpecified || previous.ScheduledReminderAt == input.ScheduledReminderAt
                     ? previous.ScheduledReminderSentAt : null,
+                LinkedTaskIds = input.LinkedTaskIds?.Distinct(StringComparer.Ordinal).ToList() ?? previous.LinkedTaskIds,
                 CategoryColor = input.CategoryColor, Urls = input.Urls, Attachments = input.Attachments,
                 Checklist = input.Checklist?.ToList() ?? [], Tags = input.Tags is null ? previous.Tags : NormalizeTags(input.Tags),
                 SolutionDescription = input.SolutionDescription ?? previous.SolutionDescription
@@ -298,6 +302,9 @@ public sealed class TodoTaskApiService
             if (index < 0) return null;
             var task = tasks[index];
             tasks.RemoveAt(index);
+            tasks = tasks.Select(candidate => candidate.LinkedTaskIds?.Contains(taskId, StringComparer.Ordinal) == true
+                ? candidate with { LinkedTaskIds = candidate.LinkedTaskIds.Where(id => id != taskId).ToList() }
+                : candidate).ToList();
             _tasks.SaveAll(tasks);
             Record("excluída", task, TaskSummary("Antes da exclusão", task), string.Empty, source, deviceName);
             TasksChanged?.Invoke();
@@ -340,6 +347,7 @@ public sealed class TodoTaskApiService
            left.ScheduledReminderAt == right.ScheduledReminderAt && left.IsCriticalReminder == right.IsCriticalReminder &&
            left.Urls == right.Urls && left.Attachments == right.Attachments &&
            (left.Tags ?? []).SequenceEqual(right.Tags ?? [], StringComparer.OrdinalIgnoreCase) &&
+           (left.LinkedTaskIds ?? []).SequenceEqual(right.LinkedTaskIds ?? [], StringComparer.Ordinal) &&
            (left.Checklist ?? []).SequenceEqual(right.Checklist ?? []);
 
     private static string DescribeTaskChanges(TodoTaskEntry before, TodoTaskEntry after)

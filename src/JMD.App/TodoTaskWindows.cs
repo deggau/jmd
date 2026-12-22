@@ -35,6 +35,7 @@ internal sealed class TodoTask
     public DateTimeOffset? ScheduledReminderAt { get; set; }
     public bool IsCriticalReminder { get; set; }
     public DateTimeOffset? ScheduledReminderSentAt { get; set; }
+    public List<string> LinkedTaskIds { get; set; } = [];
     public string CategoryColor { get; set; } = "Verde";
     public DateTimeOffset? LastReminderAt { get; set; }
     public string Urls { get; set; } = "";
@@ -516,6 +517,9 @@ internal sealed class TodoTaskEditWindow : Window
     private readonly Action<string>? _hideTagSuggestion;
     private readonly List<string> _selectedTags = [];
     private readonly List<string> _availableTags = [];
+    private readonly IReadOnlyList<TodoTask> _availableTasks;
+    private readonly HashSet<string> _linkedTaskIds = new(StringComparer.Ordinal);
+    private readonly StackPanel _linkedTasksPanel = new();
     private TextBox? _newTagInput;
     private readonly StackPanel _checklistPanel = new();
     private readonly ComboBox? _destinationPicker;
@@ -537,6 +541,7 @@ internal sealed class TodoTaskEditWindow : Window
         }
     }
     public bool IsCriticalReminder => _criticalReminder.IsChecked == true;
+    public IReadOnlyList<string> LinkedTaskIds => _linkedTaskIds.ToArray();
     private bool HasInvalidReminderTime => _reminderDate.SelectedDate is not null && ScheduledReminderAt is null;
     public string CategoryColor => _categoryColor;
     public string Urls => _urls.Text.Trim();
@@ -551,9 +556,12 @@ internal sealed class TodoTaskEditWindow : Window
 
     public TodoTaskEditWindow(TodoTask? task = null, string initialDescription = "", string initialUrls = "", string initialAttachments = "",
         IReadOnlyList<DesktopPairedPeer>? connectedPeers = null, string? selectedPeerId = null,
-        IReadOnlyList<string>? suggestedTags = null, Action<string>? hideTagSuggestion = null)
+        IReadOnlyList<string>? suggestedTags = null, Action<string>? hideTagSuggestion = null,
+        IReadOnlyList<TodoTask>? availableTasks = null)
     {
         _hideTagSuggestion = hideTagSuggestion;
+        _availableTasks = availableTasks ?? [];
+        _linkedTaskIds.UnionWith(task?.LinkedTaskIds ?? []);
         Title = task is null ? "Nova tarefa" : "Editar tarefa";
         Width = 410; SizeToContent = SizeToContent.Height; WindowStyle = WindowStyle.None;
         ResizeMode = ResizeMode.NoResize; ShowInTaskbar = false; Topmost = true;
@@ -618,6 +626,29 @@ internal sealed class TodoTaskEditWindow : Window
         resourceFields.Children.Add(Label("URLs (uma por linha)"));
         StyleBox(_urls); _urls.FontSize = 11; _urls.Text = task?.Urls ?? initialUrls; _urls.Height = 36; _urls.AcceptsReturn = true; _urls.TextWrapping = TextWrapping.Wrap; _urls.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
         _urls.Margin = new Thickness(0, 4, 0, 8); resourceFields.Children.Add(_urls);
+        var linkedHeader = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        linkedHeader.Children.Add(Label("Tarefas vinculadas"));
+        var addTaskLink = CreateButton("\uE71B");
+        addTaskLink.FontFamily = new FontFamily("Segoe MDL2 Assets");
+        addTaskLink.Width = 25; addTaskLink.Height = 23; addTaskLink.Padding = new Thickness(0); addTaskLink.Margin = new Thickness(8, 0, 0, 0);
+        addTaskLink.ToolTip = "Vincular outra tarefa";
+        System.Windows.Automation.AutomationProperties.SetName(addTaskLink, "Vincular tarefa");
+        linkedHeader.Children.Add(addTaskLink);
+        resourceFields.Children.Add(linkedHeader);
+        _linkedTasksPanel.Margin = new Thickness(0, 4, 0, 8);
+        resourceFields.Children.Add(_linkedTasksPanel);
+        RenderLinkedTasks();
+        addTaskLink.Click += (_, _) =>
+        {
+            var options = _availableTasks.Where(candidate => candidate.Id != task?.Id && !_linkedTaskIds.Contains(candidate.Id))
+                .Select(candidate => new TodoTaskPickerOption(candidate, candidate.CreatedAt)).OrderByDescending(option => option.Task.CreatedAt).ToArray();
+            if (options.Length == 0) return;
+            var picker = new TodoTaskPickerWindow(options, "Vincular tarefa", "Selecione a tarefa relacionada.", "Vincular");
+            picker.Owner = this;
+            if (picker.ShowDialog() != true || picker.SelectedTask is not { } selected) return;
+            _linkedTaskIds.Add(selected.Id);
+            RenderLinkedTasks();
+        };
         var attachmentsHeader = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         attachmentsHeader.Children.Add(Label("Anexos"));
         var addAttachment = CreateButton("+");
@@ -684,6 +715,9 @@ internal sealed class TodoTaskEditWindow : Window
         intervalRow.Children.Add(_reminderInterval);
         panel.Children.Add(intervalRow);
 
+        // DatePicker's calendar is hosted in its own popup. Set its language explicitly
+        // so weekday/month names render correctly even when the host thread culture differs.
+        _reminderDate.Language = System.Windows.Markup.XmlLanguage.GetLanguage("pt-BR");
         _reminderDate.SelectedDate = task?.ScheduledReminderAt?.ToLocalTime().Date;
         _criticalReminder.Content = "Notificação máxima: som e popup até dispensar";
         _criticalReminder.IsChecked = task?.IsCriticalReminder == true;
@@ -691,6 +725,8 @@ internal sealed class TodoTaskEditWindow : Window
         _criticalReminder.Margin = new Thickness(0, 8, 0, 0);
         _criticalReminder.Style = (Style)System.Windows.Application.Current.FindResource("CompactToggleCheckBoxStyle");
         var scheduleContent = new StackPanel { Margin = new Thickness(12) };
+        System.Windows.Documents.TextElement.SetFontFamily(scheduleContent, new FontFamily("Segoe UI"));
+        scheduleContent.Language = System.Windows.Markup.XmlLanguage.GetLanguage("pt-BR");
         scheduleContent.Children.Add(new TextBlock { Text = "Data do lembrete", Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold });
         _reminderDate.Margin = new Thickness(0, 5, 0, 0);
         scheduleContent.Children.Add(_reminderDate);
@@ -709,7 +745,7 @@ internal sealed class TodoTaskEditWindow : Window
         {
             PlacementTarget = scheduleButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
             StaysOpen = false, AllowsTransparency = true,
-            Child = new Border { Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), BorderBrush = new SolidColorBrush(Color.FromRgb(72, 77, 89)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = scheduleContent }
+            Child = new Border { Language = System.Windows.Markup.XmlLanguage.GetLanguage("pt-BR"), Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), BorderBrush = new SolidColorBrush(Color.FromRgb(72, 77, 89)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = scheduleContent }
         };
         scheduleButton.Click += (_, _) => schedulePopup.IsOpen = true;
         applySchedule.Click += (_, _) => schedulePopup.IsOpen = false;
@@ -842,6 +878,23 @@ internal sealed class TodoTaskEditWindow : Window
         else
         {
             _tagOptions.Children.Add(new Border { Child = _newTagInput, CornerRadius = new CornerRadius(8), ClipToBounds = true, Margin = new Thickness(0, 0, 6, 5) });
+        }
+    }
+
+    private void RenderLinkedTasks()
+    {
+        _linkedTasksPanel.Children.Clear();
+        foreach (var id in _linkedTaskIds.ToArray())
+        {
+            var linked = _availableTasks.FirstOrDefault(candidate => candidate.Id == id);
+            if (linked is null) continue;
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 0, 2) };
+            row.Children.Add(new TextBlock { Text = $"{TodoTaskDisplay.Reference(linked)} {linked.Title}", Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 270, VerticalAlignment = VerticalAlignment.Center });
+            var remove = CreateButton("×");
+            remove.Width = 22; remove.Height = 20; remove.Padding = new Thickness(0); remove.Margin = new Thickness(6, 0, 0, 0); remove.ToolTip = "Remover vínculo";
+            remove.Click += (_, _) => { _linkedTaskIds.Remove(id); RenderLinkedTasks(); };
+            row.Children.Add(remove);
+            _linkedTasksPanel.Children.Add(row);
         }
     }
 
@@ -1268,21 +1321,23 @@ internal sealed class TodoTaskPickerWindow : Window
 
     public TodoTask? SelectedTask => (_list.SelectedItem as ListBoxItem)?.Tag is TodoTaskPickerOption option ? option.Task : null;
 
-    public TodoTaskPickerWindow(IReadOnlyList<TodoTaskPickerOption> options)
+    public TodoTaskPickerWindow(IReadOnlyList<TodoTaskPickerOption> options, string titleText = "Acrescentar à tarefa",
+        string hintText = "Selecione onde acrescentar o conteúdo copiado. As tarefas mais recentemente alteradas aparecem primeiro.",
+        string acceptText = "Acrescentar")
     {
         _options = options;
-        Title = "Acrescentar à tarefa"; Width = 520; Height = 590; MinWidth = 420; MinHeight = 440;
+        Title = titleText; Width = 520; Height = 590; MinWidth = 420; MinHeight = 440;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.CanResize; ShowInTaskbar = false; Topmost = true;
         Background = new SolidColorBrush(Color.FromRgb(23, 25, 31)); WindowStartupLocation = WindowStartupLocation.CenterScreen;
         var root = new DockPanel { Margin = new Thickness(20) };
         var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 12, 0, 0) };
         DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
         var cancel = MakeButton("Cancelar", false); cancel.Click += (_, _) => DialogResult = false; footer.Children.Add(cancel);
-        var add = MakeButton("Acrescentar", true); add.Margin = new Thickness(8, 0, 0, 0); add.Click += (_, _) => AcceptSelection(); footer.Children.Add(add);
-        var title = new TextBlock { Text = "Escolher tarefa ativa", FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 6) };
+        var add = MakeButton(acceptText, true); add.Margin = new Thickness(8, 0, 0, 0); add.Click += (_, _) => AcceptSelection(); footer.Children.Add(add);
+        var title = new TextBlock { Text = titleText, FontSize = 20, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White, Margin = new Thickness(0, 0, 0, 6) };
         WindowDragBehavior.Attach(this, title);
         DockPanel.SetDock(title, Dock.Top); root.Children.Add(title);
-        var hint = new TextBlock { Text = "Selecione onde acrescentar o conteúdo copiado. As tarefas mais recentemente alteradas aparecem primeiro.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
+        var hint = new TextBlock { Text = hintText, Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 12) };
         DockPanel.SetDock(hint, Dock.Top); root.Children.Add(hint);
         _search.Padding = new Thickness(9, 7, 9, 7); _search.FontSize = 13; _search.Foreground = Brushes.White;
         _search.Background = new SolidColorBrush(Color.FromRgb(36, 39, 48)); _search.BorderBrush = new SolidColorBrush(Color.FromRgb(58, 62, 72));
@@ -1492,6 +1547,8 @@ internal sealed class TodoTaskPanelWindow : Window
     private readonly System.Windows.Threading.DispatcherTimer _undoTimer = new() { Interval = TimeSpan.FromSeconds(30) };
     private readonly TextBlock _title;
     private readonly StackPanel _list = new();
+    private readonly ScrollViewer _taskScrollViewer = new() { VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+    private readonly Dictionary<(string TaskId, string PeerId), Border> _taskCards = [];
     private readonly StackPanel _tagFilterContainer = new() { Visibility = Visibility.Collapsed, Margin = new Thickness(0, 0, 0, 8) };
     private readonly WrapPanel _tagFilterOptions = new();
     private readonly HashSet<string> _selectedTagFilters = new(StringComparer.OrdinalIgnoreCase);
@@ -1628,7 +1685,8 @@ internal sealed class TodoTaskPanelWindow : Window
         historySearchRow.Children.Add(_historySearchBox);
         filterRow.Children.Add(historySearchRow);
         DockPanel.SetDock(filterRow, Dock.Top); content.Children.Add(filterRow);
-        content.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _list }); root.Children.Add(content);
+        _taskScrollViewer.Content = _list;
+        content.Children.Add(_taskScrollViewer); root.Children.Add(content);
         Content = root; UpdateComputerFilter(); Refresh();
         IsVisibleChanged += async (_, _) =>
         {
@@ -1639,6 +1697,9 @@ internal sealed class TodoTaskPanelWindow : Window
         Deactivated += (_, _) => { if (!_modalChildActive) Hide(); };
     }
 
+    public IReadOnlyList<TodoTask> GetTasksForLink(string? peerId)
+        => peerId is null ? _tasks.ToArray() : _remoteTasks.Where(item => item.PeerId == peerId).Select(item => item.Task).ToArray();
+
     public void Refresh()
     {
         if (_showBusinessmap)
@@ -1648,6 +1709,7 @@ internal sealed class TodoTaskPanelWindow : Window
         }
         TryPromotePendingUndo();
         _list.Children.Clear();
+        _taskCards.Clear();
         _title.Text = _searchOpen ? "Pesquisar" : _showHistory ? "Histórico" : "Tarefas";
         var historyDays = _historyPeriodFilter.SelectedIndex switch
         {
@@ -1696,6 +1758,7 @@ internal sealed class TodoTaskPanelWindow : Window
             var task = item.Task;
             var isHistoryItem = task.CompletedAt is not null;
             var card = new Border { Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), CornerRadius = new CornerRadius(9), Padding = new Thickness(12), Margin = new Thickness(0, 0, 0, 9) };
+            _taskCards[(task.Id, item.PeerId)] = card;
             var layout = new StackPanel();
             var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 0, 0, 4) };
             var peerId = item.IsRemote ? item.PeerId : null;
@@ -1902,6 +1965,14 @@ internal sealed class TodoTaskPanelWindow : Window
                     resourceLinks.Children.Add(new TextBlock { Text = $"📎 {System.IO.Path.GetFileName(path)}", Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 10, Margin = new Thickness(0, 0, 10, 2), ToolTip = $"Anexo no computador {item.ComputerName}" });
                 else resourceLinks.Children.Add(ResourceLinkButton($"📎 {System.IO.Path.GetFileName(path)}", path));
             }
+            foreach (var linkedId in task.LinkedTaskIds)
+            {
+                var linkedTask = item.IsRemote
+                    ? entries.FirstOrDefault(candidate => candidate.Task.Id == linkedId && candidate.PeerId == item.PeerId)?.Task
+                    : _tasks.FirstOrDefault(candidate => candidate.Id == linkedId);
+                if (linkedTask is null) continue;
+                resourceLinks.Children.Add(TaskLinkButton($"↔ {TodoTaskDisplay.Reference(linkedTask)} {linkedTask.Title}", () => NavigateToTask(linkedId, item.IsRemote ? item.PeerId : null)));
+            }
             if (resourceLinks.Children.Count > 0) body.Children.Add(resourceLinks);
             layout.Children.Add(body); card.Child = layout; _list.Children.Add(card);
             }
@@ -1928,6 +1999,37 @@ internal sealed class TodoTaskPanelWindow : Window
         _searchIncludesHistory = false;
         _includeHistoryToggle.IsChecked = false;
         Refresh();
+    }
+
+    private void NavigateToTask(string taskId, string? peerId)
+    {
+        var target = peerId is null
+            ? _tasks.FirstOrDefault(candidate => candidate.Id == taskId)
+            : _remoteTasks.FirstOrDefault(candidate => candidate.PeerId == peerId && candidate.Task.Id == taskId)?.Task;
+        if (target is null) return;
+
+        _selectedComputerId = peerId ?? LocalComputerFilter;
+        _showHistory = target.CompletedAt is not null;
+        _searchOpen = false;
+        _searchIncludesHistory = false;
+        _taskSearchBox.Clear();
+        _historySearchBox.Clear();
+        _selectedTagFilters.Clear();
+        UpdateComputerFilter();
+        Refresh();
+
+        var key = (taskId, peerId ?? string.Empty);
+        if (!_taskCards.TryGetValue(key, out var card)) return;
+        card.BringIntoView();
+        card.BorderBrush = new SolidColorBrush(Color.FromRgb(180, 243, 106));
+        card.BorderThickness = new Thickness(2);
+        var highlightTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        highlightTimer.Tick += (_, _) =>
+        {
+            highlightTimer.Stop();
+            card.BorderThickness = new Thickness(0);
+        };
+        highlightTimer.Start();
     }
 
     private async Task ToggleHistoryViewAsync()
@@ -2123,7 +2225,8 @@ internal sealed class TodoTaskPanelWindow : Window
             TaskNumber = task.TaskNumber, ReminderIntervalMinutes = task.ReminderIntervalMinutes, CategoryColor = task.CategoryColor,
             LastReminderAt = task.LastReminderAt, ScheduledReminderAt = task.ScheduledReminderAt, IsCriticalReminder = task.IsCriticalReminder,
             ScheduledReminderSentAt = task.ScheduledReminderSentAt, Urls = task.Urls, Attachments = task.Attachments, PausedAt = task.PausedAt,
-            PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [], SolutionDescription = task.SolutionDescription };
+            PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [], SolutionDescription = task.SolutionDescription,
+            LinkedTaskIds = task.LinkedTaskIds ?? [] };
 
     private sealed record RemoteTodoTask(TodoTask Task, string ComputerName, bool IsRemote, string PeerId);
 
@@ -2316,6 +2419,19 @@ internal sealed class TodoTaskPanelWindow : Window
         return button;
     }
 
+    private static Button TaskLinkButton(string label, Action openTask)
+    {
+        var button = new Button
+        {
+            Content = label, ToolTip = "Abrir tarefa vinculada", MaxWidth = 240,
+            Margin = new Thickness(0, 0, 10, 2), Padding = new Thickness(0),
+            Background = Brushes.Transparent, Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)),
+            BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand, FontSize = 10
+        };
+        button.Click += (_, _) => openTask();
+        return button;
+    }
+
     private void RunUndoableAction(Action action)
     {
         _pendingUndoSnapshot = CaptureTaskSnapshot();
@@ -2378,10 +2494,11 @@ internal sealed class TodoTaskPanelWindow : Window
         => _tasks.Select(task => new TodoTaskEntry(task.Id, task.Title, task.Description, task.CreatedAt, task.CompletedAt,
             task.TaskNumber, task.ReminderIntervalMinutes, task.CategoryColor, task.LastReminderAt, task.Urls, task.Attachments,
             task.PausedAt, task.PauseReason, task.PausedBy, [.. task.Checklist], [.. task.Tags], task.SolutionDescription,
-            task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt)).ToList();
+            task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt, [.. task.LinkedTaskIds])).ToList();
 
     private static bool TaskSnapshotsEqual(IReadOnlyList<TodoTaskEntry> left, IReadOnlyList<TodoTaskEntry> right)
         => left.Count == right.Count && left.Zip(right).All(pair =>
-            (pair.First with { Checklist = null }) == (pair.Second with { Checklist = null }) &&
-            (pair.First.Checklist ?? []).SequenceEqual(pair.Second.Checklist ?? []));
+            (pair.First with { Checklist = null, LinkedTaskIds = null }) == (pair.Second with { Checklist = null, LinkedTaskIds = null }) &&
+            (pair.First.Checklist ?? []).SequenceEqual(pair.Second.Checklist ?? []) &&
+            (pair.First.LinkedTaskIds ?? []).SequenceEqual(pair.Second.LinkedTaskIds ?? [], StringComparer.Ordinal));
 }

@@ -106,6 +106,27 @@ public sealed class TodoTaskApiServiceTests : IDisposable
     }
 
     [Fact]
+    public void Linked_tasks_are_created_and_updated_without_duplicate_ids()
+    {
+        var task = _service.Create(new TodoTaskApiTaskInput("Tarefa A", LinkedTaskIds: ["task-b", "task-b"]));
+        Assert.Equal(["task-b"], task.LinkedTaskIds);
+
+        var updated = _service.Update(task.Id, new TodoTaskApiTaskInput("Tarefa A", LinkedTaskIds: ["task-c"]));
+        Assert.Equal(["task-c"], updated!.LinkedTaskIds);
+    }
+
+    [Fact]
+    public void Deleting_task_removes_incoming_task_links()
+    {
+        var linked = _service.Create(new TodoTaskApiTaskInput("Tarefa vinculada"));
+        var source = _service.Create(new TodoTaskApiTaskInput("Tarefa de origem", LinkedTaskIds: [linked.Id]));
+
+        _service.Delete(linked.Id);
+
+        Assert.Empty(_service.GetTask(source.Id)!.LinkedTaskIds ?? []);
+    }
+
+    [Fact]
     public void Add_attachments_to_existing_task_preserves_previous_files_and_records_device_origin()
     {
         var task = _service.Create(new TodoTaskApiTaskInput("Com comprovantes", Attachments: "C:\\old.pdf"));

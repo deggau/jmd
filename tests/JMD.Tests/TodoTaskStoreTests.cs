@@ -28,6 +28,20 @@ public sealed class TodoTaskStoreTests : IDisposable
     }
 
     [Fact]
+    public void Linked_task_ids_are_persisted()
+    {
+        var task = new TodoTaskEntry("task-1", "Tarefa principal", "", DateTimeOffset.Now,
+            TaskNumber: 1, LinkedTaskIds: ["task-2", "task-3"]);
+        var store = new TodoTaskStore(DatabasePath);
+
+        store.SaveAll([task]);
+
+        var loaded = Assert.Single(new TodoTaskStore(DatabasePath).GetAll());
+        Assert.Equal(task.Id, loaded.Id);
+        Assert.Equal(task.LinkedTaskIds, loaded.LinkedTaskIds);
+    }
+
+    [Fact]
     public void Reminder_interval_and_category_are_persisted_and_reminders_can_be_marked_sent()
     {
         var store = new TodoTaskStore(DatabasePath);
