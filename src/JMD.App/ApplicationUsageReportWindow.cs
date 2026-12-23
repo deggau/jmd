@@ -46,6 +46,8 @@ internal sealed class ApplicationUsageReportWindow : Window
     private ScrollViewer? _detailScroll;
     private ScrollViewer? _audioScroll;
     private int _summaryMode;
+    private Border? _timelinePanel;
+    private Border? _summaryPanel;
     private int _loadGeneration;
     private DateTime _viewportStart;
     private DateTime _viewportEnd;
@@ -122,7 +124,7 @@ internal sealed class ApplicationUsageReportWindow : Window
         var body = new Grid();
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.2, GridUnitType.Star) });
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var timelinePanel = new Border { Background = PanelBrush(), BorderBrush = PanelBorder(), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Padding = new Thickness(12), Margin = new Thickness(0, 0, 12, 0) };
+        var timelinePanel = _timelinePanel = new Border { Background = PanelBrush(), BorderBrush = PanelBorder(), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Padding = new Thickness(12), Margin = new Thickness(0, 0, 12, 0) };
         var timelineStack = new DockPanel();
         var hint = new TextBlock { Text = "Arraste a faixa para navegar e as extremidades para ajustar o período. Cinza: sem dados (PC desligado/suspenso ou monitoramento desativado).", Foreground = Muted(), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
         DockPanel.SetDock(hint, Dock.Bottom); timelineStack.Children.Add(hint);
@@ -149,7 +151,7 @@ internal sealed class ApplicationUsageReportWindow : Window
         timelinePanel.Child = timelineStack;
         body.Children.Add(timelinePanel);
 
-        var summary = new Border { Background = PanelBrush(), BorderBrush = PanelBorder(), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Padding = new Thickness(12) };
+        var summary = _summaryPanel = new Border { Background = PanelBrush(), BorderBrush = PanelBorder(), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Padding = new Thickness(12) };
         var summaryStack = new DockPanel();
         var summaryHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         var summaryModes = new StackPanel { Orientation = Orientation.Horizontal };
@@ -316,6 +318,13 @@ internal sealed class ApplicationUsageReportWindow : Window
         if (_softwareScroll is not null) _softwareScroll.Visibility = mode == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_detailScroll is not null) _detailScroll.Visibility = mode == 1 ? Visibility.Visible : Visibility.Collapsed;
         if (_audioScroll is not null) _audioScroll.Visibility = mode == 2 ? Visibility.Visible : Visibility.Collapsed;
+        if (_timelinePanel is not null) _timelinePanel.Visibility = mode == 1 ? Visibility.Collapsed : Visibility.Visible;
+        if (_summaryPanel is not null)
+        {
+            Grid.SetColumn(_summaryPanel, mode == 1 ? 0 : 1);
+            Grid.SetColumnSpan(_summaryPanel, mode == 1 ? 2 : 1);
+            _summaryPanel.Margin = mode == 1 ? new Thickness(0) : new Thickness(0);
+        }
     }
 
     private void UpdateAudioSummary()
