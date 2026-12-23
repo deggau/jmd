@@ -1,0 +1,82 @@
+namespace JMD.Core;
+
+public sealed record ApplicationUsageDetailRecord(string ProcessName, string WindowTitle, string BrowserSite, long ActiveSeconds, long Interactions);
+public sealed record ApplicationUsageDetailGroup(string Name, long ActiveSeconds, long Interactions, IReadOnlyList<string> Contexts);
+
+public static class ApplicationUsageReportPolicy
+{
+    public static (DateTime Start, DateTime End) Zoom(DateTime start, DateTime end, double selectionStart, double selectionEnd)
+    {
+        if (end <= start) throw new ArgumentOutOfRangeException(nameof(end));
+        var rangeTicks = (end - start).Ticks;
+        var from = Math.Clamp(selectionStart, 0, 1);
+        var to = Math.Clamp(selectionEnd, 0, 1);
+        if (to <= from) throw new ArgumentException("A seleção precisa ter duração positiva.");
+        return (start.AddTicks((long)(rangeTicks * from)), start.AddTicks((long)(rangeTicks * to)));
+    }
+
+    public static (DateTime Start, DateTime End) Shift(DateTime start, DateTime end, int direction)
+    {
+        if (end <= start) throw new ArgumentOutOfRangeException(nameof(end));
+        if (direction == 0) return (start, end);
+        var offset = (end - start).Ticks * Math.Sign(direction);
+        return (start.AddTicks(offset), end.AddTicks(offset));
+    }
+
+    public static (string Name, string Context) GetDetailedIdentity(string processName, string? windowTitle, string? browserSite)
+    {
+        processName = string.IsNullOrWhiteSpace(processName) ? "Aplicativo desconhecido" : processName.Trim();
+        var title = (windowTitle ?? string.Empty).Trim();
+        var site = (browserSite ?? string.Empty).Trim().TrimEnd('.').ToLowerInvariant();
+        if (site.Length > 0)
+        {
+            var name = site switch
+            {
+                "chat.google.com" => "Google Chat",
+                "mail.google.com" => "Gmail",
+                "meet.google.com" => "Google Meet",
+                "drive.google.com" => "Google Drive",
+                "docs.google.com" => "Google Docs",
+                "calendar.google.com" => "Google Calendar",
+                _ => site.StartsWith("www.", StringComparison.Ordinal) ? site[4..] : site
+            };
+            return (name, $"Navegador: {processName} · {site}");
+        }
+
+        var suffix = processName.ToLowerInvariant() switch
+        {
+            "chrome" => " - Google Chrome",
+            "msedge" => " - Microsoft Edge",
+            "firefox" => " - Mozilla Firefox",
+            "brave" => " - Brave",
+            _ => string.Empty
+        };
+        if (suffix.Length > 0 && title.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)) title = title[..^suffix.Length].Trim();
+        if (suffix.Length > 0)
+        {
+            var separator = title.LastIndexOf(" - ", StringComparison.Ordinal);
+            if (separator > 0) title = title[..separator].Trim();
+        }
+        return string.IsNullOrWhiteSpace(title)
+            ? (processName, string.Empty)
+            : (title, suffix.Length == 0 ? $"Janela: {title}" : $"Navegador: {processName} · título da janela: {windowTitle}");
+    }
+
+    public static bool IsDetailsVisible(bool detailsMode) => detailsMode;
+
+    public static bool IsMouseScrollMessage(int message) => message is 0x020A or 0x020E;
+
+    public static IReadOnlyList<ApplicationUsageDetailGroup> GroupDetails(IEnumerable<ApplicationUsageDetailRecord> records)
+        => records
+            .Select(record => (Record: record, Identity: GetDetailedIdentity(record.ProcessName, record.WindowTitle, record.BrowserSite)))
+            .GroupBy(item => item.Identity.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new ApplicationUsageDetailGroup(
+                group.Key,
+                group.Sum(item => item.Record.ActiveSeconds),
+                group.Sum(item => item.Record.Interactions),
+                group.Select(item => item.Identity.Context).Where(context => !string.IsNullOrWhiteSpace(context))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(context => context, StringComparer.OrdinalIgnoreCase).ToArray()))
+            .OrderByDescending(group => group.ActiveSeconds)
+            .ThenBy(group => group.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+}

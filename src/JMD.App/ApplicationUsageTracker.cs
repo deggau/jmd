@@ -6,6 +6,7 @@ using System.Threading.Channels;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Threading;
+using JMD.Core;
 using Microsoft.Data.Sqlite;
 
 namespace JMD.App;
@@ -13,14 +14,14 @@ namespace JMD.App;
 internal sealed record ApplicationUsageSession(
     string Id, string SessionId, DateTimeOffset StartedAt, DateTimeOffset EndedAt, string ProcessName, string WindowTitle, string BrowserSite,
     long ActiveSeconds, long IdleSeconds, long LeftClicks, long DoubleClicks, long RightClicks,
-    long Shortcuts, long TypedKeys);
+    long Shortcuts, long TypedKeys, long Scrolls);
 
 internal sealed record ApplicationAudioUsageSession(
     string Id, DateTimeOffset StartedAt, DateTimeOffset EndedAt, string ProcessName, string Direction, long ActiveSeconds);
 
 internal sealed record ApplicationUsageSummary(
     string ProcessName, string WindowTitle, long Sessions, long ActiveSeconds, long IdleSeconds,
-    long LeftClicks, long DoubleClicks, long RightClicks, long Shortcuts, long TypedKeys);
+    long LeftClicks, long DoubleClicks, long RightClicks, long Shortcuts, long TypedKeys, long Scrolls);
 
 internal sealed class ApplicationUsageStore
 {
@@ -48,7 +49,8 @@ internal sealed class ApplicationUsageStore
                 double_clicks INTEGER NOT NULL,
                 right_clicks INTEGER NOT NULL,
                 shortcuts INTEGER NOT NULL,
-                typed_keys INTEGER NOT NULL
+                typed_keys INTEGER NOT NULL,
+                scrolls INTEGER NOT NULL DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_app_usage_started ON app_usage_segments(started_utc);
             CREATE TABLE IF NOT EXISTS app_audio_usage_segments (
@@ -69,6 +71,13 @@ internal sealed class ApplicationUsageStore
             migration.ExecuteNonQuery();
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 1 && ex.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase)) { }
+        try
+        {
+            using var migration = connection.CreateCommand();
+            migration.CommandText = "ALTER TABLE app_usage_segments ADD COLUMN scrolls INTEGER NOT NULL DEFAULT 0;";
+            migration.ExecuteNonQuery();
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 1 && ex.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase)) { }
     }
 
     public void Save(ApplicationUsageSession session)
@@ -77,8 +86,8 @@ internal sealed class ApplicationUsageStore
         using var command = connection.CreateCommand();
         command.CommandText = """
             INSERT INTO app_usage_segments (id, session_id, started_utc, ended_utc, process_name, window_title, browser_site,
-                active_seconds, idle_seconds, left_clicks, double_clicks, right_clicks, shortcuts, typed_keys)
-            VALUES ($id, $session, $started, $ended, $process, $title, $site, $active, $idle, $left, $double, $right, $shortcuts, $typed);
+                active_seconds, idle_seconds, left_clicks, double_clicks, right_clicks, shortcuts, typed_keys, scrolls)
+            VALUES ($id, $session, $started, $ended, $process, $title, $site, $active, $idle, $left, $double, $right, $shortcuts, $typed, $scrolls);
             """;
         command.Parameters.AddWithValue("$id", session.Id);
         command.Parameters.AddWithValue("$session", session.SessionId);
@@ -94,6 +103,7 @@ internal sealed class ApplicationUsageStore
         command.Parameters.AddWithValue("$right", session.RightClicks);
         command.Parameters.AddWithValue("$shortcuts", session.Shortcuts);
         command.Parameters.AddWithValue("$typed", session.TypedKeys);
+        command.Parameters.AddWithValue("$scrolls", session.Scrolls);
         command.ExecuteNonQuery();
     }
 
@@ -104,7 +114,7 @@ internal sealed class ApplicationUsageStore
         command.CommandText = """
             SELECT process_name, window_title, COUNT(DISTINCT session_id),
                    SUM(active_seconds), SUM(idle_seconds), SUM(left_clicks), SUM(double_clicks),
-                   SUM(right_clicks), SUM(shortcuts), SUM(typed_keys)
+                   SUM(right_clicks), SUM(shortcuts), SUM(typed_keys), SUM(scrolls)
             FROM app_usage_segments
             WHERE started_utc < $end AND ended_utc >= $start
             GROUP BY process_name, window_title
@@ -117,7 +127,7 @@ internal sealed class ApplicationUsageStore
         while (reader.Read())
             results.Add(new ApplicationUsageSummary(reader.GetString(0), reader.GetString(1), reader.GetInt64(2),
                 reader.GetInt64(3), reader.GetInt64(4), reader.GetInt64(5), reader.GetInt64(6),
-                reader.GetInt64(7), reader.GetInt64(8), reader.GetInt64(9)));
+                reader.GetInt64(7), reader.GetInt64(8), reader.GetInt64(9), reader.GetInt64(10)));
         return results;
     }
 
@@ -127,7 +137,7 @@ internal sealed class ApplicationUsageStore
         using var command = connection.CreateCommand();
         command.CommandText = """
             SELECT id, session_id, started_utc, ended_utc, process_name, window_title, browser_site, active_seconds,
-                   idle_seconds, left_clicks, double_clicks, right_clicks, shortcuts, typed_keys
+                   idle_seconds, left_clicks, double_clicks, right_clicks, shortcuts, typed_keys, scrolls
             FROM app_usage_segments
             WHERE started_utc < $end AND ended_utc >= $start
             ORDER BY started_utc;
@@ -141,7 +151,7 @@ internal sealed class ApplicationUsageStore
                 DateTimeOffset.Parse(reader.GetString(2), System.Globalization.CultureInfo.InvariantCulture),
                 DateTimeOffset.Parse(reader.GetString(3), System.Globalization.CultureInfo.InvariantCulture),
                 reader.GetString(4), reader.GetString(5), reader.GetString(6), reader.GetInt64(7), reader.GetInt64(8),
-                reader.GetInt64(9), reader.GetInt64(10), reader.GetInt64(11), reader.GetInt64(12), reader.GetInt64(13)));
+                reader.GetInt64(9), reader.GetInt64(10), reader.GetInt64(11), reader.GetInt64(12), reader.GetInt64(13), reader.GetInt64(14)));
         return results;
     }
 
@@ -429,10 +439,12 @@ internal sealed class ApplicationUsageTracker : IDisposable
         if (code >= 0)
         {
             var kind = message.ToInt32();
-            if (kind is WmLeftButtonDown or WmLeftButtonDoubleClick or WmRightButtonDown && _session is { } session && GetForegroundProcessId() == session.ProcessId)
+            if (_session is { } session && GetForegroundProcessId() == session.ProcessId)
             {
                 var info = Marshal.PtrToStructure<MouseHookData>(data);
-                if ((info.Flags & 0x01) == 0)
+                if ((info.Flags & 0x03) == 0 && ApplicationUsageReportPolicy.IsMouseScrollMessage(kind))
+                    session.Scrolls++;
+                else if ((info.Flags & 0x03) == 0 && kind is WmLeftButtonDown or WmLeftButtonDoubleClick or WmRightButtonDown)
                 {
                     if (kind == WmRightButtonDown) session.RightClicks++;
                     else
@@ -495,19 +507,19 @@ internal sealed class ApplicationUsageTracker : IDisposable
         public string ProcessName { get; } = processName;
         public string WindowTitle { get; } = windowTitle;
         public string BrowserSite { get; } = browserSite;
-        public long ActiveSeconds, IdleSeconds, LeftClicks, DoubleClicks, RightClicks, Shortcuts, TypedKeys;
+        public long ActiveSeconds, IdleSeconds, LeftClicks, DoubleClicks, RightClicks, Shortcuts, TypedKeys, Scrolls;
         private long SegmentNumber;
-        public bool HasSegmentData => EndedAt > SegmentStartedAt || ActiveSeconds + IdleSeconds + LeftClicks + DoubleClicks + RightClicks + Shortcuts + TypedKeys > 0;
+        public bool HasSegmentData => EndedAt > SegmentStartedAt || ActiveSeconds + IdleSeconds + LeftClicks + DoubleClicks + RightClicks + Shortcuts + TypedKeys + Scrolls > 0;
         public ApplicationUsageSession ToRecord()
         {
             return new ApplicationUsageSession($"{Id}:{Interlocked.Increment(ref SegmentNumber)}", Id, SegmentStartedAt, EndedAt, ProcessName, WindowTitle, BrowserSite,
-                ActiveSeconds, IdleSeconds, LeftClicks, DoubleClicks, RightClicks, Shortcuts, TypedKeys);
+                ActiveSeconds, IdleSeconds, LeftClicks, DoubleClicks, RightClicks, Shortcuts, TypedKeys, Scrolls);
         }
 
         public void ResetSegment()
         {
             SegmentStartedAt = EndedAt;
-            ActiveSeconds = IdleSeconds = LeftClicks = DoubleClicks = RightClicks = Shortcuts = TypedKeys = 0;
+            ActiveSeconds = IdleSeconds = LeftClicks = DoubleClicks = RightClicks = Shortcuts = TypedKeys = Scrolls = 0;
         }
     }
 
