@@ -109,6 +109,11 @@ public sealed class AppPresentationStateTests
         Assert.Equal("Ctrl+Shift+Up", ShortcutDefaults.ForCommand("draftSave"));
         Assert.Equal("Ctrl+Shift+Down", ShortcutDefaults.ForCommand("draftRestore"));
         Assert.Equal("Ctrl+Alt+Shift+V", ShortcutDefaults.ForCommand("screenShare"));
+        Assert.Equal("Ctrl+.", ShortcutDefaults.ForCommand("copyExplorerPaths"));
+        Assert.Equal("Ctrl+Alt+H", ShortcutDefaults.ForCommand("applicationUsageReport"));
+        Assert.True(ShortcutParser.TryParse(ShortcutDefaults.ForCommand("copyExplorerPaths"), out var pathBinding, out _));
+        Assert.Equal(0xBE, pathBinding?.VirtualKey);
+        Assert.Equal("Ctrl+.", pathBinding?.ToString());
         Assert.True(ShortcutParser.TryParse(ShortcutDefaults.ForCommand("jsonPretty"), out _, out _));
         Assert.True(ShortcutParser.TryParse(ShortcutDefaults.ForCommand("jsonCompact"), out _, out _));
         Assert.True(ShortcutParser.TryParse(ShortcutDefaults.ForCommand("draftSave"), out var saveBinding, out _));

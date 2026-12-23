@@ -449,6 +449,8 @@ internal sealed class UserSettings
         ["draftRestore"] = ShortcutDefaults.ForCommand("draftRestore"),
         ["repeatNotification"] = ShortcutDefaults.ForCommand("repeatNotification"),
         ["searchFiles"] = ShortcutDefaults.ForCommand("searchFiles"),
+        ["copyExplorerPaths"] = ShortcutDefaults.ForCommand("copyExplorerPaths"),
+        ["applicationUsageReport"] = ShortcutDefaults.ForCommand("applicationUsageReport"),
         ["screenShare"] = ShortcutDefaults.ForCommand("screenShare"),
         ["disableJmdForApp"] = ShortcutDefaults.ForCommand("disableJmdForApp"),
         ["enableJmdForApp"] = ShortcutDefaults.ForCommand("enableJmdForApp"),
@@ -576,6 +578,8 @@ internal sealed class SettingsStore
                     loaded.Shortcuts.TryAdd("todoPanelClose", "Ctrl+Alt+Right");
                     loaded.Shortcuts.TryAdd("repeatNotification", ShortcutDefaults.ForCommand("repeatNotification"));
                     loaded.Shortcuts.TryAdd("searchFiles", ShortcutDefaults.ForCommand("searchFiles"));
+                    loaded.Shortcuts.TryAdd("copyExplorerPaths", ShortcutDefaults.ForCommand("copyExplorerPaths"));
+                    loaded.Shortcuts.TryAdd("applicationUsageReport", ShortcutDefaults.ForCommand("applicationUsageReport"));
                     loaded.Shortcuts.TryAdd("upperCase", ShortcutDefaults.ForCommand("upperCase"));
                     loaded.Shortcuts.TryAdd("lowerCase", ShortcutDefaults.ForCommand("lowerCase"));
                     loaded.Shortcuts.TryAdd("titleCase", ShortcutDefaults.ForCommand("titleCase"));

@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
 using Button = System.Windows.Controls.Button;
@@ -29,6 +30,7 @@ internal sealed class ApplicationUsageReportWindow : Window
     private readonly StackPanel _softwareList = new();
     private readonly StackPanel _detailList = new();
     private readonly StackPanel _audioSummaryList = new();
+    private readonly TextBlock _audioEmptyState = new() { Text = "Nenhum dado de áudio neste período. O histórico é registrado somente após ativar o monitoramento.", Foreground = Brushes.White, Background = new SolidColorBrush(Color.FromArgb(190, 30, 33, 40)), FontSize = 11, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center, HorizontalAlignment = System.Windows.HorizontalAlignment.Center, VerticalAlignment = System.Windows.VerticalAlignment.Center, Margin = new Thickness(24, 28, 24, 12), Padding = new Thickness(8) };
     private readonly TextBlock _rangeLabel = new();
     private readonly TextBlock _focusTotal = new();
     private readonly TextBlock _idleTotal = new();
@@ -42,6 +44,7 @@ internal sealed class ApplicationUsageReportWindow : Window
     private Button? _focusModeButton;
     private Button? _audioModeButton;
     private int _loadGeneration;
+    private readonly DispatcherTimer _audioRefreshTimer = new() { Interval = TimeSpan.FromSeconds(5) };
 
     public ApplicationUsageReportWindow(ApplicationUsageStore store)
     {
@@ -110,14 +113,15 @@ internal sealed class ApplicationUsageReportWindow : Window
         body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var timelinePanel = new Border { Background = PanelBrush(), BorderBrush = PanelBorder(), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(9), Padding = new Thickness(12), Margin = new Thickness(0, 0, 12, 0) };
         var timelineStack = new DockPanel();
-        var hint = new TextBlock { Text = "Arraste a seleção para ajustar o intervalo. Cinza: sem dados (PC desligado/suspenso ou monitoramento desativado).", Foreground = Muted(), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
+        var hint = new TextBlock { Text = "Arraste a faixa para navegar e as extremidades para ajustar o período. Cinza: sem dados (PC desligado/suspenso ou monitoramento desativado).", Foreground = Muted(), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
         DockPanel.SetDock(hint, Dock.Bottom); timelineStack.Children.Add(hint);
         var focusView = new StackPanel();
         focusView.Children.Add(_timeline);
         var audioView = new Grid { Visibility = Visibility.Collapsed };
-        audioView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(225) });
+        audioView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(165) });
         audioView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         audioView.Children.Add(_audioTimeline);
+        audioView.Children.Add(_audioEmptyState);
         var audioSummary = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
         var audioSummaryTitle = new TextBlock { Text = "Tempo com atividade de áudio por aplicativo", Foreground = Muted(), FontSize = 11, Margin = new Thickness(0, 0, 0, 6) };
         DockPanel.SetDock(audioSummaryTitle, Dock.Top); audioSummary.Children.Add(audioSummaryTitle);
@@ -161,6 +165,9 @@ internal sealed class ApplicationUsageReportWindow : Window
         _audioTimeline.RangeChanged += (_, _) => UpdateAudioSummary();
         _timeline.SegmentHovered += (_, text) => _rangeLabel.Text = text ?? FormatRange();
         _audioTimeline.SegmentHovered += (_, text) => _rangeLabel.Text = text ?? FormatRange();
+        _audioRefreshTimer.Tick += async (_, _) => await RefreshAudioTimelineAsync();
+        _audioRefreshTimer.Start();
+        Closed += (_, _) => _audioRefreshTimer.Stop();
         SetSummaryMode(false);
         SetTimelineMode(false);
         _ = LoadRangeAsync();
@@ -186,6 +193,7 @@ internal sealed class ApplicationUsageReportWindow : Window
         if (generation != _loadGeneration) return;
         _segments = segmentsTask.Result;
         _audioSegments = audioTask.Result;
+        _audioEmptyState.Visibility = _audioSegments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _timeline.SetRange(start, end.AddDays(1), _segments);
         _audioTimeline.SetRange(start, end.AddDays(1), _audioSegments.Select(segment => new ApplicationUsageSession(segment.Id, segment.Id,
             segment.StartedAt, segment.EndedAt, $"{segment.ProcessName} · {segment.Direction}", string.Empty, string.Empty,
@@ -255,7 +263,7 @@ internal sealed class ApplicationUsageReportWindow : Window
                 var active = contextGroup.Sum(item => item.Segment.ActiveSeconds);
                 var contextInteractions = contextGroup.Sum(item => item.Segment.LeftClicks + item.Segment.DoubleClicks + item.Segment.RightClicks + item.Segment.Shortcuts + item.Segment.TypedKeys);
                 appContent.Children.Add(new TextBlock { Text = $"↳ {contextGroup.Key} · {FormatDuration(active)} · {contextInteractions:N0} interações", Foreground = Muted(), FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(7, 1, 0, 1) });
-                if (!string.IsNullOrWhiteSpace(first.Identity.Context) && !contextGroup.Key.Equals(applicationGroup.Key, StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(first.Identity.Context))
                     appContent.Children.Add(new TextBlock { Text = first.Identity.Context, Foreground = Muted(), FontSize = 9, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(17, 0, 0, 3) });
             }
             _detailList.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(39, 42, 50)), BorderBrush = ApplicationUsageColors.For(applicationGroup.Key), BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(5), Padding = new Thickness(9), Margin = new Thickness(0, 0, 0, 7), Child = appContent });
@@ -311,6 +319,26 @@ internal sealed class ApplicationUsageReportWindow : Window
         }
     }
 
+    private async Task RefreshAudioTimelineAsync()
+    {
+        if (!IsVisible || _startPicker.SelectedDate is not { } start || _endPicker.SelectedDate is not { } end) return;
+        var localStart = new DateTimeOffset(start.Date, TimeZoneInfo.Local.GetUtcOffset(start.Date));
+        var endDate = end.Date.AddDays(1);
+        var localEnd = new DateTimeOffset(endDate, TimeZoneInfo.Local.GetUtcOffset(endDate));
+        try
+        {
+            var segments = await Task.Run(() => _store.GetAudioSegments(localStart, localEnd));
+            _audioSegments = segments;
+            _audioEmptyState.Visibility = _audioSegments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+            _audioTimeline.SetRange(start.Date, endDate, segments.Select(segment => new ApplicationUsageSession(segment.Id, segment.Id,
+                segment.StartedAt, segment.EndedAt, $"{segment.ProcessName} · {segment.Direction}", string.Empty, string.Empty,
+                segment.ActiveSeconds, 0, 0, 0, 0, 0, 0)).ToArray(), preserveSelection: true);
+            UpdateAudioSummary();
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException) { }
+        catch (IOException) { }
+    }
+
     private static (string Name, string Context) GetDetailedIdentity(string processName, string windowTitle, string browserSite)
     {
         var title = (windowTitle ?? string.Empty).Trim();
@@ -324,7 +352,7 @@ internal sealed class ApplicationUsageReportWindow : Window
             "brave" => " - Brave",
             _ => string.Empty
         };
-        if (browserSuffix.Length == 0) return (string.IsNullOrWhiteSpace(title) ? processName : title, string.IsNullOrWhiteSpace(title) ? string.Empty : processName);
+        if (browserSuffix.Length == 0) return (string.IsNullOrWhiteSpace(title) ? processName : title, string.IsNullOrWhiteSpace(title) ? string.Empty : $"Janela: {title}");
 
         var tabTitle = title;
         if (tabTitle.EndsWith(browserSuffix, StringComparison.OrdinalIgnoreCase))
@@ -424,8 +452,8 @@ internal sealed class UsageTimelineView : FrameworkElement
     private double _dragOriginalStart;
     private double _dragOriginalEnd;
     private DragMode _dragMode;
-    private const double AxisLeft = 38;
-    private const double AxisRight = 14;
+    private const double AxisLeft = 64;
+    private const double AxisRight = 64;
 
     public event EventHandler? RangeChanged;
     public event EventHandler<string?>? SegmentHovered;
@@ -434,8 +462,8 @@ internal sealed class UsageTimelineView : FrameworkElement
 
     public UsageTimelineView()
     {
-        Height = 225;
-        MinHeight = 225;
+        Height = 160;
+        MinHeight = 150;
         Focusable = true;
         MouseLeftButtonDown += StartDrag;
         MouseMove += Drag;
@@ -443,8 +471,10 @@ internal sealed class UsageTimelineView : FrameworkElement
         MouseLeave += (_, _) => { if (_dragMode == DragMode.None) SegmentHovered?.Invoke(this, null); };
     }
 
-    public void SetRange(DateTime start, DateTime end, IReadOnlyList<ApplicationUsageSession> segments)
+    public void SetRange(DateTime start, DateTime end, IReadOnlyList<ApplicationUsageSession> segments, bool preserveSelection = false)
     {
+        var previousStart = SelectionStartLocal;
+        var previousEnd = SelectionEndLocal;
         _rangeStart = start;
         _rangeEnd = end;
         _segments = segments;
@@ -460,8 +490,17 @@ internal sealed class UsageTimelineView : FrameworkElement
                 visual.Add(new UsageTimelineSegment(segment.ProcessName, segment.WindowTitle, segmentStart, segmentEnd));
         }
         _visualSegments = visual;
-        _selectionStart = 0;
-        _selectionEnd = 1;
+        if (preserveSelection && previousEnd > previousStart && previousStart >= start && previousEnd <= end)
+        {
+            var rangeTicks = Math.Max(1, (end - start).Ticks);
+            _selectionStart = (double)(previousStart - start).Ticks / rangeTicks;
+            _selectionEnd = (double)(previousEnd - start).Ticks / rangeTicks;
+        }
+        else
+        {
+            _selectionStart = 0;
+            _selectionEnd = 1;
+        }
         InvalidateVisual();
     }
 
@@ -481,10 +520,10 @@ internal sealed class UsageTimelineView : FrameworkElement
             var caption = totalHours <= 30 ? tick.ToString("HH:mm", CultureInfo.CurrentCulture) : tick.ToString("dd/MM", CultureInfo.CurrentCulture);
             var label = new FormattedText(caption, CultureInfo.CurrentCulture, System.Windows.FlowDirection.LeftToRight, typeface, 10, muted, VisualTreeHelper.GetDpi(this).PixelsPerDip);
             drawingContext.DrawText(label, new Point(Math.Clamp(x - label.Width / 2, AxisLeft, AxisLeft + width - label.Width), 7));
-            drawingContext.DrawLine(axisPen, new Point(x, 28), new Point(x, 130));
+            drawingContext.DrawLine(axisPen, new Point(x, 28), new Point(x, 112));
         }
 
-        const double trackTop = 53;
+        const double trackTop = 43;
         const double trackHeight = 42;
         drawingContext.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(42, 45, 53)), null, new Rect(AxisLeft, trackTop, width, trackHeight), 5, 5);
         var totalTicks = Math.Max(1, (_rangeEnd - _rangeStart).Ticks);
@@ -535,50 +574,8 @@ internal sealed class UsageTimelineView : FrameworkElement
         drawingContext.DrawRoundedRectangle(Brushes.White, null, new Rect(selectedRight - 4, trackTop - 5, 8, trackHeight + 10), 3, 3);
         var startCaption = new FormattedText(SelectionStartLocal.ToString("dd/MM HH:mm", CultureInfo.CurrentCulture), CultureInfo.CurrentCulture, System.Windows.FlowDirection.LeftToRight, typeface, 10, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
         var endCaption = new FormattedText(SelectionEndLocal.ToString("dd/MM HH:mm", CultureInfo.CurrentCulture), CultureInfo.CurrentCulture, System.Windows.FlowDirection.LeftToRight, typeface, 10, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        drawingContext.DrawText(startCaption, new Point(Math.Clamp(selectedLeft - startCaption.Width / 2, AxisLeft, AxisLeft + width - startCaption.Width), 112));
-        drawingContext.DrawText(endCaption, new Point(Math.Clamp(selectedRight - endCaption.Width / 2, AxisLeft, AxisLeft + width - endCaption.Width), 112));
-
-        var zoomTitle = new FormattedText("Zoom do período selecionado", CultureInfo.CurrentCulture, System.Windows.FlowDirection.LeftToRight, typeface, 10, muted, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        drawingContext.DrawText(zoomTitle, new Point(AxisLeft, 132));
-        const double zoomTop = 151;
-        const double zoomHeight = 37;
-        drawingContext.DrawRoundedRectangle(new SolidColorBrush(Color.FromRgb(42, 45, 53)), null, new Rect(AxisLeft, zoomTop, width, zoomHeight), 5, 5);
-        var selectedStart = SelectionStartLocal;
-        var selectedEnd = SelectionEndLocal;
-        var selectedTicks = Math.Max(1, (selectedEnd - selectedStart).Ticks);
-        var selectedSegments = _visualSegments
-            .Select(segment => (Segment: segment, Start: segment.Start < selectedStart ? selectedStart : segment.Start, End: segment.End > selectedEnd ? selectedEnd : segment.End))
-            .Where(item => item.End > item.Start)
-            .OrderBy(item => item.Start)
-            .ToArray();
-        var zoomCursor = selectedStart;
-        foreach (var item in selectedSegments)
-        {
-            if (item.Start > zoomCursor) DrawZoomGap(zoomCursor, item.Start);
-            var left = AxisLeft + width * (double)(item.Start - selectedStart).Ticks / selectedTicks;
-            var right = AxisLeft + width * (double)(item.End - selectedStart).Ticks / selectedTicks;
-            drawingContext.DrawRoundedRectangle(ApplicationUsageColors.For(item.Segment.ProcessName), null,
-                new Rect(left, zoomTop + 3, Math.Max(1.5, right - left), zoomHeight - 6), 3, 3);
-            if (item.End > zoomCursor) zoomCursor = item.End;
-        }
-        if (zoomCursor < selectedEnd) DrawZoomGap(zoomCursor, selectedEnd);
-
-        void DrawZoomGap(DateTime gapStart, DateTime gapEnd)
-        {
-            var left = AxisLeft + width * (double)(gapStart - selectedStart).Ticks / selectedTicks;
-            var gapWidth = width * (double)(gapEnd - gapStart).Ticks / selectedTicks;
-            drawingContext.DrawRectangle(new SolidColorBrush(Color.FromRgb(70, 73, 82)), null, new Rect(left, zoomTop, gapWidth, zoomHeight));
-            if (gapWidth >= 48)
-            {
-                var caption = new FormattedText("Sem dados", CultureInfo.CurrentCulture, System.Windows.FlowDirection.LeftToRight, typeface, 9, new SolidColorBrush(Color.FromRgb(205, 208, 216)), VisualTreeHelper.GetDpi(this).PixelsPerDip);
-                drawingContext.DrawText(caption, new Point(left + 4, zoomTop + (zoomHeight - caption.Height) / 2));
-            }
-        }
-
-        var zoomStartCaption = new FormattedText(selectedStart.ToString("dd/MM HH:mm:ss", CultureInfo.CurrentCulture), CultureInfo.CurrentCulture, System.Windows.FlowDirection.LeftToRight, typeface, 9, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        var zoomEndCaption = new FormattedText(selectedEnd.ToString("dd/MM HH:mm:ss", CultureInfo.CurrentCulture), CultureInfo.CurrentCulture, System.Windows.FlowDirection.LeftToRight, typeface, 9, Brushes.White, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-        drawingContext.DrawText(zoomStartCaption, new Point(AxisLeft, 194));
-        drawingContext.DrawText(zoomEndCaption, new Point(Math.Max(AxisLeft, AxisLeft + width - zoomEndCaption.Width), 194));
+        drawingContext.DrawText(startCaption, new Point(Math.Clamp(selectedLeft - startCaption.Width / 2, AxisLeft, AxisLeft + width - startCaption.Width), 100));
+        drawingContext.DrawText(endCaption, new Point(Math.Clamp(selectedRight - endCaption.Width / 2, AxisLeft, AxisLeft + width - endCaption.Width), 100));
     }
 
     private void StartDrag(object sender, MouseButtonEventArgs e)

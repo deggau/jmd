@@ -461,6 +461,8 @@ public partial class MainWindow : Window
             "Reexibe a mais recente. Enquanto ela estiver visível, pressione novamente para ver a anterior.", GetShortcut("repeatNotification")));
         _commands.Add(new CommandRow("searchFiles", "Buscar texto em arquivos",
             "Procura um trecho de texto em arquivos e pastas, incluindo caminhos de rede.", GetShortcut("searchFiles")));
+        _commands.Add(new CommandRow("copyExplorerPaths", "Copiar caminhos do Explorer",
+            "Copia os caminhos completos dos arquivos e pastas selecionados no Windows Explorer.", GetShortcut("copyExplorerPaths")));
         _commands.Add(new CommandRow("applicationUsageReport", "Relatório de uso de aplicativos",
             "Mostra a linha do tempo de aplicativos em foco, tempo ocioso e interações.", GetShortcut("applicationUsageReport")));
         _commands.Add(new CommandRow("todoCreate", "Criar tarefa",
@@ -773,6 +775,8 @@ public partial class MainWindow : Window
             ("screenShare", "Ver tela do celular", "Abre a tela de um Android conectado e solicita autorização para transmitir."),
             ("desktopScreenShare", "Ver tela do computador no celular", "Transmite a tela principal para um Android conectado."),
             ("transcribe", "Transcrever", "Digita o que você disser após o comando; pausa de 3 segundos encerra."),
+            ("applicationUsageReport", "Relatório de uso de aplicativos", "Mostra a linha do tempo de aplicativos, tempo ocioso, interações e áudio."),
+            ("copyExplorerPaths", "Copiar caminhos do Explorer", "Copia os caminhos completos dos arquivos e pastas selecionados no Windows Explorer."),
             ("checkUpdates", "Verificar atualizações JMD", "Abre Sobre e consulta uma nova versão."),
             ("disableJmdForApp", "Desabilitar JMD neste aplicativo", "Suspende os outros atalhos enquanto este aplicativo estiver em primeiro plano."),
             ("enableJmdForApp", "Habilitar JMD neste aplicativo", "Reativa os atalhos do JMD imediatamente.")
@@ -2183,6 +2187,26 @@ public partial class MainWindow : Window
         Notify("JMD", $"Texto inserido: {snippet.Title}", true, historyId);
     }
 
+    private void CopyExplorerSelectedPaths()
+    {
+        var paths = GetExplorerSelectedPaths(_previousWindow);
+        if (paths.Count == 0)
+        {
+            Notify("JMD", "Selecione um ou mais arquivos ou pastas no Windows Explorer.", false);
+            return;
+        }
+
+        try
+        {
+            System.Windows.Clipboard.SetText(string.Join(Environment.NewLine, paths));
+            Notify("JMD", paths.Count == 1 ? "Caminho copiado para a área de transferência." : $"{paths.Count} caminhos copiados para a área de transferência.", true);
+        }
+        catch (Exception exception) when (exception is ExternalException or InvalidOperationException or ArgumentException)
+        {
+            Notify("JMD", $"Não foi possível copiar os caminhos: {exception.Message}", false);
+        }
+    }
+
     private async Task SearchFilesAsync()
     {
         var initialPaths = ReadClipboardSearchPaths();
@@ -2210,6 +2234,74 @@ public partial class MainWindow : Window
                 SetStatus($"Não foi possível salvar as opções da busca: {exception.Message}", false);
             }
         }
+    }
+
+    private static IReadOnlyList<string> GetExplorerSelectedPaths(IntPtr foregroundWindow)
+    {
+        if (foregroundWindow == IntPtr.Zero) return [];
+        object? shellWindows = null;
+        try
+        {
+            var shellType = Type.GetTypeFromProgID("Shell.Application");
+            if (shellType is null) return [];
+            shellWindows = Activator.CreateInstance(shellType);
+            if (shellWindows is null) return [];
+            var count = Convert.ToInt32(ReadComProperty(shellWindows, "Count"), System.Globalization.CultureInfo.InvariantCulture);
+            for (var index = 0; index < count; index++)
+            {
+                object? window = null;
+                object? document = null;
+                object? selectedItems = null;
+                try
+                {
+                    window = InvokeComMember(shellWindows, "Item", index);
+                    if (window is null || Convert.ToInt64(ReadComProperty(window, "HWND"), System.Globalization.CultureInfo.InvariantCulture) != foregroundWindow.ToInt64()) continue;
+                    document = ReadComProperty(window, "Document");
+                    if (document is null) return [];
+                    selectedItems = InvokeComMember(document, "SelectedItems");
+                    if (selectedItems is null) return [];
+                    var selectedCount = Convert.ToInt32(ReadComProperty(selectedItems, "Count"), System.Globalization.CultureInfo.InvariantCulture);
+                    var paths = new List<string>(selectedCount);
+                    for (var selectedIndex = 0; selectedIndex < selectedCount; selectedIndex++)
+                    {
+                        object? item = null;
+                        try
+                        {
+                            item = InvokeComMember(selectedItems, "Item", selectedIndex);
+                            var path = item is null ? null : Convert.ToString(ReadComProperty(item, "Path"), System.Globalization.CultureInfo.InvariantCulture);
+                            if (!string.IsNullOrWhiteSpace(path)) paths.Add(path.Trim());
+                        }
+                        catch (Exception exception) when (exception is COMException or InvalidComObjectException or ArgumentException or MissingMethodException or TargetInvocationException) { }
+                        finally { ReleaseComObject(item); }
+                    }
+                    return paths;
+                }
+                catch (Exception exception) when (exception is COMException or InvalidComObjectException or UnauthorizedAccessException or ArgumentException or MissingMethodException or TargetInvocationException or InvalidCastException or FormatException) { }
+                finally
+                {
+                    ReleaseComObject(selectedItems);
+                    ReleaseComObject(document);
+                    ReleaseComObject(window);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is COMException or InvalidComObjectException or UnauthorizedAccessException or ArgumentException or MissingMethodException or TargetInvocationException or InvalidCastException or FormatException)
+        {
+            return [];
+        }
+        finally { ReleaseComObject(shellWindows); }
+        return [];
+    }
+
+    private static object? ReadComProperty(object target, string name) =>
+        target.GetType().InvokeMember(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.GetProperty, null, target, null);
+
+    private static object? InvokeComMember(object target, string name, params object?[] arguments) =>
+        target.GetType().InvokeMember(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.InvokeMethod | BindingFlags.GetProperty, null, target, arguments);
+
+    private static void ReleaseComObject(object? value)
+    {
+        if (value is not null && Marshal.IsComObject(value)) Marshal.ReleaseComObject(value);
     }
 
     private static string? GetExplorerCurrentDirectory(IntPtr foregroundWindow)
@@ -2338,7 +2430,7 @@ public partial class MainWindow : Window
     private static readonly string[] ShortcutIds =
     [
         "palette", "clipboard", "selection", "upperCase", "lowerCase", "titleCase", "jsonPretty", "jsonCompact",
-        "snippets", "saveSnippet", "draftSave", "draftRestore", "repeatNotification", "searchFiles", "applicationUsageReport", "todoCreate", "todoAppendSelection", "todoPanel", "todoPanelClose", "screenShare", "desktopScreenShare", "about",
+        "snippets", "saveSnippet", "draftSave", "draftRestore", "repeatNotification", "searchFiles", "copyExplorerPaths", "applicationUsageReport", "todoCreate", "todoAppendSelection", "todoPanel", "todoPanelClose", "screenShare", "desktopScreenShare", "about",
         "checkUpdates", "transcribe", "createCustomShortcut", "disableJmdForApp", "enableJmdForApp",
         .. SystemPowerCommandCatalog.All.Select(command => command.Id)
     ];
@@ -2481,6 +2573,9 @@ public partial class MainWindow : Window
                     break;
                 case "searchFiles":
                     await SearchFilesAsync();
+                    break;
+                case "copyExplorerPaths":
+                    CopyExplorerSelectedPaths();
                     break;
                 case "applicationUsageReport":
                     ShowApplicationUsageReport();

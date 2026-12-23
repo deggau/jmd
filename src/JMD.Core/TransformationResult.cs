@@ -231,7 +231,7 @@ public static class ShortcutParser
         var keyName = parts[^1].ToUpperInvariant();
         var key = keyName.Length == 1 && char.IsAsciiLetterOrDigit(keyName[0]) ? keyName[0] : keyName switch
         {
-            "SPACE" => 0x20, "TAB" => 0x09, "ENTER" => 0x0D, "ESC" => 0x1B,
+            "SPACE" => 0x20, "TAB" => 0x09, "ENTER" => 0x0D, "ESC" => 0x1B, "." => 0xBE,
             "PAGEUP" => 0x21, "PAGEDOWN" => 0x22, "END" => 0x23, "HOME" => 0x24,
             "LEFT" => 0x25, "UP" => 0x26, "RIGHT" => 0x27, "DOWN" => 0x28,
             _ when keyName.Length > 1 && keyName[0] == 'F' && int.TryParse(keyName[1..], out var f) && f is >= 1 and <= 24 => 0x6F + f, _ => 0
@@ -273,7 +273,7 @@ public static class KeyNames
         if (key is >= 0x70 and <= 0x87) return $"F{key - 0x6F}";
         return key switch
         {
-            0x20 => "Space", 0x09 => "Tab", 0x0D => "Enter", 0x1B => "Esc",
+            0x20 => "Space", 0x09 => "Tab", 0x0D => "Enter", 0x1B => "Esc", 0xBE => ".",
             0x21 => "PageUp", 0x22 => "PageDown", 0x23 => "End", 0x24 => "Home",
             0x25 => "Left", 0x26 => "Up", 0x27 => "Right", 0x28 => "Down",
             _ => $"VK {key:X2}"
