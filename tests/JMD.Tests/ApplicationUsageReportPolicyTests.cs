@@ -107,4 +107,23 @@ public sealed class ApplicationUsageReportPolicyTests
         Assert.Equal(240, groups[1].ActiveSeconds);
         Assert.Equal("spotify", groups[2].Name);
     }
+
+    [Fact]
+    public void GroupAudioDetails_DoesNotReplaceAudioSourceWithUnrelatedFocusedApplication()
+    {
+        var start = new DateTime(2026, 12, 23, 10, 0, 0);
+        var groups = ApplicationUsageReportPolicy.GroupAudioDetails(
+        [
+            new("spotify", "Saída", start, start.AddMinutes(5), 300)
+        ],
+        [
+            new("spotify", "Editor de playlist", "", start, start.AddMinutes(5)),
+            new("chrome", "YouTube - Google Chrome", "music.youtube.com", start, start.AddMinutes(5))
+        ]);
+
+        var source = Assert.Single(groups);
+        Assert.Equal("spotify", source.Name);
+        Assert.Equal(300, source.ActiveSeconds);
+        Assert.Empty(source.Contexts);
+    }
 }

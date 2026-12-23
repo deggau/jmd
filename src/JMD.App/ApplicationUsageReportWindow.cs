@@ -82,6 +82,8 @@ internal sealed class ApplicationUsageReportWindow : Window
         var filters = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 12) };
         _startPicker.SelectedDate = DateTime.Today;
         _endPicker.SelectedDate = DateTime.Today;
+        StyleDatePicker(_startPicker);
+        StyleDatePicker(_endPicker);
         _startPicker.Margin = new Thickness(6, 0, 8, 0);
         _endPicker.Margin = new Thickness(6, 0, 8, 0);
         filters.Children.Add(FilterLabel("De")); filters.Children.Add(_startPicker);
@@ -164,11 +166,16 @@ internal sealed class ApplicationUsageReportWindow : Window
         var summaryLists = new Grid();
         _softwareScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _softwareList };
         _detailScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _detailList, Visibility = Visibility.Collapsed };
-        var audioPanel = new DockPanel();
+        var audioPanel = new Grid();
+        audioPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        audioPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        audioPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         var audioTitle = new TextBlock { Text = "Atividade de áudio por site ou aplicativo", Foreground = Muted(), FontSize = 11, Margin = new Thickness(0, 2, 0, 5) };
-        DockPanel.SetDock(audioTitle, Dock.Top); audioPanel.Children.Add(audioTitle);
-        audioPanel.Children.Add(new TextBlock { Text = "Tempo agrupado por site e aplicativo", Foreground = Muted(), FontSize = 10, Margin = new Thickness(0, 3, 0, 5) });
-        audioPanel.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _audioSummaryList });
+        audioPanel.Children.Add(audioTitle);
+        var audioSubtitle = new TextBlock { Text = "Tempo agrupado por site e aplicativo", Foreground = Muted(), FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 5) };
+        Grid.SetRow(audioSubtitle, 1); audioPanel.Children.Add(audioSubtitle);
+        var audioItemsScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _audioSummaryList };
+        Grid.SetRow(audioItemsScroll, 2); audioPanel.Children.Add(audioItemsScroll);
         _audioScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = audioPanel, Visibility = Visibility.Collapsed };
         summaryLists.Children.Add(_softwareScroll);
         summaryLists.Children.Add(_detailScroll);
@@ -318,12 +325,11 @@ internal sealed class ApplicationUsageReportWindow : Window
         if (_softwareScroll is not null) _softwareScroll.Visibility = mode == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_detailScroll is not null) _detailScroll.Visibility = mode == 1 ? Visibility.Visible : Visibility.Collapsed;
         if (_audioScroll is not null) _audioScroll.Visibility = mode == 2 ? Visibility.Visible : Visibility.Collapsed;
-        if (_timelinePanel is not null) _timelinePanel.Visibility = mode == 1 ? Visibility.Collapsed : Visibility.Visible;
+        if (_timelinePanel is not null) _timelinePanel.Visibility = Visibility.Visible;
         if (_summaryPanel is not null)
         {
-            Grid.SetColumn(_summaryPanel, mode == 1 ? 0 : 1);
-            Grid.SetColumnSpan(_summaryPanel, mode == 1 ? 2 : 1);
-            _summaryPanel.Margin = mode == 1 ? new Thickness(0) : new Thickness(0);
+            Grid.SetColumn(_summaryPanel, 1);
+            Grid.SetColumnSpan(_summaryPanel, 1);
         }
     }
 
@@ -444,6 +450,27 @@ internal sealed class ApplicationUsageReportWindow : Window
     private static TextBlock FilterLabel(string text) => new() { Text = text, Foreground = new SolidColorBrush(Color.FromRgb(190, 194, 204)), VerticalAlignment = VerticalAlignment.Center };
     private static Button CreateButton(string text) => new() { Content = text, Padding = new Thickness(9, 5, 9, 5), Background = new SolidColorBrush(Color.FromRgb(48, 52, 62)), Foreground = Brushes.White, BorderThickness = new Thickness(0), Cursor = Cursors.Hand };
     private static Button CreateModeButton(string text) => new() { Content = text, Padding = new Thickness(8, 4, 8, 4), Background = new SolidColorBrush(Color.FromRgb(48, 52, 62)), Foreground = Brushes.White, BorderThickness = new Thickness(0), Cursor = Cursors.Hand, FontSize = 10 };
+
+    private static void StyleDatePicker(DatePicker picker)
+    {
+        var dark = new SolidColorBrush(Color.FromRgb(23, 25, 31));
+        var neon = new SolidColorBrush(Color.FromRgb(180, 243, 106));
+        var border = new SolidColorBrush(Color.FromRgb(74, 80, 68));
+        picker.Background = dark;
+        picker.Foreground = neon;
+        picker.BorderBrush = border;
+        picker.BorderThickness = new Thickness(1);
+        picker.Padding = new Thickness(5, 3, 5, 3);
+        picker.CalendarStyle = new Style(typeof(System.Windows.Controls.Calendar))
+        {
+            Setters =
+            {
+                new Setter(System.Windows.Controls.Control.BackgroundProperty, dark),
+                new Setter(System.Windows.Controls.Control.ForegroundProperty, neon),
+                new Setter(System.Windows.Controls.Control.BorderBrushProperty, border)
+            }
+        };
+    }
 }
 
 internal sealed class UsageTimelineView : FrameworkElement

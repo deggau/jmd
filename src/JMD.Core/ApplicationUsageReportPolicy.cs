@@ -99,10 +99,15 @@ public static class ApplicationUsageReportPolicy
         var portions = new List<(string Name, string Direction, long Seconds, string Context)>();
         foreach (var item in audio)
         {
-            var overlaps = contextList.Where(context => string.Equals(context.ProcessName, item.ProcessName, StringComparison.OrdinalIgnoreCase))
+            // Focused window context is useful for distinguishing browser tabs, but must never
+            // rename an audio session to whichever unrelated application happened to be focused.
+            var isBrowser = IsBrowserProcess(item.ProcessName);
+            var overlaps = isBrowser
+                ? contextList.Where(context => string.Equals(context.ProcessName, item.ProcessName, StringComparison.OrdinalIgnoreCase))
                 .Select(context => (Context: context, Start: context.StartedAt > item.StartedAt ? context.StartedAt : item.StartedAt,
                     End: context.EndedAt < item.EndedAt ? context.EndedAt : item.EndedAt))
-                .Where(overlap => overlap.End > overlap.Start).ToArray();
+                .Where(overlap => overlap.End > overlap.Start).ToArray()
+                : [];
             var totalTicks = overlaps.Sum(overlap => (overlap.End - overlap.Start).Ticks);
             if (totalTicks <= 0)
             {
@@ -127,4 +132,7 @@ public static class ApplicationUsageReportPolicy
                 group.Select(item => item.Context).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray()))
             .OrderByDescending(group => group.ActiveSeconds).ThenBy(group => group.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
+
+    private static bool IsBrowserProcess(string processName) => processName.Trim().ToLowerInvariant() is
+        "chrome" or "msedge" or "firefox" or "brave" or "opera" or "vivaldi";
 }
