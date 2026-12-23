@@ -3,7 +3,6 @@ namespace JMD.Core;
 public sealed record ApplicationUsageDetailRecord(string ProcessName, string WindowTitle, string BrowserSite, long ActiveSeconds, long Interactions);
 public sealed record ApplicationUsageDetailGroup(string Name, long ActiveSeconds, long Interactions, IReadOnlyList<string> Contexts);
 public sealed record ApplicationAudioDetailRecord(string ProcessName, string Direction, DateTime StartedAt, DateTime EndedAt, long ActiveSeconds);
-public sealed record ApplicationAudioContextRecord(string ProcessName, string WindowTitle, string BrowserSite, DateTime StartedAt, DateTime EndedAt);
 public sealed record ApplicationAudioDetailGroup(string Name, long ActiveSeconds, IReadOnlyList<string> Directions, IReadOnlyList<string> Contexts);
 
 public static class ApplicationUsageReportPolicy
@@ -92,47 +91,14 @@ public static class ApplicationUsageReportPolicy
             .ThenBy(group => group.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-    public static IReadOnlyList<ApplicationAudioDetailGroup> GroupAudioDetails(IEnumerable<ApplicationAudioDetailRecord> audio,
-        IEnumerable<ApplicationAudioContextRecord> contexts)
+    public static IReadOnlyList<ApplicationAudioDetailGroup> GroupAudioDetails(IEnumerable<ApplicationAudioDetailRecord> audio)
     {
-        var contextList = contexts.ToArray();
-        var portions = new List<(string Name, string Direction, long Seconds, string Context)>();
-        foreach (var item in audio)
-        {
-            // Focused window context is useful for distinguishing browser tabs, but must never
-            // rename an audio session to whichever unrelated application happened to be focused.
-            var isBrowser = IsBrowserProcess(item.ProcessName);
-            var overlaps = isBrowser
-                ? contextList.Where(context => string.Equals(context.ProcessName, item.ProcessName, StringComparison.OrdinalIgnoreCase))
-                .Select(context => (Context: context, Start: context.StartedAt > item.StartedAt ? context.StartedAt : item.StartedAt,
-                    End: context.EndedAt < item.EndedAt ? context.EndedAt : item.EndedAt))
-                .Where(overlap => overlap.End > overlap.Start).ToArray()
-                : [];
-            var totalTicks = overlaps.Sum(overlap => (overlap.End - overlap.Start).Ticks);
-            if (totalTicks <= 0)
-            {
-                var identity = GetDetailedIdentity(item.ProcessName, null, null);
-                portions.Add((identity.Name, item.Direction, item.ActiveSeconds, identity.Context));
-                continue;
-            }
-            long allocated = 0;
-            for (var index = 0; index < overlaps.Length; index++)
-            {
-                var overlap = overlaps[index];
-                var seconds = index == overlaps.Length - 1 ? Math.Max(0, item.ActiveSeconds - allocated)
-                    : (long)Math.Floor(item.ActiveSeconds * (double)(overlap.End - overlap.Start).Ticks / totalTicks);
-                allocated += seconds;
-                var identity = GetDetailedIdentity(item.ProcessName, overlap.Context.WindowTitle, overlap.Context.BrowserSite);
-                portions.Add((identity.Name, item.Direction, seconds, identity.Context));
-            }
-        }
-        return portions.GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(group => new ApplicationAudioDetailGroup(group.Key, group.Sum(item => item.Seconds),
+        return audio
+            .GroupBy(item => string.IsNullOrWhiteSpace(item.ProcessName) ? "Aplicativo desconhecido" : item.ProcessName.Trim(), StringComparer.OrdinalIgnoreCase)
+            .Select(group => new ApplicationAudioDetailGroup(group.Key, group.Sum(item => Math.Max(0, item.ActiveSeconds)),
                 group.Select(item => item.Direction).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray(),
-                group.Select(item => item.Context).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray()))
+                []))
+            .Where(group => group.ActiveSeconds > 0)
             .OrderByDescending(group => group.ActiveSeconds).ThenBy(group => group.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
-
-    private static bool IsBrowserProcess(string processName) => processName.Trim().ToLowerInvariant() is
-        "chrome" or "msedge" or "firefox" or "brave" or "opera" or "vivaldi";
 }

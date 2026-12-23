@@ -170,9 +170,9 @@ internal sealed class ApplicationUsageReportWindow : Window
         audioPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         audioPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         audioPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var audioTitle = new TextBlock { Text = "Atividade de áudio por site ou aplicativo", Foreground = Muted(), FontSize = 11, Margin = new Thickness(0, 2, 0, 5) };
+        var audioTitle = new TextBlock { Text = "Aplicativos com áudio ativo", Foreground = Muted(), FontSize = 11, Margin = new Thickness(0, 2, 0, 5) };
         audioPanel.Children.Add(audioTitle);
-        var audioSubtitle = new TextBlock { Text = "Tempo agrupado por site e aplicativo", Foreground = Muted(), FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 5) };
+        var audioSubtitle = new TextBlock { Text = "Origem identificada pela sessão de áudio do Windows", Foreground = Muted(), FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 5) };
         Grid.SetRow(audioSubtitle, 1); audioPanel.Children.Add(audioSubtitle);
         var audioItemsScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = _audioSummaryList };
         Grid.SetRow(audioItemsScroll, 2); audioPanel.Children.Add(audioItemsScroll);
@@ -264,8 +264,7 @@ internal sealed class ApplicationUsageReportWindow : Window
                 RightClicks = group.Sum(segment => segment.RightClicks),
                 Shortcuts = group.Sum(segment => segment.Shortcuts),
                 TypedKeys = group.Sum(segment => segment.TypedKeys),
-                Scrolls = group.Sum(segment => segment.Scrolls),
-                Windows = group.Select(segment => segment.WindowTitle).Where(title => !string.IsNullOrWhiteSpace(title)).Distinct(StringComparer.OrdinalIgnoreCase).Take(4).ToArray()
+                Scrolls = group.Sum(segment => segment.Scrolls)
             }).OrderByDescending(row => row.Active).ToList();
         var activeSeconds = rows.Sum(row => row.Active);
         var idleSeconds = rows.Sum(row => row.Idle);
@@ -290,8 +289,6 @@ internal sealed class ApplicationUsageReportWindow : Window
             content.Children.Add(CreateSoftwareHeading(row.Name));
             content.Children.Add(new TextBlock { Text = $"Em foco {FormatDuration(row.Active)} · Inativo {FormatDuration(row.Idle)}", Foreground = appBrush, FontSize = 11, Margin = new Thickness(0, 3, 0, 0) });
             content.Children.Add(new TextBlock { Text = $"Cliques {row.Clicks} · Duplos {row.DoubleClicks} · Direito {row.RightClicks}\nAtalhos {row.Shortcuts} · Teclas de texto {row.TypedKeys} · Rolagens {row.Scrolls}", Foreground = Muted(), FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
-            if (row.Windows.Length > 0)
-                content.Children.Add(new TextBlock { Text = string.Join(" · ", row.Windows), Foreground = Muted(), FontSize = 9, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
             card.Child = content;
             _softwareList.Children.Add(card);
         }
@@ -304,7 +301,9 @@ internal sealed class ApplicationUsageReportWindow : Window
             var detail = details[detailIndex];
             var color = ApplicationUsageColors.ForRank(detailIndex);
             var appContent = new StackPanel();
-            appContent.Children.Add(CreateSoftwareHeading(detail.Name));
+            var sourceProcess = selected.FirstOrDefault(segment =>
+                string.Equals(GetDetailedIdentity(segment.ProcessName, segment.WindowTitle, segment.BrowserSite).Name, detail.Name, StringComparison.OrdinalIgnoreCase))?.ProcessName;
+            appContent.Children.Add(CreateSoftwareHeading(detail.Name, sourceProcess ?? detail.Name));
             appContent.Children.Add(new TextBlock { Text = $"Em foco {FormatDuration(detail.ActiveSeconds)} · Interações {detail.Interactions:N0}", Foreground = color, FontSize = 10, Margin = new Thickness(0, 3, 0, 4) });
             foreach (var context in detail.Contexts)
                 appContent.Children.Add(new TextBlock { Text = context, Foreground = Muted(), FontSize = 9, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(7, 1, 0, 1) });
@@ -345,9 +344,7 @@ internal sealed class ApplicationUsageReportWindow : Window
         var end = new DateTimeOffset(_audioTimeline.SelectionEndLocal, TimeZoneInfo.Local.GetUtcOffset(_audioTimeline.SelectionEndLocal));
         var audioRows = _audioSegments.Where(segment => segment.EndedAt >= start && segment.StartedAt <= end)
             .Select(segment => new ApplicationAudioDetailRecord(segment.ProcessName, segment.Direction, segment.StartedAt.ToLocalTime().DateTime, segment.EndedAt.ToLocalTime().DateTime, segment.ActiveSeconds));
-        var contextRows = _segments.Where(segment => segment.EndedAt >= start && segment.StartedAt <= end)
-            .Select(segment => new ApplicationAudioContextRecord(segment.ProcessName, segment.WindowTitle, segment.BrowserSite, segment.StartedAt.ToLocalTime().DateTime, segment.EndedAt.ToLocalTime().DateTime));
-        var rows = ApplicationUsageReportPolicy.GroupAudioDetails(audioRows, contextRows);
+        var rows = ApplicationUsageReportPolicy.GroupAudioDetails(audioRows);
         _audioSummaryList.Children.Clear();
         if (rows.Count == 0)
         {
@@ -405,6 +402,22 @@ internal sealed class ApplicationUsageReportWindow : Window
             if (SoftwareIcons.TryGetValue(processName, out var cached)) return cached;
         }
         ImageSource? source = null;
+        if (processName.Equals("JMD.App", StringComparison.OrdinalIgnoreCase) || processName.Equals("JMD", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var image = new System.Windows.Media.Imaging.BitmapImage();
+                image.BeginInit();
+                image.UriSource = new Uri("pack://application:,,,/JMD.App;component/Assets/JMD.png", UriKind.Absolute);
+                image.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                image.EndInit();
+                image.Freeze();
+                source = image;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or UriFormatException) { }
+            lock (SoftwareIconsLock) SoftwareIcons[processName] = source;
+            return source;
+        }
         try
         {
             foreach (var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(processName)))
@@ -461,6 +474,18 @@ internal sealed class ApplicationUsageReportWindow : Window
         picker.BorderBrush = border;
         picker.BorderThickness = new Thickness(1);
         picker.Padding = new Thickness(5, 3, 5, 3);
+        picker.FontWeight = FontWeights.Bold;
+        picker.Resources[typeof(System.Windows.Controls.Primitives.DatePickerTextBox)] = new Style(typeof(System.Windows.Controls.Primitives.DatePickerTextBox))
+        {
+            Setters =
+            {
+                new Setter(System.Windows.Controls.Control.BackgroundProperty, dark),
+                new Setter(System.Windows.Controls.Control.ForegroundProperty, neon),
+                new Setter(System.Windows.Controls.Control.BorderBrushProperty, border),
+                new Setter(System.Windows.Controls.Control.FontWeightProperty, FontWeights.Bold),
+                new Setter(System.Windows.Controls.Control.PaddingProperty, new Thickness(5, 2, 5, 2))
+            }
+        };
         picker.CalendarStyle = new Style(typeof(System.Windows.Controls.Calendar))
         {
             Setters =

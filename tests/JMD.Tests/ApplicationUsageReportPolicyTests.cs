@@ -89,23 +89,18 @@ public sealed class ApplicationUsageReportPolicyTests
     }
 
     [Fact]
-    public void GroupAudioDetails_UsesBrowserSiteAndKeepsStandaloneApps()
+    public void GroupAudioDetails_UsesAudioSessionProcessInsteadOfFocusedBrowserSite()
     {
         var start = new DateTime(2026, 12, 23, 10, 0, 0);
         var groups = ApplicationUsageReportPolicy.GroupAudioDetails(
         [
             new("chrome", "Saída", start, start.AddMinutes(10), 600),
             new("spotify", "Saída", start, start.AddMinutes(4), 240)
-        ],
-        [
-            new("chrome", "YouTube - Google Chrome", "music.youtube.com", start, start.AddMinutes(4)),
-            new("chrome", "Meet - Google Chrome", "meet.google.com", start.AddMinutes(4), start.AddMinutes(10))
         ]);
 
-        Assert.Equal(["Google Meet", "music.youtube.com", "spotify"], groups.Select(group => group.Name));
-        Assert.Equal(360, groups[0].ActiveSeconds);
+        Assert.Equal(["chrome", "spotify"], groups.Select(group => group.Name));
+        Assert.Equal(600, groups[0].ActiveSeconds);
         Assert.Equal(240, groups[1].ActiveSeconds);
-        Assert.Equal("spotify", groups[2].Name);
     }
 
     [Fact]
@@ -114,16 +109,27 @@ public sealed class ApplicationUsageReportPolicyTests
         var start = new DateTime(2026, 12, 23, 10, 0, 0);
         var groups = ApplicationUsageReportPolicy.GroupAudioDetails(
         [
-            new("spotify", "Saída", start, start.AddMinutes(5), 300)
-        ],
-        [
-            new("spotify", "Editor de playlist", "", start, start.AddMinutes(5)),
-            new("chrome", "YouTube - Google Chrome", "music.youtube.com", start, start.AddMinutes(5))
+            new("spotify", "Saída", start, start.AddMinutes(5), 300),
+            new("chrome", "Saída", start, start.AddMinutes(5), 0)
         ]);
 
         var source = Assert.Single(groups);
         Assert.Equal("spotify", source.Name);
         Assert.Equal(300, source.ActiveSeconds);
         Assert.Empty(source.Contexts);
+    }
+
+    [Fact]
+    public void GroupAudioDetails_OmitsGroupsWhoseAllocatedTimeIsZero()
+    {
+        var start = new DateTime(2026, 12, 23, 10, 0, 0);
+        var groups = ApplicationUsageReportPolicy.GroupAudioDetails(
+        [
+            new("chrome", "Saída", start, start.AddSeconds(3), 1)
+        ]);
+
+        var group = Assert.Single(groups);
+        Assert.Equal("chrome", group.Name);
+        Assert.Equal(1, group.ActiveSeconds);
     }
 }
