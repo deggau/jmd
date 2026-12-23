@@ -15,6 +15,9 @@ internal sealed record ApplicationUsageSession(
     long ActiveSeconds, long IdleSeconds, long LeftClicks, long DoubleClicks, long RightClicks,
     long Shortcuts, long TypedKeys);
 
+internal sealed record ApplicationAudioUsageSession(
+    string Id, DateTimeOffset StartedAt, DateTimeOffset EndedAt, string ProcessName, string Direction, long ActiveSeconds);
+
 internal sealed record ApplicationUsageSummary(
     string ProcessName, string WindowTitle, long Sessions, long ActiveSeconds, long IdleSeconds,
     long LeftClicks, long DoubleClicks, long RightClicks, long Shortcuts, long TypedKeys);
@@ -48,6 +51,15 @@ internal sealed class ApplicationUsageStore
                 typed_keys INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_app_usage_started ON app_usage_segments(started_utc);
+            CREATE TABLE IF NOT EXISTS app_audio_usage_segments (
+                id TEXT PRIMARY KEY,
+                started_utc TEXT NOT NULL,
+                ended_utc TEXT NOT NULL,
+                process_name TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                active_seconds INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_app_audio_usage_started ON app_audio_usage_segments(started_utc);
             """;
         command.ExecuteNonQuery();
         try
@@ -130,6 +142,37 @@ internal sealed class ApplicationUsageStore
                 DateTimeOffset.Parse(reader.GetString(3), System.Globalization.CultureInfo.InvariantCulture),
                 reader.GetString(4), reader.GetString(5), reader.GetString(6), reader.GetInt64(7), reader.GetInt64(8),
                 reader.GetInt64(9), reader.GetInt64(10), reader.GetInt64(11), reader.GetInt64(12), reader.GetInt64(13)));
+        return results;
+    }
+
+    public void SaveAudioSession(ApplicationAudioUsageSession session)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "INSERT INTO app_audio_usage_segments (id, started_utc, ended_utc, process_name, direction, active_seconds) VALUES ($id, $started, $ended, $process, $direction, $active);";
+        command.Parameters.AddWithValue("$id", session.Id);
+        command.Parameters.AddWithValue("$started", session.StartedAt.UtcDateTime.ToString("O"));
+        command.Parameters.AddWithValue("$ended", session.EndedAt.UtcDateTime.ToString("O"));
+        command.Parameters.AddWithValue("$process", session.ProcessName);
+        command.Parameters.AddWithValue("$direction", session.Direction);
+        command.Parameters.AddWithValue("$active", session.ActiveSeconds);
+        command.ExecuteNonQuery();
+    }
+
+    public IReadOnlyList<ApplicationAudioUsageSession> GetAudioSegments(DateTimeOffset start, DateTimeOffset end)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT id, started_utc, ended_utc, process_name, direction, active_seconds FROM app_audio_usage_segments WHERE started_utc < $end AND ended_utc >= $start ORDER BY started_utc;";
+        command.Parameters.AddWithValue("$start", start.UtcDateTime.ToString("O"));
+        command.Parameters.AddWithValue("$end", end.UtcDateTime.ToString("O"));
+        using var reader = command.ExecuteReader();
+        var results = new List<ApplicationAudioUsageSession>();
+        while (reader.Read())
+            results.Add(new ApplicationAudioUsageSession(reader.GetString(0),
+                DateTimeOffset.Parse(reader.GetString(1), System.Globalization.CultureInfo.InvariantCulture),
+                DateTimeOffset.Parse(reader.GetString(2), System.Globalization.CultureInfo.InvariantCulture),
+                reader.GetString(3), reader.GetString(4), reader.GetInt64(5)));
         return results;
     }
 

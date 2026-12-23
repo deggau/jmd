@@ -131,6 +131,7 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<TodoTask> _todoTasks;
     private ApplicationUsageStore? _applicationUsageStore;
     private ApplicationUsageTracker? _applicationUsageTracker;
+    private ApplicationAudioUsageTracker? _applicationAudioUsageTracker;
     private ApplicationUsageReportWindow? _applicationUsageReportWindow;
     private string? _applicationUsageDatabasePath;
     private bool _loadingApplicationUsageToggle;
@@ -3423,7 +3424,9 @@ public partial class MainWindow : Window
             }
         }
         var capture = TodoTaskClipboardCapturePolicy.Resolve(copiedContent?.Text, copiedContent?.Html, selectedFiles);
-        var availablePeers = await GetConnectedDesktopPeersAsync();
+        // Do not probe remote JMDs before showing the creation dialog. An offline peer can
+        // take up to the HTTP timeout to fail, making the shortcut appear unresponsive.
+        var availablePeers = _settings.DesktopPeers.ToArray();
         var dialog = new TodoTaskEditWindow(initialDescription: capture.Description, initialUrls: capture.Urls,
             initialAttachments: capture.Attachments, connectedPeers: availablePeers,
             suggestedTags: _todoTaskStore.GetSuggestedTags(), hideTagSuggestion: _todoTaskStore.HideTagSuggestion, availableTasks: _todoTasks.ToArray());
@@ -7098,9 +7101,15 @@ public partial class MainWindow : Window
             ?? throw new InvalidOperationException("O caminho do banco de atividade não foi inicializado."));
         _applicationUsageTracker ??= new ApplicationUsageTracker(_applicationUsageStore);
         _applicationUsageTracker.Start();
+        _applicationAudioUsageTracker ??= new ApplicationAudioUsageTracker(_applicationUsageStore);
+        _applicationAudioUsageTracker.Start();
     }
 
-    private void StopApplicationUsageTracking() => _applicationUsageTracker?.Stop();
+    private void StopApplicationUsageTracking()
+    {
+        _applicationAudioUsageTracker?.Stop();
+        _applicationUsageTracker?.Stop();
+    }
 
     private async void ShowApplicationUsageReport()
     {
@@ -8204,6 +8213,8 @@ public partial class MainWindow : Window
         StopHistoryAudioPlayback();
         _applicationUsageTracker?.Dispose();
         _applicationUsageTracker = null;
+        _applicationAudioUsageTracker?.Dispose();
+        _applicationAudioUsageTracker = null;
         _hotkeys?.Dispose();
         _displayAwake.Dispose();
     }
