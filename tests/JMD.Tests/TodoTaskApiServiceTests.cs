@@ -41,7 +41,8 @@ public sealed class TodoTaskApiServiceTests : IDisposable
             [new TodoTaskChecklistEntry("Conferir logs", 100)], CreatedAt: DateTimeOffset.Parse("2026-11-16T12:00:00Z"),
             IsCriticalReminder: true, ScheduledReminderSpecified: true, IsRecurring: true, RecurrenceInterval: 1,
             RecurrenceUnit: "day", RecurrenceWeekdays: [DayOfWeek.Tuesday, DayOfWeek.Thursday],
-            RecurrenceEndDate: DateTimeOffset.Parse("2026-11-30T00:00:00Z"));
+            RecurrenceEndDate: DateTimeOffset.Parse("2026-11-30T00:00:00Z"), RecurringReminderTime: "11:00",
+            RecurringReminderWeekdays: [DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday]);
         var jsonOptions = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
         var receivedByOtherJmd = System.Text.Json.JsonSerializer.Deserialize<TodoTaskApiTaskInput>(
             System.Text.Json.JsonSerializer.Serialize(input, jsonOptions), jsonOptions)!;
@@ -51,6 +52,8 @@ public sealed class TodoTaskApiServiceTests : IDisposable
         Assert.True(created.IsCriticalReminder);
         Assert.Null(created.ScheduledReminderAt);
         Assert.Equal([DayOfWeek.Tuesday, DayOfWeek.Thursday], created.RecurrenceWeekdays);
+        Assert.Equal("11:00", created.RecurringReminderTime);
+        Assert.Equal([DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday], created.RecurringReminderWeekdays);
 
         _service.SetCompleted(created.Id, true, "JMD Desktop", "Outro JMD");
 
@@ -59,6 +62,8 @@ public sealed class TodoTaskApiServiceTests : IDisposable
         Assert.True(next.IsRecurring);
         Assert.True(next.IsCriticalReminder);
         Assert.Null(next.ScheduledReminderAt);
+        Assert.Equal("11:00", next.RecurringReminderTime);
+        Assert.Equal([DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday], next.RecurringReminderWeekdays);
         Assert.All(next.Checklist!, item => Assert.False(item.IsCompleted));
     }
 

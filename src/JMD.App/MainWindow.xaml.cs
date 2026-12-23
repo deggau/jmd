@@ -3537,7 +3537,8 @@ public partial class MainWindow : Window
                     DateTimeOffset.Now, Tags: dialog.Tags, ScheduledReminderAt: dialog.ScheduledReminderAt,
                     IsCriticalReminder: dialog.IsCriticalReminder, ScheduledReminderSpecified: true,
                     IsRecurring: dialog.IsRecurring, RecurrenceInterval: dialog.RecurrenceInterval, RecurrenceUnit: dialog.RecurrenceUnit,
-                    RecurrenceWeekdays: dialog.RecurrenceWeekdays, RecurrenceEndDate: dialog.RecurrenceEndDate), dialog.Attachments);
+                    RecurrenceWeekdays: dialog.RecurrenceWeekdays, RecurrenceEndDate: dialog.RecurrenceEndDate,
+                    RecurringReminderTime: dialog.RecurringReminderTime, RecurringReminderWeekdays: dialog.RecurringReminderWeekdays), dialog.Attachments);
                 _todoTaskPanel?.RefreshRemoteTasksAsync();
                 _discoveryStatusForTaskTransfer(peer.Name, remoteTask.Title);
                 return true;
@@ -3560,6 +3561,8 @@ public partial class MainWindow : Window
         task.Tags = dialog.Tags.ToList();
         task.ScheduledReminderAt = dialog.ScheduledReminderAt;
         task.IsCriticalReminder = dialog.IsCriticalReminder;
+        task.RecurringReminderTime = dialog.RecurringReminderTime;
+        task.RecurringReminderWeekdays = dialog.RecurringReminderWeekdays.ToList();
         ApplyRecurrence(task, dialog);
         UpdateTodoTaskLinks(task, dialog.LinkedTaskIds);
         var attachmentErrors = OrganizeTodoTaskAttachments(task, dialog.Attachments);
@@ -3893,7 +3896,8 @@ public partial class MainWindow : Window
                         ScheduledReminderSentAt = task.ScheduledReminderAt == dialog.ScheduledReminderAt ? task.ScheduledReminderSentAt : null,
                         LinkedTaskIds = dialog.LinkedTaskIds.ToList(), IsRecurring = dialog.IsRecurring,
                         RecurrenceInterval = dialog.RecurrenceInterval, RecurrenceUnit = dialog.RecurrenceUnit,
-                        RecurrenceWeekdays = dialog.RecurrenceWeekdays.ToList(), RecurrenceEndDate = dialog.RecurrenceEndDate }, task.Attachments);
+                        RecurrenceWeekdays = dialog.RecurrenceWeekdays.ToList(), RecurrenceEndDate = dialog.RecurrenceEndDate,
+                        RecurringReminderTime = dialog.RecurringReminderTime, RecurringReminderWeekdays = dialog.RecurringReminderWeekdays.ToList() }, task.Attachments);
                     await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore)).DeleteRemoteTaskAsync(owner, task.Id);
                 }
                 else
@@ -3904,7 +3908,8 @@ public partial class MainWindow : Window
                         ScheduledReminderAt: dialog.ScheduledReminderAt, IsCriticalReminder: dialog.IsCriticalReminder,
                         ScheduledReminderSpecified: true, LinkedTaskIds: dialog.LinkedTaskIds,
                         IsRecurring: dialog.IsRecurring, RecurrenceInterval: dialog.RecurrenceInterval, RecurrenceUnit: dialog.RecurrenceUnit,
-                        RecurrenceWeekdays: dialog.RecurrenceWeekdays, RecurrenceEndDate: dialog.RecurrenceEndDate);
+                        RecurrenceWeekdays: dialog.RecurrenceWeekdays, RecurrenceEndDate: dialog.RecurrenceEndDate,
+                        RecurringReminderTime: dialog.RecurringReminderTime, RecurringReminderWeekdays: dialog.RecurringReminderWeekdays);
                     await UpdateRemoteTodoTaskWithReciprocalLinksAsync(owner, task, input,
                         _todoTaskPanel?.GetTasksForLink(ownerPeerId) ?? []);
                 }
@@ -3938,7 +3943,8 @@ public partial class MainWindow : Window
                     ScheduledReminderSentAt = task.ScheduledReminderAt == dialog.ScheduledReminderAt ? task.ScheduledReminderSentAt : null,
                     LinkedTaskIds = dialog.LinkedTaskIds.ToList(), IsRecurring = dialog.IsRecurring,
                     RecurrenceInterval = dialog.RecurrenceInterval, RecurrenceUnit = dialog.RecurrenceUnit,
-                    RecurrenceWeekdays = dialog.RecurrenceWeekdays.ToList(), RecurrenceEndDate = dialog.RecurrenceEndDate
+                    RecurrenceWeekdays = dialog.RecurrenceWeekdays.ToList(), RecurrenceEndDate = dialog.RecurrenceEndDate,
+                    RecurringReminderTime = dialog.RecurringReminderTime, RecurringReminderWeekdays = dialog.RecurringReminderWeekdays.ToList()
                 }, task.Attachments);
                 CloseCriticalTaskReminder(task.Id);
                 _todoTasks.Remove(task);
@@ -3965,12 +3971,16 @@ public partial class MainWindow : Window
         var changed = task.Title != dialog.TaskTitle || task.Description != dialog.Description || task.Urls != dialog.Urls || task.Attachments != dialog.Attachments || checklistChanged || tagsChanged || linkedTasksChanged || recurrenceChanged;
         var reminderChanged = task.ReminderIntervalMinutes != dialog.ReminderIntervalMinutes;
         var scheduledReminderChanged = task.ScheduledReminderAt != dialog.ScheduledReminderAt;
-        changed |= reminderChanged || scheduledReminderChanged || task.IsCriticalReminder != dialog.IsCriticalReminder || task.CategoryColor != dialog.CategoryColor;
+        var recurringReminderChanged = task.RecurringReminderTime != dialog.RecurringReminderTime || !task.RecurringReminderWeekdays.SequenceEqual(dialog.RecurringReminderWeekdays);
+        changed |= reminderChanged || scheduledReminderChanged || recurringReminderChanged || task.IsCriticalReminder != dialog.IsCriticalReminder || task.CategoryColor != dialog.CategoryColor;
         task.Title = dialog.TaskTitle;
         task.Description = dialog.Description;
         task.ReminderIntervalMinutes = dialog.ReminderIntervalMinutes;
         task.ScheduledReminderAt = dialog.ScheduledReminderAt;
         task.IsCriticalReminder = dialog.IsCriticalReminder;
+        task.RecurringReminderTime = dialog.RecurringReminderTime;
+        task.RecurringReminderWeekdays = dialog.RecurringReminderWeekdays.ToList();
+        if (recurringReminderChanged) task.ScheduledReminderSentAt = null;
         if (scheduledReminderChanged)
         {
             task.ScheduledReminderSentAt = null;
@@ -4080,7 +4090,8 @@ public partial class MainWindow : Window
             task.Tags, task.SolutionDescription, task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt,
             ScheduledReminderSpecified: true, LinkedTaskIds: linkedTaskIds ?? task.LinkedTaskIds,
             IsRecurring: task.IsRecurring, RecurrenceInterval: task.RecurrenceInterval, RecurrenceUnit: task.RecurrenceUnit,
-            RecurrenceWeekdays: task.RecurrenceWeekdays, RecurrenceEndDate: task.RecurrenceEndDate);
+            RecurrenceWeekdays: task.RecurrenceWeekdays, RecurrenceEndDate: task.RecurrenceEndDate,
+            RecurringReminderTime: task.RecurringReminderTime, RecurringReminderWeekdays: task.RecurringReminderWeekdays);
 
     private void _discoveryStatusForTaskTransfer(string computerName, string taskTitle)
     {
@@ -4366,7 +4377,8 @@ public partial class MainWindow : Window
             _todoTaskStore.MarkScheduledReminderSent(task.Id, now);
         }
         var recurringCriticalTasks = _todoTasks.Where(task => task.IsRecurring && task.IsCriticalReminder && task.CompletedAt is null &&
-            task.PausedAt is null && task.ScheduledReminderAt is null && task.CreatedAt <= now && task.ScheduledReminderSentAt is null).ToList();
+            task.PausedAt is null && TodoTaskRecurrencePolicy.IsReminderDue(now.LocalDateTime,
+                task.RecurringReminderTime ?? "09:00", task.RecurringReminderWeekdays, task.ScheduledReminderSentAt)).ToList();
         foreach (var task in recurringCriticalTasks)
         {
             var alertSound = _settings.TaskReminderSound == ActivationSoundService.None
@@ -4422,7 +4434,8 @@ public partial class MainWindow : Window
             task.ReminderIntervalMinutes, task.CategoryColor, task.LastReminderAt, task.Urls, task.Attachments,
             task.PausedAt, task.PauseReason, task.PausedBy, task.Checklist, task.Tags, task.SolutionDescription,
             task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt, task.LinkedTaskIds,
-            task.IsRecurring, task.RecurrenceInterval, task.RecurrenceUnit, task.RecurrenceWeekdays, task.RecurrenceEndDate);
+            task.IsRecurring, task.RecurrenceInterval, task.RecurrenceUnit, task.RecurrenceWeekdays, task.RecurrenceEndDate,
+            task.RecurringReminderTime, task.RecurringReminderWeekdays);
 
     private void ShowCriticalTaskReminder(TodoTask task)
     {
@@ -4446,7 +4459,8 @@ public partial class MainWindow : Window
             PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [], SolutionDescription = task.SolutionDescription,
             ScheduledReminderAt = task.ScheduledReminderAt, IsCriticalReminder = task.IsCriticalReminder, ScheduledReminderSentAt = task.ScheduledReminderSentAt,
             LinkedTaskIds = task.LinkedTaskIds ?? [], IsRecurring = task.IsRecurring, RecurrenceInterval = task.RecurrenceInterval,
-            RecurrenceUnit = task.RecurrenceUnit, RecurrenceWeekdays = task.RecurrenceWeekdays ?? [], RecurrenceEndDate = task.RecurrenceEndDate };
+            RecurrenceUnit = task.RecurrenceUnit, RecurrenceWeekdays = task.RecurrenceWeekdays ?? [], RecurrenceEndDate = task.RecurrenceEndDate,
+            RecurringReminderTime = task.RecurringReminderTime, RecurringReminderWeekdays = task.RecurringReminderWeekdays ?? [] };
 
     private static void ApplyRecurrence(TodoTask task, TodoTaskEditWindow dialog)
     {
@@ -4476,6 +4490,8 @@ public partial class MainWindow : Window
         next.RecurrenceUnit = completedTask.RecurrenceUnit;
         next.RecurrenceWeekdays = completedTask.RecurrenceWeekdays.ToList();
         next.RecurrenceEndDate = completedTask.RecurrenceEndDate;
+        next.RecurringReminderTime = completedTask.RecurringReminderTime;
+        next.RecurringReminderWeekdays = completedTask.RecurringReminderWeekdays.ToList();
         next.LinkedTaskIds = [];
         _todoTasks.Add(next);
         SaveTodoTasks();

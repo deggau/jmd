@@ -25,7 +25,9 @@ public sealed record TodoTaskApiTaskInput(
     int RecurrenceInterval = 1,
     string RecurrenceUnit = "day",
     IReadOnlyList<DayOfWeek>? RecurrenceWeekdays = null,
-    DateTimeOffset? RecurrenceEndDate = null);
+    DateTimeOffset? RecurrenceEndDate = null,
+    string? RecurringReminderTime = null,
+    IReadOnlyList<DayOfWeek>? RecurringReminderWeekdays = null);
 
 public sealed record TodoTaskApiChecklistCompletion(bool IsCompleted, string? SolutionDescription = null);
 public sealed record TodoTaskApiTaskCompletion(string? SolutionDescription = null);
@@ -85,7 +87,9 @@ public sealed class TodoTaskApiService
                 LinkedTaskIds = input.LinkedTaskIds?.Distinct(StringComparer.Ordinal).ToList(),
                 IsRecurring = input.IsRecurring, RecurrenceInterval = input.RecurrenceInterval,
                 RecurrenceUnit = input.RecurrenceUnit, RecurrenceWeekdays = input.RecurrenceWeekdays?.Distinct().ToList(),
-                RecurrenceEndDate = input.RecurrenceEndDate
+                RecurrenceEndDate = input.RecurrenceEndDate,
+                RecurringReminderTime = input.RecurringReminderTime,
+                RecurringReminderWeekdays = input.RecurringReminderWeekdays?.Distinct().ToList()
             };
             _tasks.SaveAll(_tasks.GetAll().Select(existing => existing.Id == task.Id ? task : existing));
             Record("criada", task, string.Empty, TaskSummary("Tarefa criada", task), source, deviceName);
@@ -129,7 +133,9 @@ public sealed class TodoTaskApiService
                 LinkedTaskIds = input.LinkedTaskIds?.Distinct(StringComparer.Ordinal).ToList(),
                 IsRecurring = input.IsRecurring, RecurrenceInterval = input.RecurrenceInterval,
                 RecurrenceUnit = input.RecurrenceUnit, RecurrenceWeekdays = input.RecurrenceWeekdays?.Distinct().ToList(),
-                RecurrenceEndDate = input.RecurrenceEndDate
+                RecurrenceEndDate = input.RecurrenceEndDate,
+                RecurringReminderTime = input.RecurringReminderTime,
+                RecurringReminderWeekdays = input.RecurringReminderWeekdays?.Distinct().ToList()
             };
             tasks.Add(imported);
             _tasks.SaveAll(tasks.Where(task => task.Id != allocated.Id));
@@ -156,7 +162,9 @@ public sealed class TodoTaskApiService
                     : previous.ReminderIntervalMinutes != input.ReminderIntervalMinutes ? _now() : previous.LastReminderAt,
                 ScheduledReminderAt = input.ScheduledReminderSpecified ? input.ScheduledReminderAt : previous.ScheduledReminderAt,
                 IsCriticalReminder = input.ScheduledReminderSpecified ? input.IsCriticalReminder : previous.IsCriticalReminder,
-                ScheduledReminderSentAt = !input.ScheduledReminderSpecified || previous.ScheduledReminderAt == input.ScheduledReminderAt
+                ScheduledReminderSentAt = !input.ScheduledReminderSpecified || previous.ScheduledReminderAt == input.ScheduledReminderAt &&
+                    previous.RecurringReminderTime == input.RecurringReminderTime &&
+                    (previous.RecurringReminderWeekdays ?? []).SequenceEqual(input.RecurringReminderWeekdays ?? [])
                     ? previous.ScheduledReminderSentAt : null,
                 LinkedTaskIds = input.LinkedTaskIds?.Distinct(StringComparer.Ordinal).ToList() ?? previous.LinkedTaskIds,
                 CategoryColor = input.CategoryColor, Urls = input.Urls, Attachments = input.Attachments,
@@ -164,7 +172,9 @@ public sealed class TodoTaskApiService
                 SolutionDescription = input.SolutionDescription ?? previous.SolutionDescription,
                 IsRecurring = input.IsRecurring, RecurrenceInterval = input.RecurrenceInterval,
                 RecurrenceUnit = input.RecurrenceUnit, RecurrenceWeekdays = input.RecurrenceWeekdays?.Distinct().ToList(),
-                RecurrenceEndDate = input.RecurrenceEndDate
+                RecurrenceEndDate = input.RecurrenceEndDate,
+                RecurringReminderTime = input.RecurringReminderTime,
+                RecurringReminderWeekdays = input.RecurringReminderWeekdays?.Distinct().ToList()
             };
             if (EditableFieldsEqual(previous, updated)) return previous;
             tasks[index] = updated;
@@ -369,6 +379,8 @@ public sealed class TodoTaskApiService
             IsCriticalReminder = completedTask.IsCriticalReminder,
             RecurrenceInterval = completedTask.RecurrenceInterval, RecurrenceUnit = completedTask.RecurrenceUnit,
             RecurrenceWeekdays = (completedTask.RecurrenceWeekdays ?? []).ToList(), RecurrenceEndDate = completedTask.RecurrenceEndDate,
+            RecurringReminderTime = completedTask.RecurringReminderTime,
+            RecurringReminderWeekdays = (completedTask.RecurringReminderWeekdays ?? []).ToList(),
             LinkedTaskIds = []
         };
         _tasks.SaveAll(_tasks.GetAll().Where(task => task.Id != next.Id).Append(next));
@@ -388,7 +400,8 @@ public sealed class TodoTaskApiService
            (left.LinkedTaskIds ?? []).SequenceEqual(right.LinkedTaskIds ?? [], StringComparer.Ordinal) &&
            (left.Checklist ?? []).SequenceEqual(right.Checklist ?? []) && left.IsRecurring == right.IsRecurring &&
            left.RecurrenceInterval == right.RecurrenceInterval && left.RecurrenceUnit == right.RecurrenceUnit &&
-           (left.RecurrenceWeekdays ?? []).SequenceEqual(right.RecurrenceWeekdays ?? []) && left.RecurrenceEndDate?.Date == right.RecurrenceEndDate?.Date;
+           (left.RecurrenceWeekdays ?? []).SequenceEqual(right.RecurrenceWeekdays ?? []) && left.RecurrenceEndDate?.Date == right.RecurrenceEndDate?.Date &&
+           left.RecurringReminderTime == right.RecurringReminderTime && (left.RecurringReminderWeekdays ?? []).SequenceEqual(right.RecurringReminderWeekdays ?? []);
 
     private static string DescribeTaskChanges(TodoTaskEntry before, TodoTaskEntry after)
     {
@@ -402,6 +415,8 @@ public sealed class TodoTaskApiService
             changes.Add(after.ScheduledReminderAt is { } scheduled ? $"Lembrete agendado para {scheduled.LocalDateTime:g}" : "Lembrete agendado removido");
         if (before.IsCriticalReminder != after.IsCriticalReminder)
             changes.Add(after.IsCriticalReminder ? "Lembrete máximo ativado" : "Lembrete máximo desativado");
+        if (before.RecurringReminderTime != after.RecurringReminderTime || !(before.RecurringReminderWeekdays ?? []).SequenceEqual(after.RecurringReminderWeekdays ?? []))
+            changes.Add(after.RecurringReminderTime is { } reminderTime ? $"Lembrete recorrente às {reminderTime}" : "Horário do lembrete recorrente removido");
         if (before.IsRecurring != after.IsRecurring || before.RecurrenceInterval != after.RecurrenceInterval || before.RecurrenceUnit != after.RecurrenceUnit ||
             !(before.RecurrenceWeekdays ?? []).SequenceEqual(after.RecurrenceWeekdays ?? []) || before.RecurrenceEndDate?.Date != after.RecurrenceEndDate?.Date)
             changes.Add(after.IsRecurring
@@ -446,6 +461,12 @@ public sealed class TodoTaskApiService
             throw new ArgumentException("O intervalo do lembrete deve estar entre 1 e 10080 minutos.", nameof(input));
         if (input.IsCriticalReminder && input.ScheduledReminderAt is null && !input.IsRecurring)
             throw new ArgumentException("A notificação máxima exige data e horário agendados, exceto em tarefas recorrentes.", nameof(input));
+        if (input.IsCriticalReminder && input.IsRecurring)
+        {
+            if (!TimeSpan.TryParseExact(input.RecurringReminderTime, ["h\\:mm", "hh\\:mm"], System.Globalization.CultureInfo.InvariantCulture, out var recurringTime) ||
+                recurringTime < TimeSpan.Zero || recurringTime >= TimeSpan.FromDays(1))
+                throw new ArgumentException("A notificação máxima recorrente exige um horário válido entre 00:00 e 23:59.", nameof(input));
+        }
         if (input.IsRecurring && (input.RecurrenceInterval is < 1 or > 365 || input.RecurrenceUnit is not ("day" or "week" or "month")))
             throw new ArgumentException("A recorrência deve usar um intervalo de 1 a 365 dias, semanas ou meses.", nameof(input));
         var tags = input.Tags ?? [];

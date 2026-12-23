@@ -41,8 +41,11 @@ internal sealed class ApplicationUsageReportWindow : Window
     private bool _showDetails;
     private Button? _softwareModeButton;
     private Button? _detailsModeButton;
+    private Button? _audioModeButton;
     private ScrollViewer? _softwareScroll;
     private ScrollViewer? _detailScroll;
+    private ScrollViewer? _audioScroll;
+    private int _summaryMode;
     private int _loadGeneration;
     private DateTime _viewportStart;
     private DateTime _viewportEnd;
@@ -128,22 +131,8 @@ internal sealed class ApplicationUsageReportWindow : Window
         focusView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         focusView.Children.Add(new TextBlock { Text = "Foco", Foreground = Muted(), FontSize = 11, Margin = new Thickness(0, 0, 0, 2) });
         Grid.SetRow(_timeline, 1); focusView.Children.Add(_timeline);
-        var audioView = new Grid();
-        audioView.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        audioView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(160) });
-        audioView.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        audioView.Children.Add(new TextBlock { Text = "Áudio", Foreground = Muted(), FontSize = 11, Margin = new Thickness(0, 0, 0, 2) });
-        Grid.SetRow(_audioTimeline, 1); audioView.Children.Add(_audioTimeline);
-        Grid.SetRow(_audioEmptyState, 1); audioView.Children.Add(_audioEmptyState);
-        var audioSummary = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
-        var audioSummaryTitle = new TextBlock { Text = "Tempo com atividade de áudio por aplicativo", Foreground = Muted(), FontSize = 11, Margin = new Thickness(0, 0, 0, 6) };
-        DockPanel.SetDock(audioSummaryTitle, Dock.Top); audioSummary.Children.Add(audioSummaryTitle);
-        audioSummary.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _audioSummaryList });
-        Grid.SetRow(audioSummary, 2); audioView.Children.Add(audioSummary);
         var timelineContent = new Grid();
-        timelineContent.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        timelineContent.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        timelineContent.Children.Add(focusView); Grid.SetRow(audioView, 1); timelineContent.Children.Add(audioView);
+        timelineContent.Children.Add(focusView);
         timelinePanel.MinHeight = 450;
         var timelineLabel = new TextBlock { Text = "Linha do tempo", Foreground = Brushes.White, FontSize = 15, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
         DockPanel.SetDock(timelineLabel, Dock.Top); timelineStack.Children.Add(timelineLabel);
@@ -155,16 +144,32 @@ internal sealed class ApplicationUsageReportWindow : Window
         var summaryStack = new DockPanel();
         var summaryHeader = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
         var summaryModes = new StackPanel { Orientation = Orientation.Horizontal };
-        _softwareModeButton = CreateModeButton("Softwares usados"); _softwareModeButton.Click += (_, _) => SetSummaryMode(false);
+        _softwareModeButton = CreateModeButton("Softwares"); _softwareModeButton.Click += (_, _) => SetSummaryMode(false);
         _detailsModeButton = CreateModeButton("Detalhes"); _detailsModeButton.Margin = new Thickness(5, 0, 0, 0); _detailsModeButton.Click += (_, _) => SetSummaryMode(true);
-        summaryModes.Children.Add(_softwareModeButton); summaryModes.Children.Add(_detailsModeButton);
+        _audioModeButton = CreateModeButton("Áudio"); _audioModeButton.Margin = new Thickness(5, 0, 0, 0); _audioModeButton.Click += (_, _) => SetSummaryMode(2);
+        summaryModes.Children.Add(_softwareModeButton); summaryModes.Children.Add(_detailsModeButton); summaryModes.Children.Add(_audioModeButton);
         summaryHeader.Children.Add(summaryModes);
         DockPanel.SetDock(summaryHeader, Dock.Top); summaryStack.Children.Add(summaryHeader);
         var summaryLists = new Grid();
         _softwareScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _softwareList };
         _detailScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = _detailList, Visibility = Visibility.Collapsed };
+        var audioPanel = new DockPanel();
+        var audioTitle = new TextBlock { Text = "Atividade de áudio por site ou aplicativo", Foreground = Muted(), FontSize = 11, Margin = new Thickness(0, 2, 0, 5) };
+        DockPanel.SetDock(audioTitle, Dock.Top); audioPanel.Children.Add(audioTitle);
+        var audioContent = new Grid();
+        audioContent.RowDefinitions.Add(new RowDefinition { Height = new GridLength(160) });
+        audioContent.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        Grid.SetRow(_audioTimeline, 0); audioContent.Children.Add(_audioTimeline);
+        Grid.SetRow(_audioEmptyState, 0); audioContent.Children.Add(_audioEmptyState);
+        var audioResults = new StackPanel();
+        audioResults.Children.Add(new TextBlock { Text = "Tempo agrupado por site e aplicativo", Foreground = Muted(), FontSize = 10, Margin = new Thickness(0, 8, 0, 5) });
+        audioResults.Children.Add(_audioSummaryList);
+        Grid.SetRow(audioResults, 1); audioContent.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = audioResults });
+        audioPanel.Children.Add(audioContent);
+        _audioScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = audioPanel, Visibility = Visibility.Collapsed };
         summaryLists.Children.Add(_softwareScroll);
         summaryLists.Children.Add(_detailScroll);
+        summaryLists.Children.Add(_audioScroll);
         summaryStack.Children.Add(summaryLists);
         summary.Child = summaryStack;
         Grid.SetColumn(summary, 1); body.Children.Add(summary);
@@ -178,7 +183,7 @@ internal sealed class ApplicationUsageReportWindow : Window
         _audioRefreshTimer.Tick += async (_, _) => await RefreshAudioTimelineAsync();
         _audioRefreshTimer.Start();
         Closed += (_, _) => _audioRefreshTimer.Stop();
-        SetSummaryMode(false);
+        SetSummaryMode(0);
         _ = LoadRangeAsync();
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; Close(); } };
     }
@@ -269,10 +274,11 @@ internal sealed class ApplicationUsageReportWindow : Window
         }
         foreach (var row in rows)
         {
-            var card = new Border { Background = new SolidColorBrush(Color.FromRgb(39, 42, 50)), BorderBrush = ApplicationUsageColors.For(row.Name), BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(5), Padding = new Thickness(9), Margin = new Thickness(0, 0, 0, 7) };
+            var appBrush = ApplicationUsageColors.ForRank(rows.IndexOf(row));
+            var card = new Border { Background = new SolidColorBrush(Color.FromRgb(39, 42, 50)), BorderBrush = appBrush, BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(5), Padding = new Thickness(9), Margin = new Thickness(0, 0, 0, 7) };
             var content = new StackPanel();
             content.Children.Add(CreateSoftwareHeading(row.Name));
-            content.Children.Add(new TextBlock { Text = $"Em foco {FormatDuration(row.Active)} · Inativo {FormatDuration(row.Idle)}", Foreground = ApplicationUsageColors.For(row.Name), FontSize = 11, Margin = new Thickness(0, 3, 0, 0) });
+            content.Children.Add(new TextBlock { Text = $"Em foco {FormatDuration(row.Active)} · Inativo {FormatDuration(row.Idle)}", Foreground = appBrush, FontSize = 11, Margin = new Thickness(0, 3, 0, 0) });
             content.Children.Add(new TextBlock { Text = $"Cliques {row.Clicks} · Duplos {row.DoubleClicks} · Direito {row.RightClicks}\nAtalhos {row.Shortcuts} · Teclas de texto {row.TypedKeys} · Rolagens {row.Scrolls}", Foreground = Muted(), FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
             if (row.Windows.Length > 0)
                 content.Children.Add(new TextBlock { Text = string.Join(" · ", row.Windows), Foreground = Muted(), FontSize = 9, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
@@ -282,28 +288,33 @@ internal sealed class ApplicationUsageReportWindow : Window
 
         var details = ApplicationUsageReportPolicy.GroupDetails(selected.Select(segment => new ApplicationUsageDetailRecord(
             segment.ProcessName, segment.WindowTitle, segment.BrowserSite, segment.ActiveSeconds,
-            segment.LeftClicks + segment.DoubleClicks + segment.RightClicks + segment.Shortcuts + segment.TypedKeys + segment.Scrolls)));
-        foreach (var detail in details)
+            segment.LeftClicks + segment.DoubleClicks + segment.RightClicks + segment.Shortcuts + segment.TypedKeys + segment.Scrolls))).ToList();
+        for (var detailIndex = 0; detailIndex < details.Count; detailIndex++)
         {
+            var detail = details[detailIndex];
+            var color = ApplicationUsageColors.ForRank(detailIndex);
             var appContent = new StackPanel();
             appContent.Children.Add(CreateSoftwareHeading(detail.Name));
-            appContent.Children.Add(new TextBlock { Text = $"Em foco {FormatDuration(detail.ActiveSeconds)} · Interações {detail.Interactions:N0}", Foreground = ApplicationUsageColors.For(detail.Name), FontSize = 10, Margin = new Thickness(0, 3, 0, 4) });
+            appContent.Children.Add(new TextBlock { Text = $"Em foco {FormatDuration(detail.ActiveSeconds)} · Interações {detail.Interactions:N0}", Foreground = color, FontSize = 10, Margin = new Thickness(0, 3, 0, 4) });
             foreach (var context in detail.Contexts)
                 appContent.Children.Add(new TextBlock { Text = context, Foreground = Muted(), FontSize = 9, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(7, 1, 0, 1) });
-            _detailList.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(39, 42, 50)), BorderBrush = ApplicationUsageColors.For(detail.Name), BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(5), Padding = new Thickness(9), Margin = new Thickness(0, 0, 0, 7), Child = appContent });
+            _detailList.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(39, 42, 50)), BorderBrush = color, BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(5), Padding = new Thickness(9), Margin = new Thickness(0, 0, 0, 7), Child = appContent });
         }
     }
 
-    private void SetSummaryMode(bool details)
+    private void SetSummaryMode(bool details) => SetSummaryMode(details ? 1 : 0);
+
+    private void SetSummaryMode(int mode)
     {
-        _showDetails = details;
-        if (_softwareModeButton is not null) _softwareModeButton.Background = details ? PanelBrush() : new SolidColorBrush(Color.FromRgb(64, 79, 61));
-        if (_detailsModeButton is not null) _detailsModeButton.Background = details ? new SolidColorBrush(Color.FromRgb(64, 79, 61)) : PanelBrush();
-        _softwareList.Visibility = details ? Visibility.Collapsed : Visibility.Visible;
-        _detailList.Visibility = details ? Visibility.Visible : Visibility.Collapsed;
-        var showDetails = ApplicationUsageReportPolicy.IsDetailsVisible(details);
-        if (_softwareScroll is not null) _softwareScroll.Visibility = showDetails ? Visibility.Collapsed : Visibility.Visible;
-        if (_detailScroll is not null) _detailScroll.Visibility = showDetails ? Visibility.Visible : Visibility.Collapsed;
+        _summaryMode = mode;
+        _showDetails = mode == 1;
+        var active = new SolidColorBrush(Color.FromRgb(64, 79, 61));
+        if (_softwareModeButton is not null) _softwareModeButton.Background = mode == 0 ? active : PanelBrush();
+        if (_detailsModeButton is not null) _detailsModeButton.Background = mode == 1 ? active : PanelBrush();
+        if (_audioModeButton is not null) _audioModeButton.Background = mode == 2 ? active : PanelBrush();
+        if (_softwareScroll is not null) _softwareScroll.Visibility = mode == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_detailScroll is not null) _detailScroll.Visibility = mode == 1 ? Visibility.Visible : Visibility.Collapsed;
+        if (_audioScroll is not null) _audioScroll.Visibility = mode == 2 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateAudioSummary()
@@ -316,22 +327,26 @@ internal sealed class ApplicationUsageReportWindow : Window
         }
         var start = new DateTimeOffset(_audioTimeline.SelectionStartLocal, TimeZoneInfo.Local.GetUtcOffset(_audioTimeline.SelectionStartLocal));
         var end = new DateTimeOffset(_audioTimeline.SelectionEndLocal, TimeZoneInfo.Local.GetUtcOffset(_audioTimeline.SelectionEndLocal));
-        var rows = _audioSegments.Where(segment => segment.EndedAt >= start && segment.StartedAt <= end)
-            .GroupBy(segment => (segment.ProcessName, segment.Direction))
-            .Select(group => (group.Key.ProcessName, group.Key.Direction, Seconds: group.Sum(segment => segment.ActiveSeconds)))
-            .OrderByDescending(row => row.Seconds).ToArray();
+        var audioRows = _audioSegments.Where(segment => segment.EndedAt >= start && segment.StartedAt <= end)
+            .Select(segment => new ApplicationAudioDetailRecord(segment.ProcessName, segment.Direction, segment.StartedAt.ToLocalTime().DateTime, segment.EndedAt.ToLocalTime().DateTime, segment.ActiveSeconds));
+        var contextRows = _segments.Where(segment => segment.EndedAt >= start && segment.StartedAt <= end)
+            .Select(segment => new ApplicationAudioContextRecord(segment.ProcessName, segment.WindowTitle, segment.BrowserSite, segment.StartedAt.ToLocalTime().DateTime, segment.EndedAt.ToLocalTime().DateTime));
+        var rows = ApplicationUsageReportPolicy.GroupAudioDetails(audioRows, contextRows);
         _audioSummaryList.Children.Clear();
-        if (rows.Length == 0)
+        if (rows.Count == 0)
         {
             _audioSummaryList.Children.Add(new TextBlock { Text = "Sem atividade de áudio detectada na seleção.", Foreground = Muted(), FontSize = 10 });
             return;
         }
-        foreach (var row in rows)
+        for (var rowIndex = 0; rowIndex < rows.Count; rowIndex++)
         {
+            var row = rows[rowIndex];
             var content = new StackPanel();
-            content.Children.Add(CreateSoftwareHeading(row.ProcessName, row.ProcessName));
-            content.Children.Add(new TextBlock { Text = $"{row.Direction} · {FormatDuration(row.Seconds)}", Foreground = ApplicationUsageColors.For(row.ProcessName), FontSize = 10, Margin = new Thickness(0, 3, 0, 0) });
-            _audioSummaryList.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(39, 42, 50)), BorderBrush = ApplicationUsageColors.For(row.ProcessName), BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(5), Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 5), Child = content });
+            var color = ApplicationUsageColors.ForRank(rowIndex);
+            content.Children.Add(CreateSoftwareHeading(row.Name, row.Name));
+            content.Children.Add(new TextBlock { Text = $"{string.Join(" / ", row.Directions)} · {FormatDuration(row.ActiveSeconds)}", Foreground = color, FontSize = 10, Margin = new Thickness(0, 3, 0, 0) });
+            foreach (var context in row.Contexts) content.Children.Add(new TextBlock { Text = context, Foreground = Muted(), FontSize = 9, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(7, 2, 0, 0) });
+            _audioSummaryList.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(39, 42, 50)), BorderBrush = color, BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(5), Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 5), Child = content });
         }
     }
 
@@ -425,6 +440,7 @@ internal sealed class UsageTimelineView : FrameworkElement
 {
     private IReadOnlyList<ApplicationUsageSession> _segments = [];
     private IReadOnlyList<UsageTimelineSegment> _visualSegments = [];
+    private IReadOnlyDictionary<string, int> _colorRanks = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
     private DateTime _rangeStart;
     private DateTime _rangeEnd;
     private DateTime _dragRangeStart;
@@ -477,6 +493,10 @@ internal sealed class UsageTimelineView : FrameworkElement
                 visual.Add(new UsageTimelineSegment(segment.ProcessName, segment.WindowTitle, segmentStart, segmentEnd));
         }
         _visualSegments = visual;
+        _colorRanks = visual.GroupBy(segment => segment.ProcessName, StringComparer.OrdinalIgnoreCase)
+            .Select(group => (Name: group.Key, Seconds: group.Sum(segment => Math.Max(0, (segment.End - segment.Start).TotalSeconds))))
+            .OrderByDescending(item => item.Seconds).ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            .Select((item, index) => (item.Name, index)).ToDictionary(item => item.Name, item => item.index, StringComparer.OrdinalIgnoreCase);
         if (preserveSelection && previousEnd > previousStart && previousStart >= start && previousEnd <= end)
         {
             var rangeTicks = Math.Max(1, (end - start).Ticks);
@@ -548,7 +568,7 @@ internal sealed class UsageTimelineView : FrameworkElement
             var endFraction = Math.Clamp((double)(clippedEnd - _rangeStart).Ticks / totalTicks, 0, 1);
             if (endFraction <= startFraction) endFraction = Math.Min(1, startFraction + .00035);
             var rect = new Rect(AxisLeft + startFraction * width, trackTop + 3, Math.Max(1.5, (endFraction - startFraction) * width), trackHeight - 6);
-            drawingContext.DrawRoundedRectangle(ApplicationUsageColors.For(segment.ProcessName), null, rect, 3, 3);
+            drawingContext.DrawRoundedRectangle(ApplicationUsageColors.ForRank(_colorRanks.GetValueOrDefault(segment.ProcessName)), null, rect, 3, 3);
         }
 
         var selectedLeft = AxisLeft + width * _selectionStart;
@@ -580,12 +600,36 @@ internal sealed class UsageTimelineView : FrameworkElement
 
     private void Drag(object sender, MouseEventArgs e)
     {
-        var x = ToFraction(e.GetPosition(this).X);
+        var pointerX = e.GetPosition(this).X;
+        var rawX = (pointerX - AxisLeft) / Math.Max(1, ActualWidth - AxisLeft - AxisRight);
+        var x = Math.Clamp(rawX, 0, 1);
         if (_dragMode == DragMode.None)
         {
             var time = _rangeStart.AddTicks((long)((_rangeEnd - _rangeStart).Ticks * x));
             var segment = _visualSegments.FirstOrDefault(candidate => candidate.Start <= time && candidate.End >= time);
             SegmentHovered?.Invoke(this, segment is null ? "Sem dados gravados neste período" : $"{segment.ProcessName} · {segment.Start:dd/MM HH:mm:ss}–{segment.End:dd/MM HH:mm:ss}{(string.IsNullOrWhiteSpace(segment.WindowTitle) ? string.Empty : $" · {segment.WindowTitle}")}");
+            return;
+        }
+        if (_dragMode == DragMode.Start && rawX < 0)
+        {
+            var oldStart = _rangeStart; var oldEnd = _rangeEnd; var fixedEnd = SelectionEndLocal;
+            var expanded = ApplicationUsageReportPolicy.ExpandAtBoundary(oldStart, oldEnd, earlier: true, overshoot: -rawX);
+            var expandedStart = expanded.Start;
+            _rangeStart = expandedStart;
+            _selectionStart = 0;
+            _selectionEnd = Math.Clamp((double)(fixedEnd - expandedStart).Ticks / Math.Max(1, (_rangeEnd - expandedStart).Ticks), .0002, 1);
+            InvalidateVisual();
+            return;
+        }
+        if (_dragMode == DragMode.End && rawX > 1)
+        {
+            var oldStart = _rangeStart; var oldEnd = _rangeEnd; var fixedStart = SelectionStartLocal;
+            var expanded = ApplicationUsageReportPolicy.ExpandAtBoundary(oldStart, oldEnd, earlier: false, overshoot: rawX - 1);
+            var expandedEnd = expanded.End;
+            _rangeEnd = expandedEnd;
+            _selectionStart = Math.Clamp((double)(fixedStart - _rangeStart).Ticks / Math.Max(1, (expandedEnd - _rangeStart).Ticks), 0, .9998);
+            _selectionEnd = 1;
+            InvalidateVisual();
             return;
         }
         var delta = x - _dragStart;
@@ -620,7 +664,13 @@ internal sealed class UsageTimelineView : FrameworkElement
 
 internal static class ApplicationUsageColors
 {
-    private static readonly Color[] Palette = [Color.FromRgb(82, 154, 214), Color.FromRgb(151, 112, 215), Color.FromRgb(75, 177, 143), Color.FromRgb(218, 155, 72), Color.FromRgb(211, 105, 124), Color.FromRgb(81, 177, 187), Color.FromRgb(186, 188, 84), Color.FromRgb(104, 132, 203)];
+    private static readonly Color[] Palette = [
+        Color.FromRgb(82, 154, 214), Color.FromRgb(218, 155, 72), Color.FromRgb(151, 112, 215), Color.FromRgb(75, 177, 143),
+        Color.FromRgb(211, 105, 124), Color.FromRgb(81, 177, 187), Color.FromRgb(186, 188, 84), Color.FromRgb(104, 132, 203),
+        Color.FromRgb(230, 116, 45), Color.FromRgb(73, 194, 224), Color.FromRgb(198, 91, 185), Color.FromRgb(144, 191, 71),
+        Color.FromRgb(240, 194, 73), Color.FromRgb(100, 110, 224), Color.FromRgb(50, 160, 125), Color.FromRgb(228, 91, 91),
+        Color.FromRgb(178, 143, 94), Color.FromRgb(126, 190, 220), Color.FromRgb(198, 143, 221), Color.FromRgb(127, 174, 97)];
+    public static Brush ForRank(int rank) => new SolidColorBrush(Palette[Math.Abs(rank) % Palette.Length]);
     public static Brush For(string value)
     {
         var hash = StringComparer.OrdinalIgnoreCase.GetHashCode(value) & 0x7fffffff;

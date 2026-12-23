@@ -51,6 +51,8 @@ internal sealed class TodoTask
     public string RecurrenceUnit { get; set; } = "day";
     public List<DayOfWeek> RecurrenceWeekdays { get; set; } = [];
     public DateTimeOffset? RecurrenceEndDate { get; set; }
+    public string? RecurringReminderTime { get; set; }
+    public List<DayOfWeek> RecurringReminderWeekdays { get; set; } = [];
 }
 
 internal static class TodoTaskTagPalette
@@ -516,6 +518,9 @@ internal sealed class TodoTaskEditWindow : Window
     private readonly DatePicker _reminderDate = new();
     private readonly TextBox _reminderTime = new();
     private readonly System.Windows.Controls.CheckBox _criticalReminder = new();
+    private TextBlock? _reminderDateLabel;
+    private readonly StackPanel _recurringReminderWeekdaysPanel = new();
+    private readonly List<System.Windows.Controls.CheckBox> _recurringReminderWeekdays = [];
     private readonly TextBox _urls = new();
     private readonly TextBox _attachments = new();
     private readonly WrapPanel _tagOptions = new();
@@ -545,7 +550,7 @@ internal sealed class TodoTaskEditWindow : Window
     {
         get
         {
-            if (_reminderDate.SelectedDate is not { } date ||
+            if (IsRecurring || _reminderDate.SelectedDate is not { } date ||
                 !TimeSpan.TryParseExact(_reminderTime.Text.Trim(), ["h\\:mm", "hh\\:mm"], System.Globalization.CultureInfo.InvariantCulture, out var time) ||
                 time < TimeSpan.Zero || time >= TimeSpan.FromDays(1)) return null;
             return new DateTimeOffset(DateTime.SpecifyKind(date.Date.Add(time), DateTimeKind.Local));
@@ -553,12 +558,15 @@ internal sealed class TodoTaskEditWindow : Window
     }
     public bool IsCriticalReminder => _criticalReminder.IsChecked == true;
     public bool IsRecurring => _recurrenceButton.Tag as bool? == true;
+    public string? RecurringReminderTime => IsRecurring && TimeSpan.TryParseExact(_reminderTime.Text.Trim(), ["h\\:mm", "hh\\:mm"], System.Globalization.CultureInfo.InvariantCulture, out var time) && time >= TimeSpan.Zero && time < TimeSpan.FromDays(1)
+        ? time.ToString(@"hh\:mm", System.Globalization.CultureInfo.InvariantCulture) : null;
+    public IReadOnlyList<DayOfWeek> RecurringReminderWeekdays => _recurringReminderWeekdays.Where(check => check.IsChecked == true).Select(check => (DayOfWeek)check.Tag!).ToArray();
     public int RecurrenceInterval => int.TryParse(_recurrenceInterval.Text, out var interval) ? interval : 1;
     public string RecurrenceUnit => (_recurrenceUnit.SelectedItem as ComboBoxItem)?.Tag as string ?? "day";
     public IReadOnlyList<DayOfWeek> RecurrenceWeekdays => _recurrenceWeekdays.Where(check => check.IsChecked == true).Select(check => (DayOfWeek)check.Tag!).ToArray();
     public DateTimeOffset? RecurrenceEndDate => _recurrenceEndDate.SelectedDate is { } date ? new DateTimeOffset(DateTime.SpecifyKind(date.Date, DateTimeKind.Local)) : null;
     public IReadOnlyList<string> LinkedTaskIds => _linkedTaskIds.ToArray();
-    private bool HasInvalidReminderTime => _reminderDate.SelectedDate is not null && ScheduledReminderAt is null;
+    private bool HasInvalidReminderTime => !IsRecurring && _reminderDate.SelectedDate is not null && ScheduledReminderAt is null;
     public string CategoryColor => _categoryColor;
     public string Urls => _urls.Text.Trim();
     public string Attachments => _attachments.Text.Trim();
@@ -612,8 +620,9 @@ internal sealed class TodoTaskEditWindow : Window
             _recurrenceButton.BorderBrush = new SolidColorBrush(IsRecurring ? Color.FromRgb(137, 207, 255) : Color.FromRgb(45, 49, 59));
             _recurrenceButton.Background = new SolidColorBrush(IsRecurring ? Color.FromRgb(22, 33, 43) : Color.FromRgb(8, 10, 14));
             _criticalReminder.Content = IsRecurring
-                ? "Notificação máxima em cada ocorrência: som e popup até dispensar"
+                ? "Notificação máxima no horário escolhido: som e popup até dispensar"
                 : "Notificação máxima: som e popup até dispensar";
+            UpdateReminderScheduleMode();
         };
         DockPanel.SetDock(_recurrenceButton, Dock.Right); titleLabelRow.Children.Add(_recurrenceButton);
         titleLabelRow.Children.Add(Label("Título")); panel.Children.Add(titleLabelRow);
@@ -789,7 +798,7 @@ internal sealed class TodoTaskEditWindow : Window
         _reminderDate.Language = System.Windows.Markup.XmlLanguage.GetLanguage("pt-BR");
         _reminderDate.SelectedDate = task?.ScheduledReminderAt?.ToLocalTime().Date;
         _criticalReminder.Content = task?.IsRecurring == true
-            ? "Notificação máxima em cada ocorrência: som e popup até dispensar"
+            ? "Notificação máxima no horário escolhido: som e popup até dispensar"
             : "Notificação máxima: som e popup até dispensar";
         _criticalReminder.IsChecked = task?.IsCriticalReminder == true;
         _criticalReminder.Foreground = new SolidColorBrush(Color.FromRgb(255, 190, 120));
@@ -798,13 +807,24 @@ internal sealed class TodoTaskEditWindow : Window
         var scheduleContent = new StackPanel { Margin = new Thickness(12) };
         System.Windows.Documents.TextElement.SetFontFamily(scheduleContent, new FontFamily("Segoe UI"));
         scheduleContent.Language = System.Windows.Markup.XmlLanguage.GetLanguage("pt-BR");
-        scheduleContent.Children.Add(new TextBlock { Text = "Data do lembrete", Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold });
+        _reminderDateLabel = new TextBlock { Text = "Data do lembrete", Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold };
+        scheduleContent.Children.Add(_reminderDateLabel);
         _reminderDate.Margin = new Thickness(0, 5, 0, 0);
         scheduleContent.Children.Add(_reminderDate);
         scheduleContent.Children.Add(new TextBlock { Text = "Horário", Foreground = Brushes.White, FontSize = 12, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 0) });
-        StyleBox(_reminderTime); _reminderTime.Text = task?.ScheduledReminderAt?.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) ?? "09:00";
+        StyleBox(_reminderTime); _reminderTime.Text = task?.RecurringReminderTime ?? task?.ScheduledReminderAt?.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture) ?? "09:00";
         _reminderTime.Margin = new Thickness(0, 4, 0, 0); _reminderTime.ToolTip = "Use o formato 24 horas, por exemplo 14:30.";
         scheduleContent.Children.Add(_reminderTime);
+        _recurringReminderWeekdaysPanel.Children.Add(new TextBlock { Text = "Dias do lembrete recorrente", Foreground = Brushes.White, FontSize = 11, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 8, 0, 2) });
+        var recurringReminderDaysRow = new WrapPanel();
+        var storedReminderDays = task?.RecurringReminderWeekdays ?? [];
+        foreach (var (day, label) in new[] { (DayOfWeek.Monday, "Seg"), (DayOfWeek.Tuesday, "Ter"), (DayOfWeek.Wednesday, "Qua"), (DayOfWeek.Thursday, "Qui"), (DayOfWeek.Friday, "Sex"), (DayOfWeek.Saturday, "Sáb"), (DayOfWeek.Sunday, "Dom") })
+        {
+            var check = new System.Windows.Controls.CheckBox { Content = label, Tag = day, IsChecked = storedReminderDays.Count == 0 || storedReminderDays.Contains(day), Margin = new Thickness(0, 2, 9, 2), Foreground = new SolidColorBrush(Color.FromRgb(205, 209, 218)), FontSize = 10 };
+            _recurringReminderWeekdays.Add(check); recurringReminderDaysRow.Children.Add(check);
+        }
+        _recurringReminderWeekdaysPanel.Children.Add(recurringReminderDaysRow);
+        scheduleContent.Children.Add(_recurringReminderWeekdaysPanel);
         scheduleContent.Children.Add(_criticalReminder);
         var scheduleActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
         var clearSchedule = CreateButton("Limpar");
@@ -812,13 +832,14 @@ internal sealed class TodoTaskEditWindow : Window
         var applySchedule = CreateButton("Concluir");
         scheduleActions.Children.Add(clearSchedule); scheduleActions.Children.Add(applySchedule);
         scheduleContent.Children.Add(scheduleActions);
+        UpdateReminderScheduleMode();
         var schedulePopup = new System.Windows.Controls.Primitives.Popup
         {
             PlacementTarget = scheduleButton, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
             StaysOpen = false, AllowsTransparency = true,
             Child = new Border { Language = System.Windows.Markup.XmlLanguage.GetLanguage("pt-BR"), Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), BorderBrush = new SolidColorBrush(Color.FromRgb(72, 77, 89)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Child = scheduleContent }
         };
-        scheduleButton.Click += (_, _) => schedulePopup.IsOpen = true;
+        scheduleButton.Click += (_, _) => { UpdateReminderScheduleMode(); schedulePopup.IsOpen = true; };
         applySchedule.Click += (_, _) => schedulePopup.IsOpen = false;
         _validation.Foreground = new SolidColorBrush(Color.FromRgb(255, 145, 135));
         _validation.FontSize = 11;
@@ -852,6 +873,13 @@ internal sealed class TodoTaskEditWindow : Window
                 schedulePopup.IsOpen = true;
                 return;
             }
+            if (IsCriticalReminder && IsRecurring && RecurringReminderTime is null)
+            {
+                _validation.Text = "Informe um horário válido para o lembrete recorrente (HH:mm).";
+                schedulePopup.IsOpen = true;
+                _reminderTime.Focus();
+                return;
+            }
             if (IsRecurring && (RecurrenceInterval is < 1 or > 365))
             {
                 _validation.Text = "Informe uma recorrência entre 1 e 365 dias, semanas ou meses.";
@@ -878,6 +906,14 @@ internal sealed class TodoTaskEditWindow : Window
         PreviewKeyDown += TodoTaskEditWindow_PreviewKeyDown;
         _title.KeyDown += (_, e) => { if (e.Key == Key.Enter) { e.Handled = true; _description.Focus(); } };
         _description.KeyDown += (_, e) => { if (e.Key == Key.Enter && Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) { e.Handled = true; save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); } };
+    }
+
+    private void UpdateReminderScheduleMode()
+    {
+        var recurring = IsRecurring;
+        if (_reminderDateLabel is not null) _reminderDateLabel.Visibility = recurring ? Visibility.Collapsed : Visibility.Visible;
+        _reminderDate.Visibility = recurring ? Visibility.Collapsed : Visibility.Visible;
+        _recurringReminderWeekdaysPanel.Visibility = recurring ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RenderTagOptions()
@@ -2579,7 +2615,9 @@ internal sealed class TodoTaskPanelWindow : Window
         => _tasks.Select(task => new TodoTaskEntry(task.Id, task.Title, task.Description, task.CreatedAt, task.CompletedAt,
             task.TaskNumber, task.ReminderIntervalMinutes, task.CategoryColor, task.LastReminderAt, task.Urls, task.Attachments,
             task.PausedAt, task.PauseReason, task.PausedBy, [.. task.Checklist], [.. task.Tags], task.SolutionDescription,
-            task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt, [.. task.LinkedTaskIds])).ToList();
+            task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt, [.. task.LinkedTaskIds],
+            task.IsRecurring, task.RecurrenceInterval, task.RecurrenceUnit, [.. task.RecurrenceWeekdays], task.RecurrenceEndDate,
+            task.RecurringReminderTime, [.. task.RecurringReminderWeekdays])).ToList();
 
     private static bool TaskSnapshotsEqual(IReadOnlyList<TodoTaskEntry> left, IReadOnlyList<TodoTaskEntry> right)
         => left.Count == right.Count && left.Zip(right).All(pair =>

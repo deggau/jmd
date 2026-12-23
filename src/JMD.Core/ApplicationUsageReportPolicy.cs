@@ -2,6 +2,9 @@ namespace JMD.Core;
 
 public sealed record ApplicationUsageDetailRecord(string ProcessName, string WindowTitle, string BrowserSite, long ActiveSeconds, long Interactions);
 public sealed record ApplicationUsageDetailGroup(string Name, long ActiveSeconds, long Interactions, IReadOnlyList<string> Contexts);
+public sealed record ApplicationAudioDetailRecord(string ProcessName, string Direction, DateTime StartedAt, DateTime EndedAt, long ActiveSeconds);
+public sealed record ApplicationAudioContextRecord(string ProcessName, string WindowTitle, string BrowserSite, DateTime StartedAt, DateTime EndedAt);
+public sealed record ApplicationAudioDetailGroup(string Name, long ActiveSeconds, IReadOnlyList<string> Directions, IReadOnlyList<string> Contexts);
 
 public static class ApplicationUsageReportPolicy
 {
@@ -21,6 +24,15 @@ public static class ApplicationUsageReportPolicy
         if (direction == 0) return (start, end);
         var offset = (end - start).Ticks * Math.Sign(direction);
         return (start.AddTicks(offset), end.AddTicks(offset));
+    }
+
+    public static (DateTime Start, DateTime End) ExpandAtBoundary(DateTime start, DateTime end, bool earlier, double overshoot)
+    {
+        if (end <= start) throw new ArgumentOutOfRangeException(nameof(end));
+        if (overshoot <= 0) return (start, end);
+        var factor = Math.Pow(1 + overshoot * 2, 2) - 1;
+        var extension = (long)((end - start).Ticks * factor);
+        return earlier ? (start.AddTicks(-extension), end) : (start, end.AddTicks(extension));
     }
 
     public static (string Name, string Context) GetDetailedIdentity(string processName, string? windowTitle, string? browserSite)
@@ -79,4 +91,40 @@ public static class ApplicationUsageReportPolicy
             .OrderByDescending(group => group.ActiveSeconds)
             .ThenBy(group => group.Name, StringComparer.OrdinalIgnoreCase)
             .ToArray();
+
+    public static IReadOnlyList<ApplicationAudioDetailGroup> GroupAudioDetails(IEnumerable<ApplicationAudioDetailRecord> audio,
+        IEnumerable<ApplicationAudioContextRecord> contexts)
+    {
+        var contextList = contexts.ToArray();
+        var portions = new List<(string Name, string Direction, long Seconds, string Context)>();
+        foreach (var item in audio)
+        {
+            var overlaps = contextList.Where(context => string.Equals(context.ProcessName, item.ProcessName, StringComparison.OrdinalIgnoreCase))
+                .Select(context => (Context: context, Start: context.StartedAt > item.StartedAt ? context.StartedAt : item.StartedAt,
+                    End: context.EndedAt < item.EndedAt ? context.EndedAt : item.EndedAt))
+                .Where(overlap => overlap.End > overlap.Start).ToArray();
+            var totalTicks = overlaps.Sum(overlap => (overlap.End - overlap.Start).Ticks);
+            if (totalTicks <= 0)
+            {
+                var identity = GetDetailedIdentity(item.ProcessName, null, null);
+                portions.Add((identity.Name, item.Direction, item.ActiveSeconds, identity.Context));
+                continue;
+            }
+            long allocated = 0;
+            for (var index = 0; index < overlaps.Length; index++)
+            {
+                var overlap = overlaps[index];
+                var seconds = index == overlaps.Length - 1 ? Math.Max(0, item.ActiveSeconds - allocated)
+                    : (long)Math.Floor(item.ActiveSeconds * (double)(overlap.End - overlap.Start).Ticks / totalTicks);
+                allocated += seconds;
+                var identity = GetDetailedIdentity(item.ProcessName, overlap.Context.WindowTitle, overlap.Context.BrowserSite);
+                portions.Add((identity.Name, item.Direction, seconds, identity.Context));
+            }
+        }
+        return portions.GroupBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(group => new ApplicationAudioDetailGroup(group.Key, group.Sum(item => item.Seconds),
+                group.Select(item => item.Direction).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray(),
+                group.Select(item => item.Context).Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray()))
+            .OrderByDescending(group => group.ActiveSeconds).ThenBy(group => group.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
 }

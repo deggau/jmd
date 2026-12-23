@@ -32,6 +32,20 @@ public sealed class ApplicationUsageReportPolicyTests
     }
 
     [Fact]
+    public void ExpandAtBoundary_AcceleratesRangeAsPointerMovesFartherPastEdge()
+    {
+        var start = new DateTime(2026, 12, 23);
+        var end = start.AddHours(1);
+        var small = ApplicationUsageReportPolicy.ExpandAtBoundary(start, end, earlier: true, overshoot: .1);
+        var large = ApplicationUsageReportPolicy.ExpandAtBoundary(start, end, earlier: true, overshoot: .2);
+
+        Assert.Equal(end, small.End);
+        Assert.Equal(end, large.End);
+        Assert.True(start - large.Start > start - small.Start);
+        Assert.Equal(start, ApplicationUsageReportPolicy.ExpandAtBoundary(start, end, earlier: true, overshoot: 0).Start);
+    }
+
+    [Fact]
     public void DetailedIdentity_UsesBrowserSiteAndProvidesFallbackForOldRecords()
     {
         var googleChat = ApplicationUsageReportPolicy.GetDetailedIdentity("chrome", "Variação de título - Google Chrome", "chat.google.com");
@@ -72,5 +86,25 @@ public sealed class ApplicationUsageReportPolicyTests
         Assert.True(ApplicationUsageReportPolicy.IsMouseScrollMessage(0x020A));
         Assert.True(ApplicationUsageReportPolicy.IsMouseScrollMessage(0x020E));
         Assert.False(ApplicationUsageReportPolicy.IsMouseScrollMessage(0x0201));
+    }
+
+    [Fact]
+    public void GroupAudioDetails_UsesBrowserSiteAndKeepsStandaloneApps()
+    {
+        var start = new DateTime(2026, 12, 23, 10, 0, 0);
+        var groups = ApplicationUsageReportPolicy.GroupAudioDetails(
+        [
+            new("chrome", "Saída", start, start.AddMinutes(10), 600),
+            new("spotify", "Saída", start, start.AddMinutes(4), 240)
+        ],
+        [
+            new("chrome", "YouTube - Google Chrome", "music.youtube.com", start, start.AddMinutes(4)),
+            new("chrome", "Meet - Google Chrome", "meet.google.com", start.AddMinutes(4), start.AddMinutes(10))
+        ]);
+
+        Assert.Equal(["Google Meet", "music.youtube.com", "spotify"], groups.Select(group => group.Name));
+        Assert.Equal(360, groups[0].ActiveSeconds);
+        Assert.Equal(240, groups[1].ActiveSeconds);
+        Assert.Equal("spotify", groups[2].Name);
     }
 }

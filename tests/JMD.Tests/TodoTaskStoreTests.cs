@@ -12,7 +12,7 @@ public sealed class TodoTaskStoreTests : IDisposable
     [Fact]
     public void Tasks_are_persisted_with_creation_and_completion_dates()
     {
-        var created = new DateTimeOffset(2026, 10, 21, 11, 30, 0, TimeSpan.FromHours(-3));
+        var created = new DateTimeOffset(2026, 10, 21, 14, 30, 0, TimeSpan.Zero);
         var completed = created.AddHours(2);
         var lastReminder = completed.AddMinutes(-15);
         var scheduledReminder = completed.AddDays(1);
@@ -25,6 +25,22 @@ public sealed class TodoTaskStoreTests : IDisposable
         store.SaveAll([task]);
 
         Assert.Equal(task, Assert.Single(new TodoTaskStore(DatabasePath).GetAll()));
+    }
+
+    [Fact]
+    public void Recurring_reminder_time_and_weekdays_are_persisted()
+    {
+        var created = DateTimeOffset.UtcNow;
+        var task = new TodoTaskEntry("recurring-reminder", "Daily standup", "", created, IsRecurring: true,
+            RecurrenceWeekdays: [DayOfWeek.Monday, DayOfWeek.Wednesday], RecurringReminderTime: "14:00",
+            RecurringReminderWeekdays: [DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday]);
+        var store = new TodoTaskStore(DatabasePath);
+        store.SaveAll([task]);
+
+        var loaded = Assert.Single(new TodoTaskStore(DatabasePath).GetAll());
+
+        Assert.Equal("14:00", loaded.RecurringReminderTime);
+        Assert.Equal(task.RecurringReminderWeekdays, loaded.RecurringReminderWeekdays);
     }
 
     [Fact]
