@@ -4007,22 +4007,30 @@ public partial class MainWindow : Window
     private async void DuplicateTodoTask(TodoTask task, string? ownerPeerId = null)
     {
         var now = DateTimeOffset.Now;
-        var duplicate = TodoTaskDuplicatePolicy.CreateDuplicate(ToTodoTaskEntry(task), Guid.NewGuid().ToString("N"), now);
-        if (ownerPeerId is not null)
+        var duplicateEntry = TodoTaskDuplicatePolicy.CreateDuplicate(ToTodoTaskEntry(task), Guid.NewGuid().ToString("N"), now);
+        var draft = FromTodoTaskEntry(duplicateEntry);
+        var availablePeers = _settings.DesktopPeers.ToArray();
+        var dialog = new TodoTaskEditWindow(draft, connectedPeers: availablePeers, selectedPeerId: ownerPeerId,
+            suggestedTags: _todoTaskStore.GetSuggestedTags(), hideTagSuggestion: _todoTaskStore.HideTagSuggestion,
+            availableTasks: _todoTaskPanel?.GetTasksForLink(ownerPeerId) ?? _todoTasks.ToArray());
+        if (!ShowTodoTaskDialog(dialog)) return;
+
+        if (dialog.TargetPeerId is { } targetPeerId)
         {
-            var owner = _settings.DesktopPeers.FirstOrDefault(peer => peer.Id == ownerPeerId);
+            var owner = availablePeers.FirstOrDefault(peer => peer.Id == targetPeerId);
             if (owner is null) return;
-            var input = new TodoTaskApiTaskInput(duplicate.Title, duplicate.Description, duplicate.ReminderIntervalMinutes,
-                duplicate.CategoryColor, duplicate.Urls, duplicate.Attachments, duplicate.Checklist, now,
-                Tags: duplicate.Tags, ScheduledReminderAt: duplicate.ScheduledReminderAt,
-                IsCriticalReminder: duplicate.IsCriticalReminder, ScheduledReminderSpecified: true,
-                LinkedTaskIds: [], IsRecurring: duplicate.IsRecurring, RecurrenceInterval: duplicate.RecurrenceInterval,
-                RecurrenceUnit: duplicate.RecurrenceUnit, RecurrenceWeekdays: duplicate.RecurrenceWeekdays,
-                RecurrenceEndDate: duplicate.RecurrenceEndDate, RecurringReminderTime: duplicate.RecurringReminderTime,
-                RecurringReminderWeekdays: duplicate.RecurringReminderWeekdays);
+            var input = new TodoTaskApiTaskInput(dialog.TaskTitle, dialog.Description, dialog.ReminderIntervalMinutes,
+                dialog.CategoryColor, dialog.Urls, string.Empty, dialog.Checklist, now,
+                Tags: dialog.Tags, ScheduledReminderAt: dialog.ScheduledReminderAt,
+                IsCriticalReminder: dialog.IsCriticalReminder, ScheduledReminderSpecified: true,
+                LinkedTaskIds: dialog.LinkedTaskIds, IsRecurring: dialog.IsRecurring,
+                RecurrenceInterval: dialog.RecurrenceInterval, RecurrenceUnit: dialog.RecurrenceUnit,
+                RecurrenceWeekdays: dialog.RecurrenceWeekdays, RecurrenceEndDate: dialog.RecurrenceEndDate,
+                RecurringReminderTime: dialog.RecurringReminderTime,
+                RecurringReminderWeekdays: dialog.RecurringReminderWeekdays);
             try
             {
-                await CreateRemoteTodoTaskAsync(owner, input, string.Empty);
+                await CreateRemoteTodoTaskAsync(owner, input, dialog.Attachments);
                 _todoTaskPanel?.RefreshRemoteTasksAsync();
             }
             catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException or CryptographicException)
@@ -4033,16 +4041,23 @@ public partial class MainWindow : Window
             return;
         }
 
-        var created = _todoTaskStore.Create(duplicate.Title, duplicate.Description, now, duplicate.ReminderIntervalMinutes,
-            duplicate.CategoryColor, duplicate.Urls, duplicate.Attachments);
-        duplicate = duplicate with { Id = created.Id, TaskNumber = created.TaskNumber,
-            RecurrenceSeriesId = duplicate.IsRecurring ? created.Id : null };
-        var duplicateTask = FromTodoTaskEntry(duplicate);
+        var duplicateTask = FromTodoTaskEntry(_todoTaskStore.Create(dialog.TaskTitle, dialog.Description, now,
+            dialog.ReminderIntervalMinutes, dialog.CategoryColor, dialog.Urls, dialog.Attachments));
+        duplicateTask.Checklist = dialog.Checklist.ToList();
+        duplicateTask.Tags = dialog.Tags.ToList();
+        duplicateTask.ScheduledReminderAt = dialog.ScheduledReminderAt;
+        duplicateTask.IsCriticalReminder = dialog.IsCriticalReminder;
+        duplicateTask.RecurringReminderTime = dialog.RecurringReminderTime;
+        duplicateTask.RecurringReminderWeekdays = dialog.RecurringReminderWeekdays.ToList();
+        ApplyRecurrence(duplicateTask, dialog);
+        UpdateTodoTaskLinks(duplicateTask, dialog.LinkedTaskIds);
+        var attachmentErrors = OrganizeTodoTaskAttachments(duplicateTask, dialog.Attachments);
         _todoTasks.Add(duplicateTask);
         SaveTodoTasks();
         RecordTodoTaskChange("duplicada", duplicateTask,
             $"Tarefa duplicada: {TodoTaskDisplay.Reference(duplicateTask)} {duplicateTask.Title}");
         _todoTaskPanel?.Refresh();
+        ShowTodoTaskAttachmentErrors(attachmentErrors);
     }
 
     private async Task<IReadOnlyList<DesktopPairedPeer>> GetConnectedDesktopPeersAsync()
@@ -4288,7 +4303,6 @@ public partial class MainWindow : Window
         {
             var peer = _settings.DesktopPeers.FirstOrDefault(candidate => candidate.Id == ownerPeerId);
             if (peer is null) return;
-            if (MessageBox.Show($"Excluir a tarefa {task.Title} de {peer.Name}?", "Excluir tarefa remota", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes) return;
             try { await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore)).DeleteRemoteTaskAsync(peer, task.Id); _todoTaskPanel?.RefreshRemoteTasksAsync(); }
             catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or CryptographicException or InvalidOperationException) { MessageBox.Show(exception.Message, "Tarefa remota", MessageBoxButton.OK, MessageBoxImage.Warning); }
             return;

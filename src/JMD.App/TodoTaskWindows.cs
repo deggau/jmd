@@ -2012,25 +2012,39 @@ internal sealed class TodoTaskPanelWindow : Window
             {
                 Background = new SolidColorBrush(Color.FromRgb(37, 40, 48)),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(68, 72, 82)),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(4),
                 Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
                 PlacementTarget = options
             };
-            System.Windows.Controls.MenuItem CreateTaskOption(string label, Action action)
+            optionsMenu.Resources[System.Windows.SystemColors.HighlightBrushKey] = new SolidColorBrush(Color.FromRgb(55, 60, 71));
+            optionsMenu.Resources[System.Windows.SystemColors.HighlightTextBrushKey] = Brushes.White;
+            System.Windows.Controls.MenuItem CreateTaskOption(string label, string glyph, Action action, bool destructive = false)
             {
+                var iconColor = destructive
+                    ? new SolidColorBrush(Color.FromRgb(255, 133, 133))
+                    : new SolidColorBrush(Color.FromRgb(180, 243, 106));
                 var option = new System.Windows.Controls.MenuItem
                 {
-                    Header = label, Foreground = Brushes.White,
+                    Header = label,
+                    Icon = new TextBlock
+                    {
+                        Text = glyph, FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 14,
+                        Foreground = iconColor, Width = 20, VerticalAlignment = VerticalAlignment.Center,
+                        HorizontalAlignment = HorizontalAlignment.Center
+                    },
+                    Foreground = destructive ? iconColor : Brushes.White,
                     Background = new SolidColorBrush(Color.FromRgb(37, 40, 48)),
-                    Padding = new Thickness(12, 7, 18, 7), FontSize = 12
+                    Padding = new Thickness(10, 7, 18, 7), FontSize = 12, MinWidth = 210
                 };
                 option.Click += (_, _) => action();
                 return option;
             }
-            optionsMenu.Items.Add(CreateTaskOption("Editar", () => RunUndoableAction(() => _edit(task, peerId))));
-            optionsMenu.Items.Add(CreateTaskOption("Duplicar", () => RunUndoableAction(() => _duplicate(task, peerId))));
-            optionsMenu.Items.Add(CreateTaskOption("Histórico desta tarefa", () => _showTaskHistory(task, peerId)));
+            optionsMenu.Items.Add(CreateTaskOption("Editar", "\uE70F", () => RunUndoableAction(() => _edit(task, peerId))));
+            optionsMenu.Items.Add(CreateTaskOption("Duplicar", "\uE8C8", () => RunUndoableAction(() => _duplicate(task, peerId))));
+            optionsMenu.Items.Add(CreateTaskOption("Histórico desta tarefa", "\uE81C", () => _showTaskHistory(task, peerId)));
             optionsMenu.Items.Add(new System.Windows.Controls.Separator());
-            optionsMenu.Items.Add(CreateTaskOption("Excluir", () => RunUndoableAction(() => _delete(task, peerId))));
+            optionsMenu.Items.Add(CreateTaskOption("Excluir", "\uE74D", () => RunUndoableAction(() => _delete(task, peerId)), destructive: true));
             options.Click += (_, _) => optionsMenu.IsOpen = true;
             options.ContextMenu = optionsMenu;
             actions.Children.Add(options);
