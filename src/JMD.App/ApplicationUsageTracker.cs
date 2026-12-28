@@ -17,7 +17,7 @@ internal sealed record ApplicationUsageSession(
     long Shortcuts, long TypedKeys, long Scrolls);
 
 internal sealed record ApplicationAudioUsageSession(
-    string Id, DateTimeOffset StartedAt, DateTimeOffset EndedAt, string ProcessName, string Direction, long ActiveSeconds);
+    string Id, DateTimeOffset StartedAt, DateTimeOffset EndedAt, string ProcessName, string Direction, long ActiveSeconds, string Site = "");
 
 internal sealed record ApplicationUsageSummary(
     string ProcessName, string WindowTitle, long Sessions, long ActiveSeconds, long IdleSeconds,
@@ -59,7 +59,8 @@ internal sealed class ApplicationUsageStore
                 ended_utc TEXT NOT NULL,
                 process_name TEXT NOT NULL,
                 direction TEXT NOT NULL,
-                active_seconds INTEGER NOT NULL
+                active_seconds INTEGER NOT NULL,
+                site TEXT NOT NULL DEFAULT ''
             );
             CREATE INDEX IF NOT EXISTS idx_app_audio_usage_started ON app_audio_usage_segments(started_utc);
             """;
@@ -68,6 +69,13 @@ internal sealed class ApplicationUsageStore
         {
             using var migration = connection.CreateCommand();
             migration.CommandText = "ALTER TABLE app_usage_segments ADD COLUMN browser_site TEXT NOT NULL DEFAULT '';";
+            migration.ExecuteNonQuery();
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == 1 && ex.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase)) { }
+        try
+        {
+            using var migration = connection.CreateCommand();
+            migration.CommandText = "ALTER TABLE app_audio_usage_segments ADD COLUMN site TEXT NOT NULL DEFAULT '';";
             migration.ExecuteNonQuery();
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode == 1 && ex.Message.Contains("duplicate column", StringComparison.OrdinalIgnoreCase)) { }
@@ -159,13 +167,14 @@ internal sealed class ApplicationUsageStore
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "INSERT INTO app_audio_usage_segments (id, started_utc, ended_utc, process_name, direction, active_seconds) VALUES ($id, $started, $ended, $process, $direction, $active);";
+        command.CommandText = "INSERT INTO app_audio_usage_segments (id, started_utc, ended_utc, process_name, direction, active_seconds, site) VALUES ($id, $started, $ended, $process, $direction, $active, $site);";
         command.Parameters.AddWithValue("$id", session.Id);
         command.Parameters.AddWithValue("$started", session.StartedAt.UtcDateTime.ToString("O"));
         command.Parameters.AddWithValue("$ended", session.EndedAt.UtcDateTime.ToString("O"));
         command.Parameters.AddWithValue("$process", session.ProcessName);
         command.Parameters.AddWithValue("$direction", session.Direction);
         command.Parameters.AddWithValue("$active", session.ActiveSeconds);
+        command.Parameters.AddWithValue("$site", session.Site);
         command.ExecuteNonQuery();
     }
 
@@ -173,7 +182,7 @@ internal sealed class ApplicationUsageStore
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "SELECT id, started_utc, ended_utc, process_name, direction, active_seconds FROM app_audio_usage_segments WHERE started_utc < $end AND ended_utc >= $start ORDER BY started_utc;";
+        command.CommandText = "SELECT id, started_utc, ended_utc, process_name, direction, active_seconds, site FROM app_audio_usage_segments WHERE started_utc < $end AND ended_utc >= $start ORDER BY started_utc;";
         command.Parameters.AddWithValue("$start", start.UtcDateTime.ToString("O"));
         command.Parameters.AddWithValue("$end", end.UtcDateTime.ToString("O"));
         using var reader = command.ExecuteReader();
@@ -182,7 +191,7 @@ internal sealed class ApplicationUsageStore
             results.Add(new ApplicationAudioUsageSession(reader.GetString(0),
                 DateTimeOffset.Parse(reader.GetString(1), System.Globalization.CultureInfo.InvariantCulture),
                 DateTimeOffset.Parse(reader.GetString(2), System.Globalization.CultureInfo.InvariantCulture),
-                reader.GetString(3), reader.GetString(4), reader.GetInt64(5)));
+                reader.GetString(3), reader.GetString(4), reader.GetInt64(5), reader.GetString(6)));
         return results;
     }
 

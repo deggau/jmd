@@ -27,7 +27,8 @@ public sealed record TodoTaskApiTaskInput(
     IReadOnlyList<DayOfWeek>? RecurrenceWeekdays = null,
     DateTimeOffset? RecurrenceEndDate = null,
     string? RecurringReminderTime = null,
-    IReadOnlyList<DayOfWeek>? RecurringReminderWeekdays = null);
+    IReadOnlyList<DayOfWeek>? RecurringReminderWeekdays = null,
+    string? RecurrenceSeriesId = null);
 
 public sealed record TodoTaskApiChecklistCompletion(bool IsCompleted, string? SolutionDescription = null);
 public sealed record TodoTaskApiTaskCompletion(string? SolutionDescription = null);
@@ -89,7 +90,8 @@ public sealed class TodoTaskApiService
                 RecurrenceUnit = input.RecurrenceUnit, RecurrenceWeekdays = input.RecurrenceWeekdays?.Distinct().ToList(),
                 RecurrenceEndDate = input.RecurrenceEndDate,
                 RecurringReminderTime = input.RecurringReminderTime,
-                RecurringReminderWeekdays = input.RecurringReminderWeekdays?.Distinct().ToList()
+                RecurringReminderWeekdays = input.RecurringReminderWeekdays?.Distinct().ToList(),
+                RecurrenceSeriesId = input.IsRecurring ? input.RecurrenceSeriesId ?? created.Id : input.RecurrenceSeriesId
             };
             _tasks.SaveAll(_tasks.GetAll().Select(existing => existing.Id == task.Id ? task : existing));
             Record("criada", task, string.Empty, TaskSummary("Tarefa criada", task), source, deviceName);
@@ -135,7 +137,8 @@ public sealed class TodoTaskApiService
                 RecurrenceUnit = input.RecurrenceUnit, RecurrenceWeekdays = input.RecurrenceWeekdays?.Distinct().ToList(),
                 RecurrenceEndDate = input.RecurrenceEndDate,
                 RecurringReminderTime = input.RecurringReminderTime,
-                RecurringReminderWeekdays = input.RecurringReminderWeekdays?.Distinct().ToList()
+                RecurringReminderWeekdays = input.RecurringReminderWeekdays?.Distinct().ToList(),
+                RecurrenceSeriesId = input.RecurrenceSeriesId ?? (input.IsRecurring ? input.Id : null)
             };
             tasks.Add(imported);
             _tasks.SaveAll(tasks.Where(task => task.Id != allocated.Id));
@@ -174,12 +177,43 @@ public sealed class TodoTaskApiService
                 RecurrenceUnit = input.RecurrenceUnit, RecurrenceWeekdays = input.RecurrenceWeekdays?.Distinct().ToList(),
                 RecurrenceEndDate = input.RecurrenceEndDate,
                 RecurringReminderTime = input.RecurringReminderTime,
-                RecurringReminderWeekdays = input.RecurringReminderWeekdays?.Distinct().ToList()
+                RecurringReminderWeekdays = input.RecurringReminderWeekdays?.Distinct().ToList(),
+                RecurrenceSeriesId = previous.RecurrenceSeriesId ?? (input.IsRecurring ? previous.Id : null)
             };
             if (EditableFieldsEqual(previous, updated)) return previous;
             tasks[index] = updated;
+            var propagated = new List<(TodoTaskEntry Before, TodoTaskEntry After)>();
+            if (!string.IsNullOrWhiteSpace(updated.RecurrenceSeriesId))
+            {
+                for (var futureIndex = 0; futureIndex < tasks.Count; futureIndex++)
+                {
+                    var future = tasks[futureIndex];
+                    if (future.Id == updated.Id || future.CompletedAt is not null ||
+                        !string.Equals(future.RecurrenceSeriesId, updated.RecurrenceSeriesId, StringComparison.Ordinal)) continue;
+                    var next = future with
+                    {
+                        Title = updated.Title, Description = updated.Description,
+                        ReminderIntervalMinutes = updated.ReminderIntervalMinutes, LastReminderAt = null,
+                        CategoryColor = updated.CategoryColor, Urls = updated.Urls, Attachments = updated.Attachments,
+                        Checklist = (updated.Checklist ?? []).Select(item => item with { IsCompleted = false }).ToList(),
+                        Tags = (updated.Tags ?? []).ToList(), SolutionDescription = string.Empty,
+                        ScheduledReminderAt = updated.ScheduledReminderAt, IsCriticalReminder = updated.IsCriticalReminder,
+                        ScheduledReminderSentAt = null, IsRecurring = updated.IsRecurring,
+                        RecurrenceInterval = updated.RecurrenceInterval, RecurrenceUnit = updated.RecurrenceUnit,
+                        RecurrenceWeekdays = (updated.RecurrenceWeekdays ?? []).ToList(), RecurrenceEndDate = updated.RecurrenceEndDate,
+                        RecurringReminderTime = updated.RecurringReminderTime,
+                        RecurringReminderWeekdays = (updated.RecurringReminderWeekdays ?? []).ToList()
+                    };
+                    if (EditableFieldsEqual(future, next)) continue;
+                    tasks[futureIndex] = next;
+                    propagated.Add((future, next));
+                }
+            }
             _tasks.SaveAll(tasks);
             Record("editada", updated, TaskSummary("Antes", previous), DescribeTaskChanges(previous, updated), source, deviceName);
+            foreach (var change in propagated)
+                Record("atualizada pela recorrência", change.After, TaskSummary("Antes", change.Before),
+                    DescribeTaskChanges(change.Before, change.After), source, deviceName);
             TasksChanged?.Invoke();
             return updated;
         }
@@ -381,6 +415,7 @@ public sealed class TodoTaskApiService
             RecurrenceWeekdays = (completedTask.RecurrenceWeekdays ?? []).ToList(), RecurrenceEndDate = completedTask.RecurrenceEndDate,
             RecurringReminderTime = completedTask.RecurringReminderTime,
             RecurringReminderWeekdays = (completedTask.RecurringReminderWeekdays ?? []).ToList(),
+            RecurrenceSeriesId = completedTask.RecurrenceSeriesId ?? completedTask.Id,
             LinkedTaskIds = []
         };
         _tasks.SaveAll(_tasks.GetAll().Where(task => task.Id != next.Id).Append(next));

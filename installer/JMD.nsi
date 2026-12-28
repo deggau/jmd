@@ -4,7 +4,7 @@ Unicode true
 ${StrStr}
 
 !ifndef APP_VERSION
-  !define APP_VERSION "0.1.179"
+  !define APP_VERSION "0.1.180"
 !endif
 !ifndef PUBLISH_DIR
   !error "PUBLISH_DIR must point to the published application directory"
@@ -93,6 +93,9 @@ SectionEnd
 
 Section "Uninstall" un.Uninstall
   ExecWait '"$INSTDIR\${APP_EXE}" --cli -uninstall-completion' $0
+  DeleteRegKey HKCU "Software\Google\Chrome\NativeMessagingHosts\com.jmd.browser_audio"
+  DeleteRegKey HKCU "Software\Microsoft\Edge\NativeMessagingHosts\com.jmd.browser_audio"
+  Delete "$LOCALAPPDATA\JMD\browser-native-host.json"
   Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
   Delete "$SMPROGRAMS\${APP_NAME}\Uninstall ${APP_NAME}.lnk"
   Delete "$INSTDIR\jmd.cmd"

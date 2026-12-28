@@ -33,7 +33,7 @@ public sealed class TodoTaskStoreTests : IDisposable
         var created = DateTimeOffset.UtcNow;
         var task = new TodoTaskEntry("recurring-reminder", "Daily standup", "", created, IsRecurring: true,
             RecurrenceWeekdays: [DayOfWeek.Monday, DayOfWeek.Wednesday], RecurringReminderTime: "14:00",
-            RecurringReminderWeekdays: [DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday]);
+            RecurringReminderWeekdays: [DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday], RecurrenceSeriesId: "series-1");
         var store = new TodoTaskStore(DatabasePath);
         store.SaveAll([task]);
 
@@ -41,6 +41,7 @@ public sealed class TodoTaskStoreTests : IDisposable
 
         Assert.Equal("14:00", loaded.RecurringReminderTime);
         Assert.Equal(task.RecurringReminderWeekdays, loaded.RecurringReminderWeekdays);
+        Assert.Equal("series-1", loaded.RecurrenceSeriesId);
     }
 
     [Fact]

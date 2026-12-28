@@ -226,11 +226,11 @@ internal sealed class ApplicationUsageReportWindow : Window
         await Task.WhenAll(segmentsTask, audioTask);
         if (generation != _loadGeneration) return;
         _segments = segmentsTask.Result;
-        _audioSegments = audioTask.Result;
+        _audioSegments = PreferBrowserPluginSegments(audioTask.Result);
         _audioEmptyState.Visibility = _audioSegments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         _timeline.SetRange(start, end, _segments);
         _audioTimeline.SetRange(start, end, _audioSegments.Select(segment => new ApplicationUsageSession(segment.Id, segment.Id,
-            segment.StartedAt, segment.EndedAt, $"{segment.ProcessName} · {segment.Direction}", string.Empty, string.Empty,
+            segment.StartedAt, segment.EndedAt, $"{segment.ProcessName}{(string.IsNullOrWhiteSpace(segment.Site) ? "" : $" · {segment.Site}")} · {segment.Direction}", string.Empty, string.Empty,
             segment.ActiveSeconds, 0, 0, 0, 0, 0, 0, 0)).ToArray());
         UpdateSummary();
         UpdateAudioSummary();
@@ -343,7 +343,7 @@ internal sealed class ApplicationUsageReportWindow : Window
         var start = new DateTimeOffset(_audioTimeline.SelectionStartLocal, TimeZoneInfo.Local.GetUtcOffset(_audioTimeline.SelectionStartLocal));
         var end = new DateTimeOffset(_audioTimeline.SelectionEndLocal, TimeZoneInfo.Local.GetUtcOffset(_audioTimeline.SelectionEndLocal));
         var audioRows = _audioSegments.Where(segment => segment.EndedAt >= start && segment.StartedAt <= end)
-            .Select(segment => new ApplicationAudioDetailRecord(segment.ProcessName, segment.Direction, segment.StartedAt.ToLocalTime().DateTime, segment.EndedAt.ToLocalTime().DateTime, segment.ActiveSeconds));
+            .Select(segment => new ApplicationAudioDetailRecord(segment.ProcessName, segment.Direction, segment.StartedAt.ToLocalTime().DateTime, segment.EndedAt.ToLocalTime().DateTime, segment.ActiveSeconds, segment.Site));
         var rows = ApplicationUsageReportPolicy.GroupAudioDetails(audioRows);
         _audioSummaryList.Children.Clear();
         if (rows.Count == 0)
@@ -356,7 +356,8 @@ internal sealed class ApplicationUsageReportWindow : Window
             var row = rows[rowIndex];
             var content = new StackPanel();
             var color = ApplicationUsageColors.ForRank(rowIndex);
-            content.Children.Add(CreateSoftwareHeading(row.Name, row.Name));
+            var sourceProcess = row.Name.Split(" · ", 2, StringSplitOptions.None)[0];
+            content.Children.Add(CreateSoftwareHeading(row.Name, sourceProcess));
             content.Children.Add(new TextBlock { Text = $"{string.Join(" / ", row.Directions)} · {FormatDuration(row.ActiveSeconds)}", Foreground = color, FontSize = 10, Margin = new Thickness(0, 3, 0, 0) });
             foreach (var context in row.Contexts) content.Children.Add(new TextBlock { Text = context, Foreground = Muted(), FontSize = 9, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(7, 2, 0, 0) });
             _audioSummaryList.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(39, 42, 50)), BorderBrush = color, BorderThickness = new Thickness(3, 0, 0, 0), CornerRadius = new CornerRadius(5), Padding = new Thickness(8), Margin = new Thickness(0, 0, 0, 5), Child = content });
@@ -370,17 +371,31 @@ internal sealed class ApplicationUsageReportWindow : Window
         var localEnd = new DateTimeOffset(_viewportEnd, TimeZoneInfo.Local.GetUtcOffset(_viewportEnd));
         try
         {
-            var segments = await Task.Run(() => _store.GetAudioSegments(localStart, localEnd));
+            var segments = PreferBrowserPluginSegments(await Task.Run(() => _store.GetAudioSegments(localStart, localEnd)));
             _audioSegments = segments;
             _audioEmptyState.Visibility = _audioSegments.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             _audioTimeline.SetRange(_viewportStart, _viewportEnd, segments.Select(segment => new ApplicationUsageSession(segment.Id, segment.Id,
-                segment.StartedAt, segment.EndedAt, $"{segment.ProcessName} · {segment.Direction}", string.Empty, string.Empty,
+                segment.StartedAt, segment.EndedAt, $"{segment.ProcessName}{(string.IsNullOrWhiteSpace(segment.Site) ? "" : $" · {segment.Site}")} · {segment.Direction}", string.Empty, string.Empty,
                 segment.ActiveSeconds, 0, 0, 0, 0, 0, 0, 0)).ToArray(), preserveSelection: true);
             UpdateAudioSummary();
         }
         catch (Microsoft.Data.Sqlite.SqliteException) { }
         catch (IOException) { }
     }
+
+    private static IReadOnlyList<ApplicationAudioUsageSession> PreferBrowserPluginSegments(IReadOnlyList<ApplicationAudioUsageSession> segments)
+    {
+        var pluginSegments = segments.Where(segment => !string.IsNullOrWhiteSpace(segment.Site)).ToArray();
+        if (pluginSegments.Length == 0) return segments;
+        return segments.Where(segment => !string.IsNullOrWhiteSpace(segment.Site) || !pluginSegments.Any(plugin =>
+            SameBrowser(segment.ProcessName, plugin.ProcessName) && segment.StartedAt < plugin.EndedAt && segment.EndedAt > plugin.StartedAt)).ToArray();
+    }
+
+    private static bool SameBrowser(string left, string right)
+        => (left.Contains("chrome", StringComparison.OrdinalIgnoreCase) || left.Contains("edge", StringComparison.OrdinalIgnoreCase)) &&
+           (right.Contains("chrome", StringComparison.OrdinalIgnoreCase) || right.Contains("edge", StringComparison.OrdinalIgnoreCase)) &&
+           (left.Contains("chrome", StringComparison.OrdinalIgnoreCase) && right.Contains("chrome", StringComparison.OrdinalIgnoreCase) ||
+            left.Contains("edge", StringComparison.OrdinalIgnoreCase) && right.Contains("edge", StringComparison.OrdinalIgnoreCase));
 
     private static (string Name, string Context) GetDetailedIdentity(string processName, string windowTitle, string browserSite)
         => ApplicationUsageReportPolicy.GetDetailedIdentity(processName, windowTitle, browserSite);
@@ -550,9 +565,15 @@ internal sealed class UsageTimelineView : FrameworkElement
             var segmentEnd = segment.EndedAt.ToLocalTime().DateTime;
             if (visual.Count > 0 && string.Equals(visual[^1].ProcessName, segment.ProcessName, StringComparison.OrdinalIgnoreCase) &&
                 (segmentStart - visual[^1].End).TotalSeconds <= 2)
-                visual[^1] = visual[^1] with { End = segmentEnd > visual[^1].End ? segmentEnd : visual[^1].End };
+                visual[^1] = visual[^1] with
+                {
+                    End = segmentEnd > visual[^1].End ? segmentEnd : visual[^1].End,
+                    ActiveSeconds = visual[^1].ActiveSeconds + segment.ActiveSeconds,
+                    IdleSeconds = visual[^1].IdleSeconds + segment.IdleSeconds
+                };
             else
-                visual.Add(new UsageTimelineSegment(segment.ProcessName, segment.WindowTitle, segmentStart, segmentEnd));
+                visual.Add(new UsageTimelineSegment(segment.ProcessName, segment.WindowTitle, segmentStart, segmentEnd,
+                    segment.ActiveSeconds, segment.IdleSeconds));
         }
         _visualSegments = visual;
         _colorRanks = visual.GroupBy(segment => segment.ProcessName, StringComparer.OrdinalIgnoreCase)
@@ -630,7 +651,30 @@ internal sealed class UsageTimelineView : FrameworkElement
             var endFraction = Math.Clamp((double)(clippedEnd - _rangeStart).Ticks / totalTicks, 0, 1);
             if (endFraction <= startFraction) endFraction = Math.Min(1, startFraction + .00035);
             var rect = new Rect(AxisLeft + startFraction * width, trackTop + 3, Math.Max(1.5, (endFraction - startFraction) * width), trackHeight - 6);
-            drawingContext.DrawRoundedRectangle(ApplicationUsageColors.ForRank(_colorRanks.GetValueOrDefault(segment.ProcessName)), null, rect, 3, 3);
+            var appBrush = ApplicationUsageColors.ForRank(_colorRanks.GetValueOrDefault(segment.ProcessName));
+            var measuredSeconds = Math.Max(0, segment.ActiveSeconds) + Math.Max(0, segment.IdleSeconds);
+            if (measuredSeconds <= 0 || segment.IdleSeconds <= 0)
+            {
+                drawingContext.DrawRoundedRectangle(appBrush, null, rect, 3, 3);
+                continue;
+            }
+
+            var activeFraction = Math.Clamp((double)Math.Max(0, segment.ActiveSeconds) / measuredSeconds, 0, 1);
+            var activeWidth = rect.Width * activeFraction;
+            if (activeWidth > 0.75)
+                drawingContext.DrawRoundedRectangle(appBrush, null, new Rect(rect.X, rect.Y, activeWidth, rect.Height), 3, 3);
+
+            var idleRect = new Rect(rect.X + activeWidth, rect.Y, Math.Max(0, rect.Width - activeWidth), rect.Height);
+            if (idleRect.Width <= 0.5) continue;
+            var appColor = ((SolidColorBrush)appBrush).Color;
+            var idleFill = new SolidColorBrush(Color.FromArgb(45, appColor.R, appColor.G, appColor.B));
+            var hatchPen = new Pen(new SolidColorBrush(Color.FromArgb(220, appColor.R, appColor.G, appColor.B)), 1.2);
+            drawingContext.DrawRoundedRectangle(idleFill, null, idleRect, 3, 3);
+            drawingContext.PushClip(new RectangleGeometry(idleRect));
+            const double hatchSpacing = 7;
+            for (var hatchX = idleRect.Left - idleRect.Height; hatchX < idleRect.Right; hatchX += hatchSpacing)
+                drawingContext.DrawLine(hatchPen, new Point(hatchX, idleRect.Bottom), new Point(hatchX + idleRect.Height, idleRect.Top));
+            drawingContext.Pop();
         }
 
         var selectedLeft = AxisLeft + width * _selectionStart;
@@ -720,7 +764,7 @@ internal sealed class UsageTimelineView : FrameworkElement
     }
 
     private double ToFraction(double x) => Math.Clamp((x - AxisLeft) / Math.Max(1, ActualWidth - AxisLeft - AxisRight), 0, 1);
-    private sealed record UsageTimelineSegment(string ProcessName, string WindowTitle, DateTime Start, DateTime End);
+    private sealed record UsageTimelineSegment(string ProcessName, string WindowTitle, DateTime Start, DateTime End, long ActiveSeconds, long IdleSeconds);
     private enum DragMode { None, Start, End, Move, Pan }
 }
 

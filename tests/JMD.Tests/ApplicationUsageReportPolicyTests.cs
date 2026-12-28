@@ -132,4 +132,18 @@ public sealed class ApplicationUsageReportPolicyTests
         Assert.Equal("chrome", group.Name);
         Assert.Equal(1, group.ActiveSeconds);
     }
+
+    [Fact]
+    public void GroupAudioDetails_UsesBrowserPluginSiteForAudioSource()
+    {
+        var start = new DateTime(2026, 12, 23, 10, 0, 0);
+        var groups = ApplicationUsageReportPolicy.GroupAudioDetails(
+        [
+            new("Google Chrome", "Saída", start, start.AddMinutes(3), 180, "music.youtube.com"),
+            new("Google Chrome", "Saída", start, start.AddMinutes(1), 60, "chat.google.com")
+        ]);
+
+        Assert.Equal(["Google Chrome · music.youtube.com", "Google Chrome · chat.google.com"], groups.Select(group => group.Name));
+        Assert.Equal([180L, 60L], groups.Select(group => group.ActiveSeconds));
+    }
 }

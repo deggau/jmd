@@ -734,6 +734,24 @@
                         HorizontalAlignment="Left" Padding="10,6" Background="#FF30343E" Foreground="White" BorderThickness="0" />
               </StackPanel>
             </Border>
+            <TextBlock Text="Plugin de navegador · áudio por site" Foreground="White" FontSize="16" FontWeight="SemiBold" Margin="0,18,0,10" />
+            <Border Background="#FF22252D" BorderBrush="#FF31343D" BorderThickness="1" CornerRadius="10" Padding="14">
+              <StackPanel>
+                <TextBlock Text="O plugin opcional identifica o domínio da aba que está reproduzindo áudio no Chrome ou Edge. Os dados ficam neste computador e entram na aba Áudio do relatório. A captura depende de o registro de uso de aplicativos estar ativado."
+                           Foreground="#FF969BA7" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" />
+                <TextBlock x:Name="BrowserPluginStatusText" Foreground="#FFB4F36A" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,10" />
+                <WrapPanel>
+                  <Button Content="Configurar Chrome" Click="ConfigureChromePlugin_Click" Padding="10,6" Margin="0,0,8,0"
+                          Background="#FF30343E" Foreground="White" BorderThickness="0" />
+                  <Button Content="Configurar Edge" Click="ConfigureEdgePlugin_Click" Padding="10,6" Margin="0,0,8,0"
+                          Background="#FF30343E" Foreground="White" BorderThickness="0" />
+                  <Button Content="Remover integração" Click="RemoveBrowserPlugin_Click" Padding="10,6" Margin="0,0,8,0"
+                          Background="#FF30343E" Foreground="White" BorderThickness="0" />
+                  <Button Content="Abrir pasta do plugin" Click="OpenBrowserPluginFolder_Click" Padding="10,6"
+                          Background="#FF30343E" Foreground="White" BorderThickness="0" />
+                </WrapPanel>
+              </StackPanel>
+            </Border>
             <TextBlock Text="Tarefas" Foreground="White" FontSize="16" FontWeight="SemiBold" Margin="0,18,0,10" />
             <Border Background="#FF22252D" BorderBrush="#FF31343D" BorderThickness="1" CornerRadius="10" Padding="14">
               <StackPanel>

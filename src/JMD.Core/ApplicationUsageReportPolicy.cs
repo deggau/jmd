@@ -2,7 +2,7 @@ namespace JMD.Core;
 
 public sealed record ApplicationUsageDetailRecord(string ProcessName, string WindowTitle, string BrowserSite, long ActiveSeconds, long Interactions);
 public sealed record ApplicationUsageDetailGroup(string Name, long ActiveSeconds, long Interactions, IReadOnlyList<string> Contexts);
-public sealed record ApplicationAudioDetailRecord(string ProcessName, string Direction, DateTime StartedAt, DateTime EndedAt, long ActiveSeconds);
+public sealed record ApplicationAudioDetailRecord(string ProcessName, string Direction, DateTime StartedAt, DateTime EndedAt, long ActiveSeconds, string Site = "");
 public sealed record ApplicationAudioDetailGroup(string Name, long ActiveSeconds, IReadOnlyList<string> Directions, IReadOnlyList<string> Contexts);
 
 public static class ApplicationUsageReportPolicy
@@ -94,7 +94,9 @@ public static class ApplicationUsageReportPolicy
     public static IReadOnlyList<ApplicationAudioDetailGroup> GroupAudioDetails(IEnumerable<ApplicationAudioDetailRecord> audio)
     {
         return audio
-            .GroupBy(item => string.IsNullOrWhiteSpace(item.ProcessName) ? "Aplicativo desconhecido" : item.ProcessName.Trim(), StringComparer.OrdinalIgnoreCase)
+            .GroupBy(item => string.IsNullOrWhiteSpace(item.Site)
+                ? string.IsNullOrWhiteSpace(item.ProcessName) ? "Aplicativo desconhecido" : item.ProcessName.Trim()
+                : $"{item.ProcessName.Trim()} · {item.Site.Trim()}", StringComparer.OrdinalIgnoreCase)
             .Select(group => new ApplicationAudioDetailGroup(group.Key, group.Sum(item => Math.Max(0, item.ActiveSeconds)),
                 group.Select(item => item.Direction).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray(),
                 []))

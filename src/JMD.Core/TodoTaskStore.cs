@@ -6,6 +6,21 @@ public sealed record TodoTaskChecklistEntry(string Title, decimal Weight, bool I
 
 public static class TodoTaskRecurrencePolicy
 {
+    public static IReadOnlyList<TodoTaskEntry> FindCompletedRecurringTasksWithoutPendingOccurrence(IEnumerable<TodoTaskEntry> source)
+    {
+        var tasks = source.ToArray();
+        return tasks
+            .Where(task => task.IsRecurring || !string.IsNullOrWhiteSpace(task.RecurrenceSeriesId))
+            .GroupBy(task => !string.IsNullOrWhiteSpace(task.RecurrenceSeriesId)
+                ? $"series:{task.RecurrenceSeriesId}"
+                : $"legacy:{task.Title}\u001f{task.RecurrenceInterval}\u001f{task.RecurrenceUnit}\u001f{string.Join(',', task.RecurrenceWeekdays ?? [])}\u001f{task.RecurrenceEndDate?.ToLocalTime().Date:yyyy-MM-dd}",
+                StringComparer.OrdinalIgnoreCase)
+            .Where(group => !group.Any(task => task.CompletedAt is null))
+            .Select(group => group.OrderByDescending(task => task.CreatedAt).ThenByDescending(task => task.Id, StringComparer.Ordinal).First())
+            .Where(latest => latest.IsRecurring && latest.CompletedAt is not null)
+            .ToArray();
+    }
+
     public static bool IsReminderDue(DateTime localNow, string? reminderTime, IReadOnlyCollection<DayOfWeek>? weekdays,
         DateTimeOffset? lastSentAt)
     {
@@ -110,7 +125,8 @@ public sealed record TodoTaskEntry(
     List<DayOfWeek>? RecurrenceWeekdays = null,
     DateTimeOffset? RecurrenceEndDate = null,
     string? RecurringReminderTime = null,
-    List<DayOfWeek>? RecurringReminderWeekdays = null);
+    List<DayOfWeek>? RecurringReminderWeekdays = null,
+    string? RecurrenceSeriesId = null);
 
 public sealed class TodoTaskStore
 {
@@ -153,7 +169,8 @@ public sealed class TodoTaskStore
                 RecurrenceWeekdaysJson TEXT NOT NULL DEFAULT '[]',
                 RecurrenceEndDateUtc TEXT NULL,
                 RecurringReminderTime TEXT NULL,
-                RecurringReminderWeekdaysJson TEXT NOT NULL DEFAULT '[]'
+                RecurringReminderWeekdaysJson TEXT NOT NULL DEFAULT '[]',
+                RecurrenceSeriesId TEXT NULL
             );
             CREATE INDEX IF NOT EXISTS IX_TodoTasks_Status_CreatedAtUtc
                 ON TodoTasks (CompletedAtUtc, CreatedAtUtc, Id);
@@ -189,6 +206,7 @@ public sealed class TodoTaskStore
         EnsureColumn(connection, "RecurrenceEndDateUtc", "TEXT NULL");
         EnsureColumn(connection, "RecurringReminderTime", "TEXT NULL");
         EnsureColumn(connection, "RecurringReminderWeekdaysJson", "TEXT NOT NULL DEFAULT '[]'");
+        EnsureColumn(connection, "RecurrenceSeriesId", "TEXT NULL");
         MigrateTaskNumbers(connection);
     }
 
@@ -197,7 +215,7 @@ public sealed class TodoTaskStore
         using var connection = OpenConnection();
         using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT Id, Title, Description, CreatedAtUtc, CompletedAtUtc, TaskNumber, ReminderIntervalMinutes, CategoryColor, LastReminderAtUtc, Urls, Attachments, PausedAtUtc, PauseReason, PausedBy, ChecklistJson, TagsJson, SolutionDescription, ScheduledReminderAtUtc, IsCriticalReminder, ScheduledReminderSentAtUtc, LinkedTaskIdsJson, IsRecurring, RecurrenceInterval, RecurrenceUnit, RecurrenceWeekdaysJson, RecurrenceEndDateUtc, RecurringReminderTime, RecurringReminderWeekdaysJson
+            SELECT Id, Title, Description, CreatedAtUtc, CompletedAtUtc, TaskNumber, ReminderIntervalMinutes, CategoryColor, LastReminderAtUtc, Urls, Attachments, PausedAtUtc, PauseReason, PausedBy, ChecklistJson, TagsJson, SolutionDescription, ScheduledReminderAtUtc, IsCriticalReminder, ScheduledReminderSentAtUtc, LinkedTaskIdsJson, IsRecurring, RecurrenceInterval, RecurrenceUnit, RecurrenceWeekdaysJson, RecurrenceEndDateUtc, RecurringReminderTime, RecurringReminderWeekdaysJson, RecurrenceSeriesId
             FROM TodoTasks
             ORDER BY CreatedAtUtc, Id;
             """;
@@ -225,7 +243,8 @@ public sealed class TodoTaskStore
                 string.IsNullOrWhiteSpace(reader.GetString(24)) || reader.GetString(24) == "[]" ? null : System.Text.Json.JsonSerializer.Deserialize<List<DayOfWeek>>(reader.GetString(24)),
                 reader.IsDBNull(25) ? null : DateTimeOffset.Parse(reader.GetString(25), System.Globalization.CultureInfo.InvariantCulture),
                 reader.IsDBNull(26) ? null : reader.GetString(26),
-                string.IsNullOrWhiteSpace(reader.GetString(27)) || reader.GetString(27) == "[]" ? null : System.Text.Json.JsonSerializer.Deserialize<List<DayOfWeek>>(reader.GetString(27))));
+                string.IsNullOrWhiteSpace(reader.GetString(27)) || reader.GetString(27) == "[]" ? null : System.Text.Json.JsonSerializer.Deserialize<List<DayOfWeek>>(reader.GetString(27)),
+                reader.IsDBNull(28) ? null : reader.GetString(28)));
         }
         return tasks;
     }
@@ -268,8 +287,8 @@ public sealed class TodoTaskStore
             using var insert = connection.CreateCommand();
             insert.Transaction = transaction;
             insert.CommandText = """
-                INSERT INTO TodoTasks (Id, Title, Description, CreatedAtUtc, CompletedAtUtc, CreatedLocalDate, TaskNumber, ReminderIntervalMinutes, CategoryColor, LastReminderAtUtc, Urls, Attachments, PausedAtUtc, PauseReason, PausedBy, ChecklistJson, TagsJson, SolutionDescription, ScheduledReminderAtUtc, IsCriticalReminder, ScheduledReminderSentAtUtc, LinkedTaskIdsJson, IsRecurring, RecurrenceInterval, RecurrenceUnit, RecurrenceWeekdaysJson, RecurrenceEndDateUtc, RecurringReminderTime, RecurringReminderWeekdaysJson)
-                VALUES ($id, $title, $description, $createdAt, $completedAt, $localDate, $taskNumber, $reminderInterval, $categoryColor, $lastReminderAt, $urls, $attachments, $pausedAt, $pauseReason, $pausedBy, $checklist, $tags, $solutionDescription, $scheduledReminderAt, $criticalReminder, $scheduledReminderSentAt, $linkedTaskIds, $isRecurring, $recurrenceInterval, $recurrenceUnit, $recurrenceWeekdays, $recurrenceEndDate, $recurringReminderTime, $recurringReminderWeekdays);
+                INSERT INTO TodoTasks (Id, Title, Description, CreatedAtUtc, CompletedAtUtc, CreatedLocalDate, TaskNumber, ReminderIntervalMinutes, CategoryColor, LastReminderAtUtc, Urls, Attachments, PausedAtUtc, PauseReason, PausedBy, ChecklistJson, TagsJson, SolutionDescription, ScheduledReminderAtUtc, IsCriticalReminder, ScheduledReminderSentAtUtc, LinkedTaskIdsJson, IsRecurring, RecurrenceInterval, RecurrenceUnit, RecurrenceWeekdaysJson, RecurrenceEndDateUtc, RecurringReminderTime, RecurringReminderWeekdaysJson, RecurrenceSeriesId)
+                VALUES ($id, $title, $description, $createdAt, $completedAt, $localDate, $taskNumber, $reminderInterval, $categoryColor, $lastReminderAt, $urls, $attachments, $pausedAt, $pauseReason, $pausedBy, $checklist, $tags, $solutionDescription, $scheduledReminderAt, $criticalReminder, $scheduledReminderSentAt, $linkedTaskIds, $isRecurring, $recurrenceInterval, $recurrenceUnit, $recurrenceWeekdays, $recurrenceEndDate, $recurringReminderTime, $recurringReminderWeekdays, $recurrenceSeriesId);
                 """;
             insert.Parameters.AddWithValue("$id", task.Id);
             insert.Parameters.AddWithValue("$title", task.Title);
@@ -300,6 +319,7 @@ public sealed class TodoTaskStore
             insert.Parameters.AddWithValue("$recurrenceEndDate", (object?)task.RecurrenceEndDate?.ToUniversalTime().ToString("O") ?? DBNull.Value);
             insert.Parameters.AddWithValue("$recurringReminderTime", (object?)task.RecurringReminderTime ?? DBNull.Value);
             insert.Parameters.AddWithValue("$recurringReminderWeekdays", System.Text.Json.JsonSerializer.Serialize(task.RecurringReminderWeekdays ?? []));
+            insert.Parameters.AddWithValue("$recurrenceSeriesId", (object?)task.RecurrenceSeriesId ?? DBNull.Value);
             insert.ExecuteNonQuery();
             UpdateSequence(connection, transaction, localDate, taskNumber);
         }

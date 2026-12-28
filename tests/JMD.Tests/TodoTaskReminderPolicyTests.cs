@@ -6,6 +6,21 @@ namespace JMD.Tests;
 public sealed class TodoTaskReminderPolicyTests
 {
     [Fact]
+    public void FindCompletedRecurringTasksWithoutPendingOccurrence_ReturnsOnlyLatestCompletedSeriesOccurrence()
+    {
+        var first = new TodoTaskEntry("first", "Backup", "", DateTimeOffset.Parse("2026-12-01T09:00:00-03:00"),
+            DateTimeOffset.Parse("2026-12-01T10:00:00-03:00"), IsRecurring: true, RecurrenceSeriesId: "backup-series");
+        var second = first with { Id = "second", CreatedAt = DateTimeOffset.Parse("2026-12-02T00:00:00-03:00"),
+            CompletedAt = DateTimeOffset.Parse("2026-12-02T10:00:00-03:00") };
+
+        var repair = Assert.Single(TodoTaskRecurrencePolicy.FindCompletedRecurringTasksWithoutPendingOccurrence([first, second]));
+
+        Assert.Equal("second", repair.Id);
+        Assert.Empty(TodoTaskRecurrencePolicy.FindCompletedRecurringTasksWithoutPendingOccurrence(
+            [first, second, second with { Id = "future", CreatedAt = DateTimeOffset.Parse("2026-12-03T00:00:00-03:00"), CompletedAt = null }]));
+    }
+
+    [Fact]
     public void IsReminderDue_TriggersOnlyAtConfiguredWeekdayAndTimeOncePerLocalDay()
     {
         var monday = new DateTime(2026, 12, 21, 11, 0, 0);

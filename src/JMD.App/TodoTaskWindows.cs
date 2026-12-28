@@ -53,6 +53,7 @@ internal sealed class TodoTask
     public DateTimeOffset? RecurrenceEndDate { get; set; }
     public string? RecurringReminderTime { get; set; }
     public List<DayOfWeek> RecurringReminderWeekdays { get; set; } = [];
+    public string? RecurrenceSeriesId { get; set; }
 }
 
 internal static class TodoTaskTagPalette
@@ -2617,7 +2618,7 @@ internal sealed class TodoTaskPanelWindow : Window
             task.PausedAt, task.PauseReason, task.PausedBy, [.. task.Checklist], [.. task.Tags], task.SolutionDescription,
             task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt, [.. task.LinkedTaskIds],
             task.IsRecurring, task.RecurrenceInterval, task.RecurrenceUnit, [.. task.RecurrenceWeekdays], task.RecurrenceEndDate,
-            task.RecurringReminderTime, [.. task.RecurringReminderWeekdays])).ToList();
+            task.RecurringReminderTime, [.. task.RecurringReminderWeekdays], task.RecurrenceSeriesId)).ToList();
 
     private static bool TaskSnapshotsEqual(IReadOnlyList<TodoTaskEntry> left, IReadOnlyList<TodoTaskEntry> right)
         => left.Count == right.Count && left.Zip(right).All(pair =>

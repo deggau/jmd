@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationIcon>Assets\JMD.ico</ApplicationIcon>
-    <Version>0.1.179</Version>
+    <Version>0.1.180</Version>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\JMD.Core\JMD.Core.csproj" />
@@ -29,6 +29,7 @@
     <Content Include="Assets\JMD.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\SHERPA-MODEL-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="Assets\JMD.PowerShellCompletion.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="BrowserPlugin\**\*" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Resource Include="Assets\JMD.png" />
   </ItemGroup>
 </Project>

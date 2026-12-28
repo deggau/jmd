@@ -23,6 +23,7 @@ public partial class App : System.Windows.Application
     private const string CliPipeName = "JMD.CLI.v1";
     private const string CliFlag = "--cli";
     private const string BackgroundFlag = "--background";
+    private const string NativeMessagingFlag = "--native-messaging";
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -32,6 +33,12 @@ public partial class App : System.Windows.Application
             args.ExceptionObject as Exception ?? new Exception(Convert.ToString(args.ExceptionObject) ?? "Exceção desconhecida."));
         TaskScheduler.UnobservedTaskException += (_, args) => CriticalErrorLog.Write("Task sem exceção observada", args.Exception);
         base.OnStartup(e);
+        if (e.Args.FirstOrDefault() == NativeMessagingFlag)
+        {
+            await RunNativeMessagingHostAsync();
+            Shutdown();
+            return;
+        }
         if (e.Args.FirstOrDefault() == CliFlag)
         {
             AttachParentConsole();
@@ -309,6 +316,71 @@ public partial class App : System.Windows.Application
         Console.SetError(new StreamWriter(Console.OpenStandardError()) { AutoFlush = true });
     }
 
+    private static async Task RunNativeMessagingHostAsync()
+    {
+        try
+        {
+            await using var input = Console.OpenStandardInput();
+            await using var output = Console.OpenStandardOutput();
+            var header = new byte[4];
+            while (await ReadExactlyAsync(input, header))
+            {
+                var length = BitConverter.ToInt32(header, 0);
+                if (length is <= 0 or > 1_048_576) return;
+                var payload = new byte[length];
+                if (!await ReadExactlyAsync(input, payload)) return;
+                using var document = JsonDocument.Parse(payload);
+                var root = document.RootElement;
+                if (!root.TryGetProperty("operation", out var operation) || operation.GetString() != "audioSegment") continue;
+                var browserAudioJson = root.GetRawText();
+                var request = new JmdCliRequest("browserAudio", browserAudioJson);
+                var response = await SendNativeAudioToJmdAsync(request);
+                var responseJson = JsonSerializer.SerializeToUtf8Bytes(new { ok = response.Success, error = response.Success ? null : response.Output });
+                await output.WriteAsync(BitConverter.GetBytes(responseJson.Length));
+                await output.WriteAsync(responseJson);
+                await output.FlushAsync();
+            }
+        }
+        catch (Exception exception) when (exception is IOException or JsonException or InvalidOperationException or TimeoutException)
+        {
+            CriticalErrorLog.Write("Plugin do navegador", exception);
+        }
+    }
+
+    private static async Task<JmdCliResponse> SendNativeAudioToJmdAsync(JmdCliRequest request)
+    {
+        var deadline = Stopwatch.StartNew();
+        var launched = false;
+        while (deadline.Elapsed < TimeSpan.FromSeconds(15))
+        {
+            var response = await TrySendCliRequestAsync(request, CancellationToken.None);
+            if (response is not null) return response;
+            if (!launched)
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(Environment.ProcessPath!, "--background") { UseShellExecute = false, CreateNoWindow = true });
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                launched = true;
+            }
+            await Task.Delay(150);
+        }
+        return new JmdCliResponse(false, "O JMD não está disponível para receber o áudio do navegador.", 1);
+    }
+
+    private static async Task<bool> ReadExactlyAsync(Stream stream, byte[] buffer)
+    {
+        var offset = 0;
+        while (offset < buffer.Length)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(offset));
+            if (read == 0) return false;
+            offset += read;
+        }
+        return true;
+    }
+
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AttachConsole(uint processId);
@@ -373,6 +445,7 @@ public partial class App : System.Windows.Application
 
 internal sealed record JmdCliRequest(string Operation, string Query, int? Index = null, bool Verbose = false);
 internal sealed record JmdCliResponse(bool Success, string Output, int ExitCode);
+internal sealed record BrowserAudioSegment(string Operation, string Browser, string Site, string StartedAt, string EndedAt);
 
 internal sealed class UserSettings
 {

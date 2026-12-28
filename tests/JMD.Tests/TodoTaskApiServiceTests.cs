@@ -52,6 +52,7 @@ public sealed class TodoTaskApiServiceTests : IDisposable
         Assert.True(created.IsCriticalReminder);
         Assert.Null(created.ScheduledReminderAt);
         Assert.Equal([DayOfWeek.Tuesday, DayOfWeek.Thursday], created.RecurrenceWeekdays);
+        Assert.Equal(created.Id, created.RecurrenceSeriesId);
         Assert.Equal("11:00", created.RecurringReminderTime);
         Assert.Equal([DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday], created.RecurringReminderWeekdays);
 
@@ -64,7 +65,33 @@ public sealed class TodoTaskApiServiceTests : IDisposable
         Assert.Null(next.ScheduledReminderAt);
         Assert.Equal("11:00", next.RecurringReminderTime);
         Assert.Equal([DayOfWeek.Monday, DayOfWeek.Wednesday, DayOfWeek.Friday], next.RecurringReminderWeekdays);
+        Assert.Equal(created.RecurrenceSeriesId, next.RecurrenceSeriesId);
         Assert.All(next.Checklist!, item => Assert.False(item.IsCompleted));
+    }
+
+    [Fact]
+    public void Editing_recurring_occurrence_updates_only_pending_future_occurrences()
+    {
+        var created = _service.Create(new TodoTaskApiTaskInput("Revisar backup", CreatedAt: DateTimeOffset.Parse("2026-11-16T12:00:00Z"),
+            IsRecurring: true, RecurrenceInterval: 1, RecurrenceUnit: "day"));
+        _service.SetCompleted(created.Id, true);
+        var current = Assert.Single(_service.GetTasks("open"));
+        var later = current with { Id = "later-occurrence", CreatedAt = current.CreatedAt.AddDays(1), TaskNumber = current.TaskNumber + 1 };
+        _tasks.SaveAll(_tasks.GetAll().Append(later));
+
+        _service.Update(current.Id, new TodoTaskApiTaskInput("Revisar backup atualizado", "Novo procedimento",
+            IsRecurring: true, RecurrenceInterval: 2, RecurrenceUnit: "day",
+            RecurrenceEndDate: DateTimeOffset.Parse("2026-12-31T00:00:00Z")));
+
+        var completedHistory = _service.GetTask(created.Id)!;
+        var updatedFuture = _service.GetTask(later.Id)!;
+        Assert.Equal("Revisar backup", completedHistory.Title);
+        Assert.NotNull(completedHistory.CompletedAt);
+        Assert.Equal("Revisar backup atualizado", updatedFuture.Title);
+        Assert.Equal("Novo procedimento", updatedFuture.Description);
+        Assert.Equal(2, updatedFuture.RecurrenceInterval);
+        Assert.Equal(DateTimeOffset.Parse("2026-12-31T00:00:00Z"), updatedFuture.RecurrenceEndDate);
+        Assert.Null(updatedFuture.CompletedAt);
     }
 
     [Fact]

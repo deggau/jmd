@@ -207,6 +207,7 @@ public partial class MainWindow : Window
         catch (JsonException) { }
         _todoTaskStore.ImportLegacyOnce(legacyTasks.Select(ToTodoTaskEntry));
         _todoTasks = new ObservableCollection<TodoTask>(_todoTaskStore.GetAll().Select(FromTodoTaskEntry));
+        EnsureRecurringOccurrencesOnStartup();
         _todoReminderTimer.Tick += CheckTodoTaskReminders;
         _todoReminderTimer.Start();
         _backupScheduleTimer.Tick += BackupScheduleTimer_Tick;
@@ -3992,6 +3993,7 @@ public partial class MainWindow : Window
         task.Checklist = newChecklist;
         task.Tags = dialog.Tags.ToList();
         UpdateTodoTaskLinks(task, dialog.LinkedTaskIds);
+        ApplyEditedRecurringTaskToPendingOccurrences(task);
         if (reminderChanged) task.LastReminderAt = task.ReminderIntervalMinutes is null ? null : DateTimeOffset.Now;
         SaveTodoTasks();
         if (changed) RecordTodoTaskChange("editada", task, DescribeTodoTaskChanges(previousTask, task));
@@ -4435,7 +4437,7 @@ public partial class MainWindow : Window
             task.PausedAt, task.PauseReason, task.PausedBy, task.Checklist, task.Tags, task.SolutionDescription,
             task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt, task.LinkedTaskIds,
             task.IsRecurring, task.RecurrenceInterval, task.RecurrenceUnit, task.RecurrenceWeekdays, task.RecurrenceEndDate,
-            task.RecurringReminderTime, task.RecurringReminderWeekdays);
+            task.RecurringReminderTime, task.RecurringReminderWeekdays, task.RecurrenceSeriesId);
 
     private void ShowCriticalTaskReminder(TodoTask task)
     {
@@ -4460,7 +4462,8 @@ public partial class MainWindow : Window
             ScheduledReminderAt = task.ScheduledReminderAt, IsCriticalReminder = task.IsCriticalReminder, ScheduledReminderSentAt = task.ScheduledReminderSentAt,
             LinkedTaskIds = task.LinkedTaskIds ?? [], IsRecurring = task.IsRecurring, RecurrenceInterval = task.RecurrenceInterval,
             RecurrenceUnit = task.RecurrenceUnit, RecurrenceWeekdays = task.RecurrenceWeekdays ?? [], RecurrenceEndDate = task.RecurrenceEndDate,
-            RecurringReminderTime = task.RecurringReminderTime, RecurringReminderWeekdays = task.RecurringReminderWeekdays ?? [] };
+            RecurringReminderTime = task.RecurringReminderTime, RecurringReminderWeekdays = task.RecurringReminderWeekdays ?? [],
+            RecurrenceSeriesId = task.RecurrenceSeriesId };
 
     private static void ApplyRecurrence(TodoTask task, TodoTaskEditWindow dialog)
     {
@@ -4469,15 +4472,28 @@ public partial class MainWindow : Window
         task.RecurrenceUnit = dialog.IsRecurring ? dialog.RecurrenceUnit : "day";
         task.RecurrenceWeekdays = dialog.IsRecurring ? dialog.RecurrenceWeekdays.ToList() : [];
         task.RecurrenceEndDate = dialog.IsRecurring ? dialog.RecurrenceEndDate : null;
+        if (dialog.IsRecurring) task.RecurrenceSeriesId ??= task.Id;
     }
 
     private void CreateNextRecurringOccurrence(TodoTask completedTask)
     {
         if (!completedTask.IsRecurring) return;
+        completedTask.RecurrenceSeriesId ??= completedTask.Id;
         var occurrenceDate = completedTask.CreatedAt.ToLocalTime().Date;
         var nextDate = TodoTaskRecurrencePolicy.GetNextOccurrence(occurrenceDate, completedTask.RecurrenceInterval,
             completedTask.RecurrenceUnit, completedTask.RecurrenceWeekdays, completedTask.RecurrenceEndDate?.ToLocalTime().Date);
         if (nextDate is not { } date) return;
+        var existing = FindRecurringOccurrence(completedTask, date);
+        if (existing is not null)
+        {
+            if (existing.CompletedAt is null && (!existing.IsRecurring || string.IsNullOrWhiteSpace(existing.RecurrenceSeriesId)))
+            {
+                CopyRecurringTemplate(completedTask, existing);
+                SaveTodoTasks();
+                _todoTaskPanel?.Refresh();
+            }
+            return;
+        }
         var nextAt = new DateTimeOffset(date, TimeZoneInfo.Local.GetUtcOffset(date));
         var created = _todoTaskStore.Create(completedTask.Title, completedTask.Description, nextAt,
             completedTask.ReminderIntervalMinutes, completedTask.CategoryColor, completedTask.Urls, completedTask.Attachments);
@@ -4492,10 +4508,132 @@ public partial class MainWindow : Window
         next.RecurrenceEndDate = completedTask.RecurrenceEndDate;
         next.RecurringReminderTime = completedTask.RecurringReminderTime;
         next.RecurringReminderWeekdays = completedTask.RecurringReminderWeekdays.ToList();
+        next.RecurrenceSeriesId = completedTask.RecurrenceSeriesId ?? completedTask.Id;
         next.LinkedTaskIds = [];
         _todoTasks.Add(next);
         SaveTodoTasks();
         RecordTodoTaskChange("criada", next, $"Próxima ocorrência recorrente agendada para {date:dd/MM/yyyy}: {TodoTaskDisplay.Reference(next)} {next.Title}");
+    }
+
+    private void EnsureRecurringOccurrencesOnStartup()
+    {
+        var changed = AssignLegacyRecurrenceSeriesIds();
+        var tasks = _todoTasks.Select(ToTodoTaskEntry).ToArray();
+        foreach (var source in TodoTaskRecurrencePolicy.FindCompletedRecurringTasksWithoutPendingOccurrence(tasks))
+        {
+            var nextDate = TodoTaskRecurrencePolicy.GetNextOccurrence(source.CreatedAt.ToLocalTime().Date,
+                source.RecurrenceInterval, source.RecurrenceUnit, source.RecurrenceWeekdays,
+                source.RecurrenceEndDate?.ToLocalTime().Date);
+            if (nextDate is not { } date) continue;
+            var sourceTask = _todoTasks.FirstOrDefault(task => task.Id == source.Id);
+            if (sourceTask is null) continue;
+            var existing = FindRecurringOccurrence(sourceTask, date);
+            if (existing is not null)
+            {
+                if (existing.CompletedAt is null && (!existing.IsRecurring || string.IsNullOrWhiteSpace(existing.RecurrenceSeriesId)))
+                {
+                    CopyRecurringTemplate(sourceTask, existing);
+                    changed = true;
+                }
+                continue;
+            }
+
+            sourceTask.RecurrenceSeriesId ??= sourceTask.Id;
+            var nextAt = new DateTimeOffset(date, TimeZoneInfo.Local.GetUtcOffset(date));
+            var created = _todoTaskStore.Create(sourceTask.Title, sourceTask.Description, nextAt,
+                sourceTask.ReminderIntervalMinutes, sourceTask.CategoryColor, sourceTask.Urls, sourceTask.Attachments);
+            var next = FromTodoTaskEntry(created);
+            CopyRecurringTemplate(sourceTask, next);
+            _todoTasks.Add(next);
+            changed = true;
+        }
+
+        if (changed) SaveTodoTasks();
+    }
+
+    private bool AssignLegacyRecurrenceSeriesIds()
+    {
+        var changed = false;
+        foreach (var group in _todoTasks.Where(task => task.IsRecurring && string.IsNullOrWhiteSpace(task.RecurrenceSeriesId))
+                     .GroupBy(task => $"{task.Title}\u001f{task.Description}", StringComparer.OrdinalIgnoreCase))
+        {
+            var remaining = group.OrderBy(task => task.CreatedAt).ToList();
+            while (remaining.Count > 0)
+            {
+                var current = remaining[0];
+                remaining.RemoveAt(0);
+                var seriesId = current.Id;
+                current.RecurrenceSeriesId = seriesId;
+                changed = true;
+                while (current.IsRecurring)
+                {
+                    var nextDate = TodoTaskRecurrencePolicy.GetNextOccurrence(current.CreatedAt.ToLocalTime().Date,
+                        current.RecurrenceInterval, current.RecurrenceUnit, current.RecurrenceWeekdays,
+                        current.RecurrenceEndDate?.ToLocalTime().Date);
+                    if (nextDate is not { } date) break;
+                    var nextIndex = remaining.FindIndex(candidate => candidate.CreatedAt.ToLocalTime().Date == date.Date);
+                    if (nextIndex < 0) break;
+                    current = remaining[nextIndex];
+                    remaining.RemoveAt(nextIndex);
+                    current.RecurrenceSeriesId = seriesId;
+                    changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+
+    private TodoTask? FindRecurringOccurrence(TodoTask source, DateTime date)
+    {
+        return _todoTasks.FirstOrDefault(candidate => candidate.Id != source.Id && candidate.CreatedAt.ToLocalTime().Date == date.Date &&
+            (!string.IsNullOrWhiteSpace(source.RecurrenceSeriesId)
+                ? string.Equals(candidate.RecurrenceSeriesId, source.RecurrenceSeriesId, StringComparison.Ordinal) ||
+                  string.IsNullOrWhiteSpace(candidate.RecurrenceSeriesId) &&
+                  string.Equals(candidate.Title, source.Title, StringComparison.Ordinal) &&
+                  string.Equals(candidate.Description, source.Description, StringComparison.Ordinal)
+                : string.IsNullOrWhiteSpace(candidate.RecurrenceSeriesId) &&
+                  string.Equals(candidate.Title, source.Title, StringComparison.Ordinal) &&
+                  string.Equals(candidate.Description, source.Description, StringComparison.Ordinal)));
+    }
+
+    private static void CopyRecurringTemplate(TodoTask source, TodoTask target)
+    {
+        target.Title = source.Title;
+        target.Description = source.Description;
+        target.ReminderIntervalMinutes = source.ReminderIntervalMinutes;
+        target.LastReminderAt = null;
+        target.ScheduledReminderAt = source.ScheduledReminderAt;
+        target.ScheduledReminderSentAt = null;
+        target.IsCriticalReminder = source.IsCriticalReminder;
+        target.CategoryColor = source.CategoryColor;
+        target.Urls = source.Urls;
+        target.Attachments = source.Attachments;
+        target.Checklist = source.Checklist.Select(item => item with { IsCompleted = false }).ToList();
+        target.Tags = source.Tags.ToList();
+        target.IsRecurring = source.IsRecurring;
+        target.RecurrenceInterval = source.RecurrenceInterval;
+        target.RecurrenceUnit = source.RecurrenceUnit;
+        target.RecurrenceWeekdays = source.RecurrenceWeekdays.ToList();
+        target.RecurrenceEndDate = source.RecurrenceEndDate;
+        target.RecurringReminderTime = source.RecurringReminderTime;
+        target.RecurringReminderWeekdays = source.RecurringReminderWeekdays.ToList();
+        target.RecurrenceSeriesId = source.RecurrenceSeriesId ?? source.Id;
+        target.LinkedTaskIds = [];
+    }
+
+    private void ApplyEditedRecurringTaskToPendingOccurrences(TodoTask source)
+    {
+        if (string.IsNullOrWhiteSpace(source.RecurrenceSeriesId)) return;
+        foreach (var future in _todoTasks.Where(candidate => candidate.Id != source.Id && candidate.CompletedAt is null &&
+                     string.Equals(candidate.RecurrenceSeriesId, source.RecurrenceSeriesId, StringComparison.Ordinal)))
+        {
+            var previous = ToTodoTaskEntry(future);
+            CopyRecurringTemplate(source, future);
+            var updated = ToTodoTaskEntry(future);
+            if (previous != updated)
+                RecordTodoTaskChange("atualizada pela recorrência", future,
+                    $"Configuração da série recorrente atualizada: {TodoTaskDisplay.Reference(future)} {future.Title}");
+        }
     }
 
     private void UpdateTodoTaskLinks(TodoTask task, IReadOnlyList<string> linkedTaskIds)
@@ -6920,6 +7058,7 @@ public partial class MainWindow : Window
         SearchBox.Visibility = Visibility.Collapsed;
         ManageButton.Content = "Voltar aos comandos";
         PageTitle.Text = "Configurações avançadas";
+        UpdateBrowserPluginStatus();
         PageSubtitle.Text = "Ajustes de comportamento do JMD";
         Show();
         WindowState = WindowState.Normal;
@@ -6938,6 +7077,56 @@ public partial class MainWindow : Window
             CriticalErrorLog.Write("Ao abrir o log de falhas críticas", exception);
             SetStatus($"Não foi possível abrir o log de falhas: {exception.Message}", false, exception.ToString());
         }
+    }
+
+    private void UpdateBrowserPluginStatus()
+    {
+        var chrome = BrowserPluginSetup.IsInstalled(SupportedBrowser.Chrome);
+        var edge = BrowserPluginSetup.IsInstalled(SupportedBrowser.Edge);
+        BrowserPluginStatusText.Text = $"Host local: Chrome {(chrome ? "registrado" : "não registrado")} · Edge {(edge ? "registrado" : "não registrado")}. " +
+            "No navegador, ative o modo de desenvolvedor e use ‘Carregar sem compactação’ apontando para a pasta BrowserPlugin do JMD.";
+    }
+
+    private void ConfigureChromePlugin_Click(object sender, RoutedEventArgs e) => ConfigureBrowserPlugin(SupportedBrowser.Chrome);
+    private void ConfigureEdgePlugin_Click(object sender, RoutedEventArgs e) => ConfigureBrowserPlugin(SupportedBrowser.Edge);
+
+    private void ConfigureBrowserPlugin(SupportedBrowser browser)
+    {
+        try
+        {
+            BrowserPluginSetup.Install(browser);
+            BrowserPluginSetup.OpenExtensionPage(browser);
+            UpdateBrowserPluginStatus();
+            MessageBox.Show($"O canal local para {(browser == SupportedBrowser.Chrome ? "Chrome" : "Edge")} foi configurado.\n\nNa página aberta, ative ‘Modo do desenvolvedor’, clique em ‘Carregar sem compactação’ e selecione:\n{BrowserPluginSetup.ExtensionDirectory}\n\nDepois, mantenha o registro de uso de aplicativos ativado no JMD.",
+                "Plugin de navegador", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            MessageBox.Show($"Não foi possível configurar o plugin: {exception.Message}", "Plugin de navegador", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void RemoveBrowserPlugin_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            BrowserPluginSetup.Uninstall(SupportedBrowser.Chrome);
+            BrowserPluginSetup.Uninstall(SupportedBrowser.Edge);
+            UpdateBrowserPluginStatus();
+            MessageBox.Show("A comunicação do JMD com Chrome e Edge foi removida. Se a extensão foi carregada no navegador, você pode removê-la também na página de extensões.",
+                "Plugin de navegador", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show($"Não foi possível remover a integração: {exception.Message}", "Plugin de navegador", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    private void OpenBrowserPluginFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{BrowserPluginSetup.ExtensionDirectory}\"") { UseShellExecute = true }); }
+        catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
+        { MessageBox.Show($"Não foi possível abrir a pasta: {exception.Message}", "Plugin de navegador", MessageBoxButton.OK, MessageBoxImage.Error); }
     }
 
     private string AppDataDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JMD");
@@ -7922,6 +8111,29 @@ public partial class MainWindow : Window
         {
             ShowPalette();
             return new JmdCliResponse(true, "Janela do JMD ativada.", 0);
+        }
+        if (request.Operation == "browserAudio")
+        {
+            if (!_settings.ApplicationUsageTrackingEnabled)
+                return new JmdCliResponse(false, "O registro de uso de aplicativos está desativado.", 1);
+            try
+            {
+                var segment = System.Text.Json.JsonSerializer.Deserialize<BrowserAudioSegment>(request.Query,
+                    new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+                if (segment is null || !string.Equals(segment.Operation, "audioSegment", StringComparison.Ordinal) || string.IsNullOrWhiteSpace(segment.Site) ||
+                    !DateTimeOffset.TryParse(segment.StartedAt, out var startedAt) || !DateTimeOffset.TryParse(segment.EndedAt, out var endedAt) || endedAt <= startedAt)
+                    return new JmdCliResponse(false, "O segmento de áudio do navegador é inválido.", 1);
+                _applicationUsageStore ??= new ApplicationUsageStore(_applicationUsageDatabasePath
+                    ?? throw new InvalidOperationException("O caminho do banco de atividade não foi inicializado."));
+                var browser = string.Equals(segment.Browser, "Edge", StringComparison.OrdinalIgnoreCase) ? "Microsoft Edge" : "Google Chrome";
+                _applicationUsageStore.SaveAudioSession(new ApplicationAudioUsageSession(Guid.NewGuid().ToString("N"), startedAt, endedAt,
+                    browser, "Saída", Math.Max(1, (long)Math.Round((endedAt - startedAt).TotalSeconds)), segment.Site));
+                return new JmdCliResponse(true, "Áudio do navegador registrado.", 0);
+            }
+            catch (Exception exception) when (exception is System.Text.Json.JsonException or FormatException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException)
+            {
+                return new JmdCliResponse(false, exception.Message, 1);
+            }
         }
         if (request.Operation == "list")
         {
