@@ -1643,6 +1643,7 @@ internal sealed class TodoTaskPanelWindow : Window
     private readonly Action<TodoTask, string?> _completeWithSolution;
     private readonly Action<TodoTask, string?> _showTaskHistory;
     private readonly Action<TodoTask, string?> _edit;
+    private readonly Action<TodoTask, string?> _duplicate;
     private readonly Action<TodoTask, string?> _delete;
     private readonly Action<TodoTask, string?> _reopen;
     private readonly Action<TodoTask, string?> _pause;
@@ -1696,7 +1697,7 @@ internal sealed class TodoTaskPanelWindow : Window
     private string? _businessmapError;
     private List<BusinessmapTaskCard> _businessmapTasks = [];
 
-    public TodoTaskPanelWindow(ObservableCollection<TodoTask> tasks, Action<TodoTask, string?> complete, Action<TodoTask, string?> completeWithSolution, Action<TodoTask, string?> showTaskHistory, Action<TodoTask, string?> edit,
+    public TodoTaskPanelWindow(ObservableCollection<TodoTask> tasks, Action<TodoTask, string?> complete, Action<TodoTask, string?> completeWithSolution, Action<TodoTask, string?> showTaskHistory, Action<TodoTask, string?> edit, Action<TodoTask, string?> duplicate,
         Action<TodoTask, string?> delete, Action<TodoTask, string?> reopen, Action<TodoTask, string?> pause, Action<TodoTask, string?> unpause, Action<TodoTask, int, string?> toggleChecklist,
         Func<Task> onCreate, Action showReport, Action<IReadOnlyList<TodoTaskEntry>> undo,
         Func<Task<IReadOnlyList<BusinessmapTaskCard>>> loadBusinessmapTasks, bool businessmapEnabled,
@@ -1711,7 +1712,7 @@ internal sealed class TodoTaskPanelWindow : Window
         _historyPeriodFilter.ItemsSource = new[] { "7 dias", "15 dias", "30 dias", "60 dias", "90 dias", "Tudo" };
         _historyPeriodFilter.SelectedIndex = 0;
         _computerFilter.ToolTip = "Filtrar tarefas por computador";
-        _tasks = tasks; _complete = complete; _completeWithSolution = completeWithSolution; _showTaskHistory = showTaskHistory; _edit = edit; _delete = delete; _reopen = reopen;
+        _tasks = tasks; _complete = complete; _completeWithSolution = completeWithSolution; _showTaskHistory = showTaskHistory; _edit = edit; _duplicate = duplicate; _delete = delete; _reopen = reopen;
         _pause = pause; _unpause = unpause; _toggleChecklist = toggleChecklist; _create = onCreate; _showReport = showReport; _undo = undo;
         _loadBusinessmapTasks = loadBusinessmapTasks; _businessmapEnabled = businessmapEnabled;
         Width = 390; Height = SystemParameters.WorkArea.Height; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
@@ -2000,11 +2001,39 @@ internal sealed class TodoTaskPanelWindow : Window
             {
                 var reopen = IconButton("\uE777", "Reabrir tarefa"); reopen.Click += (_, _) => RunUndoableAction(() => _reopen(task, peerId)); actions.Children.Add(reopen);
             }
-            var taskHistory = IconButton("\uE81C", "Histórico desta tarefa");
-            taskHistory.Click += (_, _) => _showTaskHistory(task, peerId);
-            actions.Children.Add(taskHistory);
-            var edit = IconButton("\uE70F", "Editar"); edit.Click += (_, _) => RunUndoableAction(() => _edit(task, peerId)); actions.Children.Add(edit);
-            var remove = IconButton("\uE74D", "Excluir"); remove.Click += (_, _) => RunUndoableAction(() => _delete(task, peerId)); actions.Children.Add(remove);
+            var options = new Button
+            {
+                Content = "···", Width = 30, Height = 30, Padding = new Thickness(0), Margin = new Thickness(3, 0, 0, 0),
+                Background = new SolidColorBrush(Color.FromRgb(49, 53, 63)), Foreground = Brushes.White,
+                BorderThickness = new Thickness(0), Cursor = System.Windows.Input.Cursors.Hand,
+                FontSize = 18, ToolTip = "Mais opções"
+            };
+            var optionsMenu = new System.Windows.Controls.ContextMenu
+            {
+                Background = new SolidColorBrush(Color.FromRgb(37, 40, 48)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(68, 72, 82)),
+                Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom,
+                PlacementTarget = options
+            };
+            System.Windows.Controls.MenuItem CreateTaskOption(string label, Action action)
+            {
+                var option = new System.Windows.Controls.MenuItem
+                {
+                    Header = label, Foreground = Brushes.White,
+                    Background = new SolidColorBrush(Color.FromRgb(37, 40, 48)),
+                    Padding = new Thickness(12, 7, 18, 7), FontSize = 12
+                };
+                option.Click += (_, _) => action();
+                return option;
+            }
+            optionsMenu.Items.Add(CreateTaskOption("Editar", () => RunUndoableAction(() => _edit(task, peerId))));
+            optionsMenu.Items.Add(CreateTaskOption("Duplicar", () => RunUndoableAction(() => _duplicate(task, peerId))));
+            optionsMenu.Items.Add(CreateTaskOption("Histórico desta tarefa", () => _showTaskHistory(task, peerId)));
+            optionsMenu.Items.Add(new System.Windows.Controls.Separator());
+            optionsMenu.Items.Add(CreateTaskOption("Excluir", () => RunUndoableAction(() => _delete(task, peerId))));
+            options.Click += (_, _) => optionsMenu.IsOpen = true;
+            options.ContextMenu = optionsMenu;
+            actions.Children.Add(options);
             layout.Children.Add(actions);
             var body = new StackPanel();
             body.Children.Add(new TextBlock { Text = TodoTaskDisplay.Reference(task), Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 10, Margin = new Thickness(0, 0, 0, 3) });

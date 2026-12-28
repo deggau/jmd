@@ -152,6 +152,7 @@ public partial class MainWindow : Window
     private AndroidSettingsPanel? _androidSettingsPanel;
     private DesktopConnectionsPanel? _desktopConnectionsPanel;
     private readonly System.Windows.Threading.DispatcherTimer _todoReminderTimer = new() { Interval = TimeSpan.FromSeconds(15) };
+    private readonly System.Windows.Threading.DispatcherTimer _recurrenceRecoveryTimer = new() { Interval = TimeSpan.FromMinutes(1) };
     private readonly System.Windows.Threading.DispatcherTimer _backupScheduleTimer = new() { Interval = TimeSpan.FromMinutes(5) };
     private bool _loadingBackupSettings;
     private bool _backupRunning;
@@ -207,9 +208,11 @@ public partial class MainWindow : Window
         catch (JsonException) { }
         _todoTaskStore.ImportLegacyOnce(legacyTasks.Select(ToTodoTaskEntry));
         _todoTasks = new ObservableCollection<TodoTask>(_todoTaskStore.GetAll().Select(FromTodoTaskEntry));
-        EnsureRecurringOccurrencesOnStartup();
+        EnsureRecurringOccurrences();
         _todoReminderTimer.Tick += CheckTodoTaskReminders;
         _todoReminderTimer.Start();
+        _recurrenceRecoveryTimer.Tick += (_, _) => EnsureRecurringOccurrences();
+        _recurrenceRecoveryTimer.Start();
         _backupScheduleTimer.Tick += BackupScheduleTimer_Tick;
         _backupScheduleTimer.Start();
         _audioDebugTimer.Tick += AudioDebugTimer_Tick;
@@ -3719,7 +3722,7 @@ public partial class MainWindow : Window
 
     private void ShowTodoTaskPanel()
     {
-        _todoTaskPanel ??= new TodoTaskPanelWindow(_todoTasks, (task, peerId) => CompleteTodoTask(task, peerId), CompleteTodoTaskWithSolution, ShowTodoTaskHistory, EditTodoTask, DeleteTodoTask,
+        _todoTaskPanel ??= new TodoTaskPanelWindow(_todoTasks, (task, peerId) => CompleteTodoTask(task, peerId), CompleteTodoTaskWithSolution, ShowTodoTaskHistory, EditTodoTask, DuplicateTodoTask, DeleteTodoTask,
             ReopenTodoTask, PauseTodoTask, UnpauseTodoTask, ToggleTodoTaskChecklist,
             async () => { await CreateTodoTaskAsync(); }, ShowTodoTaskReport, UndoTodoTaskActions, LoadBusinessmapTasksAsync,
             _settings.Businessmap.Enabled, _settings, _settingsStore);
@@ -3999,6 +4002,47 @@ public partial class MainWindow : Window
         if (changed) RecordTodoTaskChange("editada", task, DescribeTodoTaskChanges(previousTask, task));
         _todoTaskPanel?.Refresh();
         ShowTodoTaskAttachmentErrors(attachmentErrors);
+    }
+
+    private async void DuplicateTodoTask(TodoTask task, string? ownerPeerId = null)
+    {
+        var now = DateTimeOffset.Now;
+        var duplicate = TodoTaskDuplicatePolicy.CreateDuplicate(ToTodoTaskEntry(task), Guid.NewGuid().ToString("N"), now);
+        if (ownerPeerId is not null)
+        {
+            var owner = _settings.DesktopPeers.FirstOrDefault(peer => peer.Id == ownerPeerId);
+            if (owner is null) return;
+            var input = new TodoTaskApiTaskInput(duplicate.Title, duplicate.Description, duplicate.ReminderIntervalMinutes,
+                duplicate.CategoryColor, duplicate.Urls, duplicate.Attachments, duplicate.Checklist, now,
+                Tags: duplicate.Tags, ScheduledReminderAt: duplicate.ScheduledReminderAt,
+                IsCriticalReminder: duplicate.IsCriticalReminder, ScheduledReminderSpecified: true,
+                LinkedTaskIds: [], IsRecurring: duplicate.IsRecurring, RecurrenceInterval: duplicate.RecurrenceInterval,
+                RecurrenceUnit: duplicate.RecurrenceUnit, RecurrenceWeekdays: duplicate.RecurrenceWeekdays,
+                RecurrenceEndDate: duplicate.RecurrenceEndDate, RecurringReminderTime: duplicate.RecurringReminderTime,
+                RecurringReminderWeekdays: duplicate.RecurringReminderWeekdays);
+            try
+            {
+                await CreateRemoteTodoTaskAsync(owner, input, string.Empty);
+                _todoTaskPanel?.RefreshRemoteTasksAsync();
+            }
+            catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or InvalidOperationException or CryptographicException)
+            {
+                MessageBox.Show($"Não foi possível duplicar a tarefa em {owner.Name}:\n{exception.Message}",
+                    "Tarefa remota", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+            return;
+        }
+
+        var created = _todoTaskStore.Create(duplicate.Title, duplicate.Description, now, duplicate.ReminderIntervalMinutes,
+            duplicate.CategoryColor, duplicate.Urls, duplicate.Attachments);
+        duplicate = duplicate with { Id = created.Id, TaskNumber = created.TaskNumber,
+            RecurrenceSeriesId = duplicate.IsRecurring ? created.Id : null };
+        var duplicateTask = FromTodoTaskEntry(duplicate);
+        _todoTasks.Add(duplicateTask);
+        SaveTodoTasks();
+        RecordTodoTaskChange("duplicada", duplicateTask,
+            $"Tarefa duplicada: {TodoTaskDisplay.Reference(duplicateTask)} {duplicateTask.Title}");
+        _todoTaskPanel?.Refresh();
     }
 
     private async Task<IReadOnlyList<DesktopPairedPeer>> GetConnectedDesktopPeersAsync()
@@ -4515,7 +4559,7 @@ public partial class MainWindow : Window
         RecordTodoTaskChange("criada", next, $"Próxima ocorrência recorrente agendada para {date:dd/MM/yyyy}: {TodoTaskDisplay.Reference(next)} {next.Title}");
     }
 
-    private void EnsureRecurringOccurrencesOnStartup()
+    private void EnsureRecurringOccurrences()
     {
         var changed = AssignLegacyRecurrenceSeriesIds();
         var tasks = _todoTasks.Select(ToTodoTaskEntry).ToArray();
