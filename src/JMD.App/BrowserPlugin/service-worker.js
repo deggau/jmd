@@ -7,7 +7,11 @@ function connect() {
     if (nativePort) return nativePort;
     nativePort = chrome.runtime.connectNative(HOST);
     const port = nativePort;
-    port.onDisconnect.addListener(() => { if (nativePort === port) nativePort = undefined; });
+    port.onDisconnect.addListener(() => {
+      const error = chrome.runtime.lastError;
+      if (nativePort === port) nativePort = undefined;
+      if (error) console.error(`JMD native host desconectado: ${error.message}`);
+    });
     port.postMessage({ operation: "hello", browser: BROWSER });
     return nativePort;
   } catch { nativePort = undefined; return undefined; }

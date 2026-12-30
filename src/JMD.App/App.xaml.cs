@@ -6,6 +6,7 @@ using System.Text;
 using System.IO.Pipes;
 using System.Diagnostics;
 using System.Windows;
+using Microsoft.Win32.SafeHandles;
 using JMD.Core;
 using Forms = System.Windows.Forms;
 
@@ -320,8 +321,8 @@ public partial class App : System.Windows.Application
     {
         try
         {
-            await using var input = Console.OpenStandardInput();
-            await using var output = Console.OpenStandardOutput();
+            await using var input = OpenNativeMessagingStream(-10, FileAccess.Read);
+            await using var output = OpenNativeMessagingStream(-11, FileAccess.Write);
             var header = new byte[4];
             while (await ReadExactlyAsync(input, header))
             {
@@ -357,6 +358,14 @@ public partial class App : System.Windows.Application
         {
             CriticalErrorLog.Write("Plugin do navegador", exception);
         }
+    }
+
+    private static FileStream OpenNativeMessagingStream(int standardHandle, FileAccess access)
+    {
+        var handle = GetStdHandle(standardHandle);
+        if (handle == IntPtr.Zero || handle == new IntPtr(-1))
+            throw new IOException($"O navegador não forneceu o handle {(access == FileAccess.Read ? "stdin" : "stdout")} ao host nativo.");
+        return new FileStream(new SafeFileHandle(handle, ownsHandle: false), access, 4096, isAsync: true);
     }
 
     private static async Task<JmdCliResponse> SendNativeAudioToJmdAsync(JmdCliRequest request)
@@ -396,6 +405,9 @@ public partial class App : System.Windows.Application
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool AttachConsole(uint processId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr GetStdHandle(int standardHandle);
 
     private void StartUpdateSignalListener()
     {
