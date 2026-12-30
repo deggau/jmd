@@ -13,6 +13,7 @@ public static class TodoTaskDuplicatePolicy
             Id = id,
             CreatedAt = createdAt,
             CompletedAt = null,
+            SkippedAt = null,
             TaskNumber = 0,
             LastReminderAt = null,
             PausedAt = null,

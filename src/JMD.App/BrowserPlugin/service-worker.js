@@ -6,7 +6,9 @@ function connect() {
   try {
     if (nativePort) return nativePort;
     nativePort = chrome.runtime.connectNative(HOST);
-    nativePort.onDisconnect.addListener(() => { nativePort = undefined; });
+    const port = nativePort;
+    port.onDisconnect.addListener(() => { if (nativePort === port) nativePort = undefined; });
+    port.postMessage({ operation: "hello", browser: BROWSER });
     return nativePort;
   } catch { nativePort = undefined; return undefined; }
 }
@@ -70,6 +72,8 @@ chrome.tabs.onRemoved.addListener(tabId => void sendSegment(tabId, new Date().to
 chrome.tabs.onCreated.addListener(tab => { if (tab.audible) void begin(tab); });
 chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name !== "jmd-audio-heartbeat") return;
+  const port = connect();
+  if (port) port.postMessage({ operation: "heartbeat", browser: BROWSER });
   const active = await readActive();
   for (const id of Object.keys(active)) await sendSegment(Number(id), new Date().toISOString(), false);
   const tabs = await chrome.tabs.query({ audible: true });
@@ -94,4 +98,5 @@ async function reconcile() {
   for (const tab of tabs) await begin(tab);
 }
 
+connect();
 void reconcile();

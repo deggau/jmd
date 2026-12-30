@@ -2046,6 +2046,11 @@ public partial class MainWindow : Window
         bool accepted;
         try { accepted = dialog.ShowDialog() == true; }
         finally { _showingDialog = false; }
+        if (accepted && dialog.WasDeleted && existing is not null)
+        {
+            DeleteSnippet(existing, confirm: false);
+            return null;
+        }
         if (!accepted || dialog.Result is not { } edited) return null;
         var index = _settings.Snippets.FindIndex(item => item.Id == edited.Id);
         var original = index >= 0 ? _settings.Snippets[index] : null;
@@ -2060,14 +2065,16 @@ public partial class MainWindow : Window
         return edited;
     }
 
-    private void DeleteSnippet(SnippetEntry snippet)
+    private void DeleteSnippet(SnippetEntry snippet, bool confirm = true)
     {
-        _showingDialog = true;
-        MessageBoxResult result;
-        try { result = MessageBox.Show(this, $"Excluir o texto ‘{snippet.Title}’?", "Excluir texto salvo", MessageBoxButton.YesNo, MessageBoxImage.Question); }
-        finally { _showingDialog = false; }
-        if (result != MessageBoxResult.Yes)
-            return;
+        if (confirm)
+        {
+            _showingDialog = true;
+            MessageBoxResult result;
+            try { result = MessageBox.Show(this, $"Excluir o texto ‘{snippet.Title}’?", "Excluir texto salvo", MessageBoxButton.YesNo, MessageBoxImage.Question); }
+            finally { _showingDialog = false; }
+            if (result != MessageBoxResult.Yes) return;
+        }
         var index = _settings.Snippets.FindIndex(item => item.Id == snippet.Id);
         _settings.Snippets.RemoveAt(index);
         if (!SaveSnippetsAndRefresh()) _settings.Snippets.Insert(index, snippet);
@@ -2155,7 +2162,8 @@ public partial class MainWindow : Window
             return;
         }
         var sourceWindow = _previousWindow;
-        var picker = new SnippetPickerWindow(_settings.Snippets, (snippet, owner) => EditSnippet(snippet, null, owner));
+        var picker = new SnippetPickerWindow(_settings.Snippets, (snippet, owner) => EditSnippet(snippet, null, owner),
+            snippet => _settings.Snippets.All(item => item.Id != snippet.Id));
         PrepareWindowForCaptureExclusion(picker);
         if (IsVisible) picker.Owner = this;
         var wasShowingDialog = _showingDialog;
@@ -3722,7 +3730,7 @@ public partial class MainWindow : Window
 
     private void ShowTodoTaskPanel()
     {
-        _todoTaskPanel ??= new TodoTaskPanelWindow(_todoTasks, (task, peerId) => CompleteTodoTask(task, peerId), CompleteTodoTaskWithSolution, ShowTodoTaskHistory, EditTodoTask, DuplicateTodoTask, DeleteTodoTask,
+        _todoTaskPanel ??= new TodoTaskPanelWindow(_todoTasks, (task, peerId) => CompleteTodoTask(task, peerId), CompleteTodoTaskWithSolution, SkipRecurringTodoTask, ShowTodoTaskHistory, EditTodoTask, DuplicateTodoTask, DeleteTodoTask,
             ReopenTodoTask, PauseTodoTask, UnpauseTodoTask, ToggleTodoTaskChecklist,
             async () => { await CreateTodoTaskAsync(); }, ShowTodoTaskReport, UndoTodoTaskActions, LoadBusinessmapTasksAsync,
             _settings.Businessmap.Enabled, _settings, _settingsStore);
@@ -3737,19 +3745,42 @@ public partial class MainWindow : Window
         try
         {
             IReadOnlyList<ConversionHistoryEntry> entries;
+            IReadOnlyList<ConversionHistoryEntry>? seriesEntries = null;
+            IReadOnlyList<TodoTaskEntry>? occurrences = null;
             if (ownerPeerId is null)
             {
                 entries = _historyStore?.GetTaskHistory(task.Id, task.Title, TodoTaskDisplay.Reference(task)) ?? [];
+                if (task.IsRecurring || !string.IsNullOrWhiteSpace(task.RecurrenceSeriesId))
+                {
+                    var localOccurrences = _todoTasks.Select(ToTodoTaskEntry)
+                        .Where(candidate => candidate.Id == task.Id || !string.IsNullOrWhiteSpace(task.RecurrenceSeriesId) &&
+                            string.Equals(candidate.RecurrenceSeriesId, task.RecurrenceSeriesId, StringComparison.Ordinal))
+                        .OrderBy(candidate => candidate.CreatedAt).ToArray();
+                    occurrences = localOccurrences;
+                    seriesEntries = _historyStore?.GetTaskHistoryForTasks(localOccurrences.Select(candidate => candidate.Id)) ?? [];
+                }
             }
             else
             {
                 var peer = _settings.DesktopPeers.FirstOrDefault(candidate => candidate.Id == ownerPeerId);
                 if (peer is null) return;
-                entries = await (_desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore))
-                    .GetTaskHistoryForTaskAsync(peer, task.Id);
+                var client = _desktopTaskApiClient ??= new DesktopTaskApiClient(_settings, _settingsStore);
+                entries = await client.GetTaskHistoryForTaskAsync(peer, task.Id);
+                if (task.IsRecurring || !string.IsNullOrWhiteSpace(task.RecurrenceSeriesId))
+                {
+                    var historyTask = client.GetTaskHistoryForTaskAsync(peer, task.Id, includeRecurrence: true);
+                    var tasksTask = client.GetTasksAsync(peer, "all");
+                    await Task.WhenAll(historyTask, tasksTask);
+                    seriesEntries = await historyTask;
+                    var allRemoteTasks = await tasksTask;
+                    occurrences = allRemoteTasks.Where(candidate => candidate.Id == task.Id ||
+                            !string.IsNullOrWhiteSpace(task.RecurrenceSeriesId) &&
+                            string.Equals(candidate.RecurrenceSeriesId, task.RecurrenceSeriesId, StringComparison.Ordinal))
+                        .OrderBy(candidate => candidate.CreatedAt).ToArray();
+                }
             }
 
-            ShowTodoTaskDialog(new TodoTaskHistoryWindow($"{TodoTaskDisplay.Reference(task)} {task.Title}", entries));
+            ShowTodoTaskDialog(new TodoTaskHistoryWindow($"{TodoTaskDisplay.Reference(task)} {task.Title}", entries, seriesEntries, occurrences));
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException or IOException or CryptographicException or InvalidOperationException)
         {
@@ -4206,6 +4237,25 @@ public partial class MainWindow : Window
         CompleteTodoTask(task, ownerPeerId, dialog.SolutionDescription);
     }
 
+    private async void SkipRecurringTodoTask(TodoTask task, string? ownerPeerId = null)
+    {
+        if (!task.IsRecurring || task.CompletedAt is not null) return;
+        if (ownerPeerId is not null)
+        {
+            await UpdateRemoteTaskAsync(ownerPeerId, task, (peer, api) => api.SetTaskStateAsync(peer, task.Id, "skip"));
+            return;
+        }
+        var now = DateTimeOffset.Now;
+        task.CompletedAt = now;
+        task.SkippedAt = now;
+        task.SolutionDescription = string.Empty;
+        CloseCriticalTaskReminder(task.Id);
+        SaveTodoTasks();
+        RecordTodoTaskChange("pulada", task, $"Ocorrência recorrente pulada: {TodoTaskDisplay.Reference(task)} {task.Title}");
+        CreateNextRecurringOccurrence(task);
+        _todoTaskPanel?.Refresh();
+    }
+
     private async void CompleteTodoTask(TodoTask task, string? ownerPeerId = null, string? solutionDescription = null)
     {
         if (ownerPeerId is not null) { await UpdateRemoteTaskAsync(ownerPeerId, task, (peer, api) => api.SetTaskStateAsync(peer, task.Id, "complete", new TodoTaskApiTaskCompletion(solutionDescription))); return; }
@@ -4227,6 +4277,7 @@ public partial class MainWindow : Window
         if (ownerPeerId is not null) { await UpdateRemoteTaskAsync(ownerPeerId, task, (peer, api) => api.SetTaskStateAsync(peer, task.Id, "reopen")); return; }
         if (task.CompletedAt is null) return;
         task.CompletedAt = null;
+        task.SkippedAt = null;
         SaveTodoTasks();
         RecordTodoTaskChange("reaberta", task, $"Tarefa reaberta: {TodoTaskDisplay.Reference(task)} {task.Title}");
         _todoTaskPanel?.Refresh();
@@ -4495,7 +4546,7 @@ public partial class MainWindow : Window
             task.PausedAt, task.PauseReason, task.PausedBy, task.Checklist, task.Tags, task.SolutionDescription,
             task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt, task.LinkedTaskIds,
             task.IsRecurring, task.RecurrenceInterval, task.RecurrenceUnit, task.RecurrenceWeekdays, task.RecurrenceEndDate,
-            task.RecurringReminderTime, task.RecurringReminderWeekdays, task.RecurrenceSeriesId);
+            task.RecurringReminderTime, task.RecurringReminderWeekdays, task.RecurrenceSeriesId, task.SkippedAt);
 
     private void ShowCriticalTaskReminder(TodoTask task)
     {
@@ -4521,7 +4572,7 @@ public partial class MainWindow : Window
             LinkedTaskIds = task.LinkedTaskIds ?? [], IsRecurring = task.IsRecurring, RecurrenceInterval = task.RecurrenceInterval,
             RecurrenceUnit = task.RecurrenceUnit, RecurrenceWeekdays = task.RecurrenceWeekdays ?? [], RecurrenceEndDate = task.RecurrenceEndDate,
             RecurringReminderTime = task.RecurringReminderTime, RecurringReminderWeekdays = task.RecurringReminderWeekdays ?? [],
-            RecurrenceSeriesId = task.RecurrenceSeriesId };
+            RecurrenceSeriesId = task.RecurrenceSeriesId, SkippedAt = task.SkippedAt };
 
     private static void ApplyRecurrence(TodoTask task, TodoTaskEditWindow dialog)
     {
@@ -7141,8 +7192,10 @@ public partial class MainWindow : Window
     {
         var chrome = BrowserPluginSetup.IsInstalled(SupportedBrowser.Chrome);
         var edge = BrowserPluginSetup.IsInstalled(SupportedBrowser.Edge);
-        BrowserPluginStatusText.Text = $"Host local: Chrome {(chrome ? "registrado" : "não registrado")} · Edge {(edge ? "registrado" : "não registrado")}. " +
-            "No navegador, ative o modo de desenvolvedor e use ‘Carregar sem compactação’ apontando para a pasta BrowserPlugin do JMD.";
+        var chromeConnected = chrome && BrowserPluginSetup.IsConnectedRecently(SupportedBrowser.Chrome);
+        var edgeConnected = edge && BrowserPluginSetup.IsConnectedRecently(SupportedBrowser.Edge);
+        BrowserPluginStatusText.Text = $"Chrome: {(chromeConnected ? "conectado" : chrome ? "host configurado" : "não configurado")} · " +
+            $"Edge: {(edgeConnected ? "conectado" : edge ? "host configurado" : "não configurado")}. Use Configurar para ver as etapas.";
     }
 
     private void ConfigureChromePlugin_Click(object sender, RoutedEventArgs e) => ConfigureBrowserPlugin(SupportedBrowser.Chrome);
@@ -7153,14 +7206,15 @@ public partial class MainWindow : Window
         try
         {
             BrowserPluginSetup.Install(browser);
-            BrowserPluginSetup.OpenExtensionPage(browser);
             UpdateBrowserPluginStatus();
-            MessageBox.Show($"O canal local para {(browser == SupportedBrowser.Chrome ? "Chrome" : "Edge")} foi configurado.\n\nNa página aberta, ative ‘Modo do desenvolvedor’, clique em ‘Carregar sem compactação’ e selecione:\n{BrowserPluginSetup.ExtensionDirectory}\n\nDepois, mantenha o registro de uso de aplicativos ativado no JMD.",
-                "Plugin de navegador", MessageBoxButton.OK, MessageBoxImage.Information);
+            var assistant = new BrowserPluginSetupWindow(browser) { Owner = this };
+            assistant.ShowDialog();
+            UpdateBrowserPluginStatus();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            MessageBox.Show($"Não foi possível configurar o plugin: {exception.Message}", "Plugin de navegador", MessageBoxButton.OK, MessageBoxImage.Error);
+            BrowserPluginStatusText.Text = $"Falha ao configurar o plugin: {exception.Message}";
+            SetStatus($"Falha ao configurar o plugin de navegador: {exception.Message}", false, exception.ToString());
         }
     }
 
@@ -7171,12 +7225,13 @@ public partial class MainWindow : Window
             BrowserPluginSetup.Uninstall(SupportedBrowser.Chrome);
             BrowserPluginSetup.Uninstall(SupportedBrowser.Edge);
             UpdateBrowserPluginStatus();
-            MessageBox.Show("A comunicação do JMD com Chrome e Edge foi removida. Se a extensão foi carregada no navegador, você pode removê-la também na página de extensões.",
-                "Plugin de navegador", MessageBoxButton.OK, MessageBoxImage.Information);
+            BrowserPluginStatusText.Text = "Integração local removida de Chrome e Edge. Se carregada, remova a extensão na página de extensões.";
+            SetStatus("Integração local removida de Chrome e Edge.", true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            MessageBox.Show($"Não foi possível remover a integração: {exception.Message}", "Plugin de navegador", MessageBoxButton.OK, MessageBoxImage.Error);
+            BrowserPluginStatusText.Text = $"Falha ao remover a integração: {exception.Message}";
+            SetStatus($"Falha ao remover a integração: {exception.Message}", false, exception.ToString());
         }
     }
 
@@ -7184,7 +7239,7 @@ public partial class MainWindow : Window
     {
         try { Process.Start(new ProcessStartInfo("explorer.exe", $"\"{BrowserPluginSetup.ExtensionDirectory}\"") { UseShellExecute = true }); }
         catch (Exception exception) when (exception is InvalidOperationException or System.ComponentModel.Win32Exception)
-        { MessageBox.Show($"Não foi possível abrir a pasta: {exception.Message}", "Plugin de navegador", MessageBoxButton.OK, MessageBoxImage.Error); }
+        { BrowserPluginStatusText.Text = $"Não foi possível abrir a pasta: {exception.Message}"; SetStatus($"Não foi possível abrir a pasta do plugin: {exception.Message}", false, exception.ToString()); }
     }
 
     private string AppDataDirectory => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "JMD");

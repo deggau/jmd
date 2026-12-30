@@ -30,6 +30,7 @@ internal sealed class TodoTask
     public string Description { get; set; } = "";
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.Now;
     public DateTimeOffset? CompletedAt { get; set; }
+    public DateTimeOffset? SkippedAt { get; set; }
     public int TaskNumber { get; set; }
     public int? ReminderIntervalMinutes { get; set; }
     public DateTimeOffset? ScheduledReminderAt { get; set; }
@@ -1599,8 +1600,15 @@ internal sealed class TodoTaskSolutionWindow : Window
 
 internal sealed class TodoTaskHistoryWindow : Window
 {
-    public TodoTaskHistoryWindow(string taskTitle, IReadOnlyList<ConversionHistoryEntry> entries)
+    private readonly StackPanel _eventList = new();
+    private readonly IReadOnlyList<ConversionHistoryEntry> _taskEntries;
+    private readonly IReadOnlyList<ConversionHistoryEntry> _seriesEntries;
+
+    public TodoTaskHistoryWindow(string taskTitle, IReadOnlyList<ConversionHistoryEntry> entries,
+        IReadOnlyList<ConversionHistoryEntry>? seriesEntries = null, IReadOnlyList<TodoTaskEntry>? occurrences = null)
     {
+        _taskEntries = entries;
+        _seriesEntries = seriesEntries ?? entries;
         Title = "Histórico da tarefa"; Width = 520; Height = 620; MinHeight = 360;
         WindowStartupLocation = WindowStartupLocation.CenterScreen; ShowInTaskbar = false;
         Background = new SolidColorBrush(Color.FromRgb(23, 25, 31));
@@ -1608,11 +1616,41 @@ internal sealed class TodoTaskHistoryWindow : Window
         var header = new StackPanel { Margin = new Thickness(0, 0, 0, 12) };
         header.Children.Add(new TextBlock { Text = "Histórico da tarefa", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = Brushes.White });
         header.Children.Add(new TextBlock { Text = taskTitle, FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 0) });
+        if (seriesEntries is not null)
+        {
+            var fullSeries = new System.Windows.Controls.CheckBox
+            {
+                Content = "Mostrar histórico completo da recorrência",
+                Foreground = new SolidColorBrush(Color.FromRgb(190, 194, 204)),
+                FontSize = 11,
+                Margin = new Thickness(0, 8, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            fullSeries.Checked += (_, _) => RefreshEventList();
+            fullSeries.Unchecked += (_, _) => RefreshEventList();
+            header.Children.Add(fullSeries);
+            _seriesToggle = fullSeries;
+        }
         DockPanel.SetDock(header, Dock.Top); root.Children.Add(header);
         var close = new Button { Content = "Fechar", HorizontalAlignment = HorizontalAlignment.Right, Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 12, 0, 0), Background = new SolidColorBrush(Color.FromRgb(49, 53, 63)), Foreground = Brushes.White, BorderThickness = new Thickness(0), IsDefault = true };
         close.Click += (_, _) => { DialogResult = true; Close(); };
         DockPanel.SetDock(close, Dock.Bottom); root.Children.Add(close);
-        var list = new StackPanel();
+        var content = new StackPanel();
+        if (occurrences is { Count: > 0 }) content.Children.Add(CreateRecurrenceTimeline(occurrences));
+        _eventList.Margin = new Thickness(0, 10, 0, 0);
+        content.Children.Add(_eventList);
+        root.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = content });
+        Content = root;
+        RefreshEventList();
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; DialogResult = true; } };
+    }
+
+    private readonly System.Windows.Controls.CheckBox? _seriesToggle;
+
+    private void RefreshEventList()
+    {
+        _eventList.Children.Clear();
+        var entries = _seriesToggle?.IsChecked == true ? _seriesEntries : _taskEntries;
         foreach (var entry in entries.OrderBy(entry => entry.OccurredAt).ThenBy(entry => entry.Id))
         {
             var item = new StackPanel { Margin = new Thickness(0, 0, 0, 9) };
@@ -1621,13 +1659,71 @@ internal sealed class TodoTaskHistoryWindow : Window
             var details = !string.IsNullOrWhiteSpace(entry.AfterValue) ? entry.AfterValue : entry.BeforeValue;
             if (!string.IsNullOrWhiteSpace(details))
                 item.Children.Add(new TextBlock { Text = details, FontSize = 11, Foreground = new SolidColorBrush(Color.FromRgb(190, 194, 204)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 0) });
-            list.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), CornerRadius = new CornerRadius(7), Padding = new Thickness(10), Margin = new Thickness(0, 0, 0, 3), Child = item });
+            _eventList.Children.Add(new Border { Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), CornerRadius = new CornerRadius(7), Padding = new Thickness(10), Margin = new Thickness(0, 0, 0, 3), Child = item });
         }
         if (entries.Count == 0)
-            list.Children.Add(new TextBlock { Text = "Ainda não há eventos registrados para esta tarefa.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
-        root.Children.Add(new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = list });
-        Content = root;
-        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { e.Handled = true; DialogResult = true; } };
+            _eventList.Children.Add(new TextBlock { Text = "Ainda não há eventos registrados para esta tarefa.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 12, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) });
+    }
+
+    private static UIElement CreateRecurrenceTimeline(IReadOnlyList<TodoTaskEntry> source)
+    {
+        var allOccurrences = source.OrderBy(task => task.CreatedAt).ToArray();
+        var occurrences = allOccurrences.TakeLast(90).ToArray();
+        var checklist = occurrences.SelectMany(task => task.Checklist ?? []).Select(item => item.Title)
+            .Distinct(StringComparer.CurrentCultureIgnoreCase).ToArray();
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(92) });
+        for (var index = 0; index < occurrences.Length; index++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        for (var row = 0; row < checklist.Length + 2; row++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        AddTimelineCell(grid, "Dia", 0, 0, true);
+        AddTimelineCell(grid, "Execução", 0, 1, true);
+        for (var index = 0; index < occurrences.Length; index++)
+        {
+            var occurrence = occurrences[index];
+            var status = occurrence.SkippedAt is not null ? "↷" : occurrence.CompletedAt is not null ? "✓" : "·";
+            var color = occurrence.SkippedAt is not null ? Color.FromRgb(255, 190, 120)
+                : occurrence.CompletedAt is not null ? Color.FromRgb(180, 243, 106) : Color.FromRgb(150, 155, 167);
+            var occurrenceDay = occurrence.SkippedAt ?? occurrence.CompletedAt ?? occurrence.CreatedAt;
+            AddTimelineCell(grid, occurrenceDay.ToLocalTime().ToString("dd/MM"), index + 1, 0, false);
+            AddTimelineCell(grid, status, index + 1, 1, false, color);
+            for (var checklistIndex = 0; checklistIndex < checklist.Length; checklistIndex++)
+            {
+                var step = occurrence.Checklist?.FirstOrDefault(entry => entry.Title.Equals(checklist[checklistIndex], StringComparison.CurrentCultureIgnoreCase));
+                AddTimelineCell(grid, step is null ? "—" : step.IsCompleted ? "✓" : "·", index + 1, checklistIndex + 2, false,
+                    step?.IsCompleted == true ? Color.FromRgb(180, 243, 106) : Color.FromRgb(120, 125, 137));
+            }
+        }
+        for (var checklistIndex = 0; checklistIndex < checklist.Length; checklistIndex++)
+            AddTimelineCell(grid, checklist[checklistIndex], 0, checklistIndex + 2, true);
+        var timeline = new StackPanel();
+        timeline.Children.Add(new TextBlock
+        {
+            Text = (allOccurrences.Length > occurrences.Length ? $"Últimas {occurrences.Length} ocorrências · " : string.Empty) + "✓ executada · ↷ pulada · checklist: ✓ feito, · pendente",
+            FontSize = 9, Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)),
+            Margin = new Thickness(2, 0, 0, 5)
+        });
+        timeline.Children.Add(new ScrollViewer { HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = grid });
+        return new Border
+        {
+            Background = new SolidColorBrush(Color.FromRgb(30, 33, 40)),
+            CornerRadius = new CornerRadius(8), Padding = new Thickness(8), Margin = new Thickness(0, 4, 0, 0),
+            Child = timeline
+        };
+    }
+
+    private static void AddTimelineCell(Grid grid, string text, int column, int row, bool label, Color? color = null)
+    {
+        var block = new TextBlock
+        {
+            Text = text, FontSize = label ? 9 : 11,
+            Foreground = new SolidColorBrush(color ?? (label ? Color.FromRgb(155, 160, 172) : Color.FromRgb(190, 194, 204))),
+            TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = text,
+            HorizontalAlignment = label ? HorizontalAlignment.Left : HorizontalAlignment.Center,
+            Margin = new Thickness(2, 3, 2, 3)
+        };
+        Grid.SetColumn(block, column); Grid.SetRow(block, row); grid.Children.Add(block);
     }
 }
 
@@ -1641,6 +1737,7 @@ internal sealed class TodoTaskPanelWindow : Window
     private readonly DesktopTaskApiClient _desktopTaskApi;
     private readonly Action<TodoTask, string?> _complete;
     private readonly Action<TodoTask, string?> _completeWithSolution;
+    private readonly Action<TodoTask, string?> _skip;
     private readonly Action<TodoTask, string?> _showTaskHistory;
     private readonly Action<TodoTask, string?> _edit;
     private readonly Action<TodoTask, string?> _duplicate;
@@ -1697,7 +1794,7 @@ internal sealed class TodoTaskPanelWindow : Window
     private string? _businessmapError;
     private List<BusinessmapTaskCard> _businessmapTasks = [];
 
-    public TodoTaskPanelWindow(ObservableCollection<TodoTask> tasks, Action<TodoTask, string?> complete, Action<TodoTask, string?> completeWithSolution, Action<TodoTask, string?> showTaskHistory, Action<TodoTask, string?> edit, Action<TodoTask, string?> duplicate,
+    public TodoTaskPanelWindow(ObservableCollection<TodoTask> tasks, Action<TodoTask, string?> complete, Action<TodoTask, string?> completeWithSolution, Action<TodoTask, string?> skip, Action<TodoTask, string?> showTaskHistory, Action<TodoTask, string?> edit, Action<TodoTask, string?> duplicate,
         Action<TodoTask, string?> delete, Action<TodoTask, string?> reopen, Action<TodoTask, string?> pause, Action<TodoTask, string?> unpause, Action<TodoTask, int, string?> toggleChecklist,
         Func<Task> onCreate, Action showReport, Action<IReadOnlyList<TodoTaskEntry>> undo,
         Func<Task<IReadOnlyList<BusinessmapTaskCard>>> loadBusinessmapTasks, bool businessmapEnabled,
@@ -1712,7 +1809,7 @@ internal sealed class TodoTaskPanelWindow : Window
         _historyPeriodFilter.ItemsSource = new[] { "7 dias", "15 dias", "30 dias", "60 dias", "90 dias", "Tudo" };
         _historyPeriodFilter.SelectedIndex = 0;
         _computerFilter.ToolTip = "Filtrar tarefas por computador";
-        _tasks = tasks; _complete = complete; _completeWithSolution = completeWithSolution; _showTaskHistory = showTaskHistory; _edit = edit; _duplicate = duplicate; _delete = delete; _reopen = reopen;
+        _tasks = tasks; _complete = complete; _completeWithSolution = completeWithSolution; _skip = skip; _showTaskHistory = showTaskHistory; _edit = edit; _duplicate = duplicate; _delete = delete; _reopen = reopen;
         _pause = pause; _unpause = unpause; _toggleChecklist = toggleChecklist; _create = onCreate; _showReport = showReport; _undo = undo;
         _loadBusinessmapTasks = loadBusinessmapTasks; _businessmapEnabled = businessmapEnabled;
         Width = 390; Height = SystemParameters.WorkArea.Height; WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
@@ -1981,6 +2078,12 @@ internal sealed class TodoTaskPanelWindow : Window
                     var done = IconButton("\uE73E", "Concluir"); done.Click += (_, _) => RunUndoableAction(() => _complete(task, peerId));
                     actions.Children.Add(done);
                 }
+                if (task.IsRecurring)
+                {
+                    var skip = IconButton("\uE8F8", "Pular esta ocorrência recorrente");
+                    skip.Click += (_, _) => RunUndoableAction(() => _skip(task, peerId));
+                    actions.Children.Add(skip);
+                }
                 if (task.PausedAt is null)
                 {
                     var pause = IconButton("", "Pausar tarefa");
@@ -2107,7 +2210,9 @@ internal sealed class TodoTaskPanelWindow : Window
                 description.Margin = new Thickness(0, 5, 0, 5);
                 body.Children.Add(description);
             }
-            body.Children.Add(new TextBlock { Text = $"Criada {task.CreatedAt.LocalDateTime:g}" + (task.CompletedAt is null ? "" : $" · Concluída {task.CompletedAt.Value.LocalDateTime:g}") + (task.PausedAt is null ? "" : $" · Pausada {task.PausedAt.Value.LocalDateTime:g}"), Foreground = new SolidColorBrush(Color.FromRgb(135, 140, 151)), FontSize = 10 });
+            var statusLabel = task.SkippedAt is not null ? $" · Pulada {task.SkippedAt.Value.LocalDateTime:g}"
+                : task.CompletedAt is null ? string.Empty : $" · Concluída {task.CompletedAt.Value.LocalDateTime:g}";
+            body.Children.Add(new TextBlock { Text = $"Criada {task.CreatedAt.LocalDateTime:g}{statusLabel}" + (task.PausedAt is null ? "" : $" · Pausada {task.PausedAt.Value.LocalDateTime:g}"), Foreground = new SolidColorBrush(Color.FromRgb(135, 140, 151)), FontSize = 10 });
             if (isHistoryItem && !string.IsNullOrWhiteSpace(task.SolutionDescription))
             {
                 var solution = CreateSelectableTaskText($"Solução: {task.SolutionDescription}", new SolidColorBrush(Color.FromRgb(190, 194, 204)), 11);
@@ -2391,7 +2496,9 @@ internal sealed class TodoTaskPanelWindow : Window
             LastReminderAt = task.LastReminderAt, ScheduledReminderAt = task.ScheduledReminderAt, IsCriticalReminder = task.IsCriticalReminder,
             ScheduledReminderSentAt = task.ScheduledReminderSentAt, Urls = task.Urls, Attachments = task.Attachments, PausedAt = task.PausedAt,
             PauseReason = task.PauseReason, PausedBy = task.PausedBy, Checklist = task.Checklist ?? [], Tags = task.Tags ?? [], SolutionDescription = task.SolutionDescription,
-            LinkedTaskIds = task.LinkedTaskIds ?? [] };
+            LinkedTaskIds = task.LinkedTaskIds ?? [], IsRecurring = task.IsRecurring, RecurrenceInterval = task.RecurrenceInterval,
+            RecurrenceUnit = task.RecurrenceUnit, RecurrenceWeekdays = task.RecurrenceWeekdays ?? [], RecurrenceEndDate = task.RecurrenceEndDate,
+            RecurrenceSeriesId = task.RecurrenceSeriesId, SkippedAt = task.SkippedAt };
 
     private sealed record RemoteTodoTask(TodoTask Task, string ComputerName, bool IsRemote, string PeerId);
 
@@ -2661,7 +2768,7 @@ internal sealed class TodoTaskPanelWindow : Window
             task.PausedAt, task.PauseReason, task.PausedBy, [.. task.Checklist], [.. task.Tags], task.SolutionDescription,
             task.ScheduledReminderAt, task.IsCriticalReminder, task.ScheduledReminderSentAt, [.. task.LinkedTaskIds],
             task.IsRecurring, task.RecurrenceInterval, task.RecurrenceUnit, [.. task.RecurrenceWeekdays], task.RecurrenceEndDate,
-            task.RecurringReminderTime, [.. task.RecurringReminderWeekdays], task.RecurrenceSeriesId)).ToList();
+            task.RecurringReminderTime, [.. task.RecurringReminderWeekdays], task.RecurrenceSeriesId, task.SkippedAt)).ToList();
 
     private static bool TaskSnapshotsEqual(IReadOnlyList<TodoTaskEntry> left, IReadOnlyList<TodoTaskEntry> right)
         => left.Count == right.Count && left.Zip(right).All(pair =>

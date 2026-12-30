@@ -17,13 +17,16 @@ internal sealed class SnippetPickerWindow : Window
     private readonly ListBox _results = new();
     private readonly List<SnippetEntry> _snippets;
     private readonly Func<SnippetEntry, Window, SnippetEntry?> _editSnippet;
+    private readonly Func<SnippetEntry, bool> _wasDeleted;
 
     public SnippetEntry? SelectedSnippet { get; private set; }
 
-    public SnippetPickerWindow(IEnumerable<SnippetEntry> snippets, Func<SnippetEntry, Window, SnippetEntry?> editSnippet)
+    public SnippetPickerWindow(IEnumerable<SnippetEntry> snippets, Func<SnippetEntry, Window, SnippetEntry?> editSnippet,
+        Func<SnippetEntry, bool>? wasDeleted = null)
     {
         _snippets = snippets.OrderBy(item => item.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
         _editSnippet = editSnippet;
+        _wasDeleted = wasDeleted ?? (_ => false);
         Width = 600;
         Height = 400;
         MinWidth = 440;
@@ -52,6 +55,7 @@ internal sealed class SnippetPickerWindow : Window
             FocusSearch();
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(FocusSearch));
         };
+        Activated += (_, _) => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, new Action(FocusSearch));
         RefreshResults();
     }
 
@@ -145,7 +149,13 @@ internal sealed class SnippetPickerWindow : Window
             {
                 e.Handled = true;
                 var updated = _editSnippet(snippet, this);
-                if (updated is null) return;
+                if (updated is null)
+                {
+                    if (_wasDeleted(snippet)) _snippets.RemoveAll(candidate => candidate.Id == snippet.Id);
+                    RefreshResults();
+                    FocusSearch();
+                    return;
+                }
                 var index = _snippets.FindIndex(candidate => candidate.Id == updated.Id);
                 if (index >= 0) _snippets[index] = updated;
                 RefreshResults();

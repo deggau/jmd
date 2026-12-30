@@ -123,6 +123,7 @@ public sealed class TodoTaskApiService
             {
                 Id = input.Id,
                 CompletedAt = input.CompletedAt,
+                SkippedAt = input.SkippedAt,
                 LastReminderAt = input.LastReminderAt,
                 PausedAt = input.PausedAt,
                 PauseReason = input.PauseReason,
@@ -297,12 +298,33 @@ public sealed class TodoTaskApiService
                 Record("destravada", task, string.Empty, $"Tarefa destravada: {task.Title}", source, deviceName);
                 task = task with { PausedAt = null, PauseReason = string.Empty, PausedBy = string.Empty };
             }
-            task = task with { CompletedAt = completed ? _now() : null, SolutionDescription = completed ? solutionDescription ?? string.Empty : task.SolutionDescription };
+            task = task with { CompletedAt = completed ? _now() : null, SkippedAt = null, SolutionDescription = completed ? solutionDescription ?? string.Empty : task.SolutionDescription };
             tasks[index] = task;
             _tasks.SaveAll(tasks);
             Record(completed ? "concluída" : "reaberta", task, string.Empty,
                 TaskSummary(completed ? "Tarefa concluída" : "Tarefa reaberta", task), source, deviceName);
             if (completed) CreateNextRecurringOccurrence(task, source, deviceName);
+            TasksChanged?.Invoke();
+            return task;
+        }
+    }
+
+    public TodoTaskEntry? SetSkipped(string taskId, string source = "APP", string? deviceName = null)
+    {
+        lock (_sync)
+        {
+            var tasks = _tasks.GetAll().ToList();
+            var index = tasks.FindIndex(task => task.Id == taskId);
+            if (index < 0) return null;
+            var task = tasks[index];
+            if (!task.IsRecurring) throw new InvalidOperationException("Somente ocorrências de tarefas recorrentes podem ser puladas.");
+            if (task.CompletedAt is not null) return task;
+            var skippedAt = _now();
+            task = task with { CompletedAt = skippedAt, SkippedAt = skippedAt, PausedAt = null, PauseReason = string.Empty, PausedBy = string.Empty };
+            tasks[index] = task;
+            _tasks.SaveAll(tasks);
+            Record("pulada", task, string.Empty, $"Ocorrência recorrente pulada: {task.Title}", source, deviceName);
+            CreateNextRecurringOccurrence(task, source, deviceName);
             TasksChanged?.Invoke();
             return task;
         }
@@ -380,12 +402,20 @@ public sealed class TodoTaskApiService
         return new TodoTaskApiPage<ConversionHistoryEntry>(_history.SearchTaskPage(query, pageSize, page), total, page, pageSize);
     }
 
-    public TodoTaskApiPage<ConversionHistoryEntry>? GetTaskHistoryForTask(string taskId, int page, int pageSize)
+    public TodoTaskApiPage<ConversionHistoryEntry>? GetTaskHistoryForTask(string taskId, int page, int pageSize, bool includeRecurrence = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(page);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);
         var task = GetTask(taskId);
         if (task is null) return null;
+        if (includeRecurrence && (task.IsRecurring || !string.IsNullOrWhiteSpace(task.RecurrenceSeriesId)))
+        {
+            var seriesId = task.RecurrenceSeriesId ?? task.Id;
+            var ids = _tasks.GetAll().Where(candidate => candidate.Id == task.Id ||
+                string.Equals(candidate.RecurrenceSeriesId, seriesId, StringComparison.Ordinal)).Select(candidate => candidate.Id);
+            var seriesEntries = _history.GetTaskHistoryForTasks(ids);
+            return new TodoTaskApiPage<ConversionHistoryEntry>(seriesEntries.Skip(checked(page * pageSize)).Take(pageSize).ToArray(), seriesEntries.Count, page, pageSize);
+        }
         var total = _history.CountTaskHistory(task.Id, task.Title, null);
         return new TodoTaskApiPage<ConversionHistoryEntry>(_history.GetTaskHistory(task.Id, task.Title, null, pageSize, page), total, page, pageSize);
     }

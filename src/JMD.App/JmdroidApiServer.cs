@@ -1287,7 +1287,8 @@ internal sealed class JmdroidApiServer : IAsyncDisposable
                 await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "invalid_input", "Use page >= 0 e pageSize entre 1 e 100.");
                 return;
             }
-            var result = taskId is null ? null : _todoTaskApi.GetTaskHistoryForTask(taskId, page, pageSize);
+            var includeRecurrence = string.Equals(context.Request.Query["series"], "true", StringComparison.OrdinalIgnoreCase);
+            var result = taskId is null ? null : _todoTaskApi.GetTaskHistoryForTask(taskId, page, pageSize, includeRecurrence);
             if (result is null)
             {
                 await WriteErrorAsync(context, StatusCodes.Status404NotFound, "task_not_found", "Tarefa inexistente.");
@@ -1496,6 +1497,22 @@ internal sealed class JmdroidApiServer : IAsyncDisposable
         }
         app.MapPost("/api/v1/tasks/{taskId}/complete", context => SetTaskCompletionAsync(context, true));
         app.MapPost("/api/v1/tasks/{taskId}/reopen", context => SetTaskCompletionAsync(context, false));
+        app.MapPost("/api/v1/tasks/{taskId}/skip", async context =>
+        {
+            var device = await AuthorizeTaskApiAsync(context);
+            if (device is null) return;
+            var taskId = Convert.ToString(context.Request.RouteValues["taskId"]);
+            try
+            {
+                var task = taskId is null ? null : _todoTaskApi.SetSkipped(taskId, "JMDroid", device.Name);
+                if (task is null) await WriteErrorAsync(context, StatusCodes.Status404NotFound, "task_not_found", "Tarefa inexistente.");
+                else await context.Response.WriteAsJsonAsync(task, JsonOptions, context.RequestAborted);
+            }
+            catch (InvalidOperationException exception)
+            {
+                await WriteErrorAsync(context, StatusCodes.Status400BadRequest, "invalid_input", exception.Message);
+            }
+        });
 
         app.MapPost("/api/v1/tasks/{taskId}/pause", async context =>
         {

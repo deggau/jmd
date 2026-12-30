@@ -338,6 +338,33 @@ public sealed class ConversionHistoryStore
     public IReadOnlyList<ConversionHistoryEntry> GetTaskHistory(string taskId, string taskTitle, string? taskReference = null)
         => GetTaskHistory(taskId, taskTitle, taskReference, Math.Max(1, CountTaskHistory(taskId, taskTitle, taskReference)), 0);
 
+    public IReadOnlyList<ConversionHistoryEntry> GetTaskHistoryForTasks(IEnumerable<string> taskIds)
+    {
+        var ids = taskIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToArray();
+        if (ids.Length == 0) return [];
+        using var connection = OpenConnection();
+        var entries = new List<ConversionHistoryEntry>();
+        foreach (var chunk in ids.Chunk(900))
+        {
+            using var command = connection.CreateCommand();
+            var parameters = chunk.Select((id, index) =>
+            {
+                var name = $"$task{index}";
+                command.Parameters.AddWithValue(name, id);
+                return name;
+            }).ToArray();
+            command.CommandText = $"""
+                SELECT Id, OccurredAtUtc, CommandName, BeforeValue, AfterValue, ApplicationName, WindowTitle, IsVoiceTriggered, VoiceTranscript, VoiceAudioWav IS NOT NULL, VoiceDurationMilliseconds, VoiceCutMilliseconds, VoiceTranscriptionAudioWav IS NOT NULL, PortugueseTranscriptionTimeMilliseconds, EnglishTranscriptionTimeMilliseconds, IsFailure, FailureDetails, Source, SourceDeviceName, TaskId, Details
+                FROM ConversionHistory
+                WHERE CommandName LIKE 'Tarefa %' AND TaskId IN ({string.Join(",", parameters)})
+                ORDER BY OccurredAtUtc, Id;
+                """;
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) entries.Add(ReadEntry(reader));
+        }
+        return entries.OrderBy(entry => entry.OccurredAt).ThenBy(entry => entry.Id).ToArray();
+    }
+
     public int GetPageIndexContaining(long historyId, string query, int pageSize)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageSize);

@@ -331,7 +331,19 @@ public partial class App : System.Windows.Application
                 if (!await ReadExactlyAsync(input, payload)) return;
                 using var document = JsonDocument.Parse(payload);
                 var root = document.RootElement;
-                if (!root.TryGetProperty("operation", out var operation) || operation.GetString() != "audioSegment") continue;
+                if (!root.TryGetProperty("operation", out var operation)) continue;
+                var operationName = operation.GetString();
+                if (operationName is "hello" or "heartbeat")
+                {
+                    var browserName = root.TryGetProperty("browser", out var browser) ? browser.GetString() : null;
+                    BrowserPluginSetup.RecordConnection(browserName ?? "Chrome");
+                    var acknowledgement = JsonSerializer.SerializeToUtf8Bytes(new { ok = true });
+                    await output.WriteAsync(BitConverter.GetBytes(acknowledgement.Length));
+                    await output.WriteAsync(acknowledgement);
+                    await output.FlushAsync();
+                    continue;
+                }
+                if (operationName != "audioSegment") continue;
                 var browserAudioJson = root.GetRawText();
                 var request = new JmdCliRequest("browserAudio", browserAudioJson);
                 var response = await SendNativeAudioToJmdAsync(request);
@@ -341,7 +353,7 @@ public partial class App : System.Windows.Application
                 await output.FlushAsync();
             }
         }
-        catch (Exception exception) when (exception is IOException or JsonException or InvalidOperationException or TimeoutException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or TimeoutException)
         {
             CriticalErrorLog.Write("Plugin do navegador", exception);
         }

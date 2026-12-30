@@ -26,6 +26,7 @@ internal sealed class SnippetEditorWindow : Window
     private bool _contentChanged;
 
     public SnippetEntry? Result { get; private set; }
+    public bool WasDeleted { get; private set; }
 
     public SnippetEditorWindow(SnippetEntry? existing = null, RichClipboardContent? captured = null)
     {
@@ -58,6 +59,20 @@ internal sealed class SnippetEditorWindow : Window
         panel.Children.Add(footer);
         var cancel = MakeButton("Cancelar", false);
         cancel.Click += (_, _) => { DialogResult = false; Close(); };
+        if (existing is not null)
+        {
+            var delete = MakeButton("Excluir", false);
+            delete.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
+            delete.Click += (_, _) =>
+            {
+                if (MessageBox.Show(this, $"Excluir o texto ‘{existing.Title}’?", "Excluir texto salvo", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+                WasDeleted = true;
+                DialogResult = true;
+                Close();
+            };
+            footer.HorizontalAlignment = System.Windows.HorizontalAlignment.Stretch;
+            footer.Children.Add(delete);
+        }
         var save = MakeButton("Salvar", true);
         save.Margin = new Thickness(8, 0, 0, 0);
         save.Click += Save_Click;
@@ -306,7 +321,11 @@ internal sealed class SnippetEditorWindow : Window
             return;
         }
         var range = new System.Windows.Documents.TextRange(_editor.Document.ContentStart, _editor.Document.ContentEnd);
-        var text = range.Text.TrimEnd('\r', '\n');
+        // WPF's RichTextBox can normalize or omit portions when loading large RTF/HTML.
+        // Keep the stored plain text unless the user actually edited the body.
+        var text = !_contentChanged && _original is not null
+            ? _original.Text
+            : range.Text.TrimEnd('\r', '\n');
         if (string.IsNullOrWhiteSpace(text))
         {
             MessageBox.Show(this, "Digite o texto que será inserido.", "Texto obrigatório", MessageBoxButton.OK, MessageBoxImage.Information);

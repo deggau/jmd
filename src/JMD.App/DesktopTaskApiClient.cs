@@ -59,12 +59,16 @@ internal sealed class DesktopTaskApiClient
         return result;
     }
 
-    public async Task<IReadOnlyList<ConversionHistoryEntry>> GetTaskHistoryForTaskAsync(DesktopPairedPeer peer, string taskId, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<ConversionHistoryEntry>> GetTaskHistoryForTaskAsync(DesktopPairedPeer peer, string taskId, CancellationToken cancellationToken = default)
+        => GetTaskHistoryForTaskAsync(peer, taskId, false, cancellationToken);
+
+    public async Task<IReadOnlyList<ConversionHistoryEntry>> GetTaskHistoryForTaskAsync(DesktopPairedPeer peer, string taskId, bool includeRecurrence, CancellationToken cancellationToken = default)
     {
         var result = new List<ConversionHistoryEntry>();
         for (var pageNumber = 0; ; pageNumber++)
         {
-            var path = $"/api/v1/tasks/{Uri.EscapeDataString(taskId)}/history?page={pageNumber}&pageSize=100";
+            var seriesQuery = includeRecurrence ? "&series=true" : string.Empty;
+            var path = $"/api/v1/tasks/{Uri.EscapeDataString(taskId)}/history?page={pageNumber}&pageSize=100{seriesQuery}";
             using var response = await SendAsync(peer, HttpMethod.Get, path, null, cancellationToken);
             var page = await EnsureSuccessfulAsync<TodoTaskApiPage<ConversionHistoryEntry>>(response, cancellationToken)
                 ?? throw new InvalidDataException($"{peer.Name} não retornou o histórico da tarefa.");
