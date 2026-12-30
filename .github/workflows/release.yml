@@ -28,6 +28,20 @@ jobs:
       - name: Run unit tests
         run: dotnet test JMD.sln -m:1
 
+      - name: Build solution
+        run: dotnet build JMD.sln --no-restore -m:1
+
+      - name: Test native browser host on Windows
+        shell: pwsh
+        run: ./tests/BrowserPlugin/Test-NativeHost.ps1 -Executable ./src/JMD.App/bin/Debug/net10.0-windows/JMD.App.exe
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Run browser extension tests
+        run: node tests/BrowserPlugin/service-worker.test.cjs
+
       - name: Install NSIS
         shell: pwsh
         run: |

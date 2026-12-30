@@ -24,7 +24,6 @@ public partial class App : System.Windows.Application
     private const string CliPipeName = "JMD.CLI.v1";
     private const string CliFlag = "--cli";
     private const string BackgroundFlag = "--background";
-    private const string NativeMessagingFlag = "--native-messaging";
 
     protected override async void OnStartup(StartupEventArgs e)
     {
@@ -34,9 +33,9 @@ public partial class App : System.Windows.Application
             args.ExceptionObject as Exception ?? new Exception(Convert.ToString(args.ExceptionObject) ?? "Exceção desconhecida."));
         TaskScheduler.UnobservedTaskException += (_, args) => CriticalErrorLog.Write("Task sem exceção observada", args.Exception);
         base.OnStartup(e);
-        if (e.Args.FirstOrDefault() == NativeMessagingFlag)
+        if (AppStartupOptions.StartsNativeMessaging(e.Args))
         {
-            await RunNativeMessagingHostAsync();
+            await Task.Run(RunNativeMessagingHostAsync);
             Shutdown();
             return;
         }
@@ -69,8 +68,9 @@ public partial class App : System.Windows.Application
         var openSettingsOnStartup = AppStartupOptions.StartsInShortcutSettings(e.Args);
         _mainWindow = new MainWindow();
         MainWindow = _mainWindow;
-        _mainWindow.Show();
-        _mainWindow.Hide();
+        // Initialize the native handle and global shortcuts without showing or
+        // activating a window during background service launches.
+        new System.Windows.Interop.WindowInteropHelper(_mainWindow).EnsureHandle();
 
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Abrir JMD", null, (_, _) => _mainWindow.ShowPalette());
@@ -361,7 +361,7 @@ public partial class App : System.Windows.Application
                 await output.FlushAsync();
             }
         }
-        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or TimeoutException)
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException or TimeoutException or ArgumentException)
         {
             CriticalErrorLog.Write("Plugin do navegador", exception);
         }
@@ -372,7 +372,8 @@ public partial class App : System.Windows.Application
         var handle = GetStdHandle(standardHandle);
         if (handle == IntPtr.Zero || handle == new IntPtr(-1))
             throw new IOException($"O navegador não forneceu o handle {(access == FileAccess.Read ? "stdin" : "stdout")} ao host nativo.");
-        return new FileStream(new SafeFileHandle(handle, ownsHandle: false), access, 4096, isAsync: true);
+        // Chromium supplies synchronous anonymous pipes, without FILE_FLAG_OVERLAPPED.
+        return new FileStream(new SafeFileHandle(handle, ownsHandle: false), access, 4096, isAsync: false);
     }
 
     private static async Task<JmdCliResponse> SendNativeAudioToJmdAsync(JmdCliRequest request)

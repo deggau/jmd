@@ -50,7 +50,6 @@ internal static class BrowserPluginSetup
             name = HostName,
             description = "Integração local do JMD com áudio das abas do navegador",
             path = Path.Combine(AppContext.BaseDirectory, "JMD.App.exe"),
-            args = new[] { "--native-messaging" },
             type = "stdio",
             allowed_origins = new[] { $"chrome-extension://{ExtensionId}/" }
         };

@@ -1,38 +1,19 @@
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using System.Windows.Media;
 using JMD.Core;
-using Brushes = System.Windows.Media.Brushes;
-using Button = System.Windows.Controls.Button;
-using CheckBox = System.Windows.Controls.CheckBox;
-using Application = System.Windows.Application;
-using Color = System.Windows.Media.Color;
-using TreeView = System.Windows.Controls.TreeView;
-using TreeViewItem = System.Windows.Controls.TreeViewItem;
-using Orientation = System.Windows.Controls.Orientation;
-using Panel = System.Windows.Controls.Panel;
-using TextBox = System.Windows.Controls.TextBox;
 
 namespace JMD.App;
 
-internal sealed class FileTextSearchWindow : Window
+internal sealed partial class FileTextSearchWindow : Window
 {
-    private readonly TextBox _paths = new();
-    private readonly TextBox _pattern = new();
-    private readonly TextBox _query = new();
-    private readonly CheckBox _ignoreCase = new();
-    private readonly CheckBox _showLine = new();
-    private readonly CheckBox _includeSubdirectories = new();
-    private readonly TreeView _results = new();
-    private readonly TextBlock _status = new();
-    private readonly System.Windows.Controls.ProgressBar _progress = new() { Minimum = 0, Maximum = 100, Height = 5, Visibility = Visibility.Collapsed };
-    private Button _searchButton = null!;
-    private Button _cancelButton = null!;
     private CancellationTokenSource? _searchCancellation;
+    private IReadOnlyList<SearchFileGroup> _fileGroups = [];
     private bool _expanded;
-    private double _normalWidth = 820;
-    private double _normalHeight = 620;
+    private double _normalWidth;
+    private double _normalHeight;
     private double _normalLeft;
     private double _normalTop;
 
@@ -42,24 +23,8 @@ internal sealed class FileTextSearchWindow : Window
 
     public FileTextSearchWindow(IEnumerable<string> initialPaths, string? initialQuery, bool ignoreCase, bool showLine, bool includeSubdirectories)
     {
-        Title = "Buscar texto em arquivos";
-        Width = 820;
-        Height = 620;
-        MinWidth = 600;
-        MinHeight = 460;
-        WindowStartupLocation = WindowStartupLocation.CenterScreen;
-        WindowStyle = WindowStyle.None;
-        Background = new SolidColorBrush(Color.FromRgb(23, 25, 31));
-        Topmost = true;
-        Content = new Border
-        {
-            Background = new SolidColorBrush(Color.FromRgb(23, 25, 31)),
-            BorderBrush = new SolidColorBrush(Color.FromRgb(58, 62, 72)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(16),
-            Padding = new Thickness(20),
-            Child = BuildContent()
-        };
+        InitializeComponent();
+        WindowDragBehavior.Attach(this, _heading);
         _paths.Text = string.Join(Environment.NewLine, initialPaths);
         _query.Text = initialQuery ?? string.Empty;
         _pattern.Text = "*.*";
@@ -75,109 +40,28 @@ internal sealed class FileTextSearchWindow : Window
         Closing += (_, _) => _searchCancellation?.Cancel();
     }
 
-    private UIElement BuildContent()
+    private void ToggleExpanded_Click(object sender, RoutedEventArgs e)
     {
-        var panel = new DockPanel();
-        var footer = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right, Margin = new Thickness(0, 14, 0, 0) };
-        DockPanel.SetDock(footer, Dock.Bottom);
-        panel.Children.Add(footer);
-        var close = MakeButton("Fechar", false);
-        close.Click += (_, _) => DialogResult = false;
-        _searchButton = MakeButton("Buscar", true);
-        _searchButton.Margin = new Thickness(8, 0, 0, 0);
-        _searchButton.Click += async (_, _) => await RunSearchAsync();
-        _cancelButton = MakeButton("Cancelar busca", false);
-        _cancelButton.Margin = new Thickness(8, 0, 0, 0);
-        _cancelButton.Visibility = Visibility.Collapsed;
-        _cancelButton.Click += (_, _) => _searchCancellation?.Cancel();
-        footer.Children.Add(close);
-        footer.Children.Add(_cancelButton);
-        footer.Children.Add(_searchButton);
-
-        _status.Text = "Informe um caminho, o texto e o filtro de arquivos.";
-        _status.Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167));
-        _status.Margin = new Thickness(0, 9, 0, 0);
-        DockPanel.SetDock(_status, Dock.Bottom);
-        panel.Children.Add(_status);
-        _progress.Margin = new Thickness(0, 8, 0, 0);
-        _progress.Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106));
-        _progress.Background = new SolidColorBrush(Color.FromRgb(58, 62, 72));
-        DockPanel.SetDock(_progress, Dock.Bottom);
-        panel.Children.Add(_progress);
-
-        var heading = new TextBlock { Text = "Buscar Textos em arquivos", Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 12), Cursor = System.Windows.Input.Cursors.SizeAll };
-        WindowDragBehavior.Attach(this, heading);
-        var expand = MakeButton("Expandir resultados", false);
-        expand.Margin = new Thickness(0, 0, 0, 12);
-        expand.Click += (_, _) =>
-        {
-            if (!_expanded) { _normalWidth = Width; _normalHeight = Height; _normalLeft = Left; _normalTop = Top; }
-            _expanded = !_expanded;
-            Width = _expanded ? SystemParameters.WorkArea.Width : _normalWidth;
-            Height = _expanded ? SystemParameters.WorkArea.Height : _normalHeight;
-            Left = _expanded ? SystemParameters.WorkArea.Left : _normalLeft;
-            Top = _expanded ? SystemParameters.WorkArea.Top : _normalTop;
-            expand.Content = _expanded ? "Restaurar tamanho" : "Expandir resultados";
-        };
-        var headingRow = new DockPanel();
-        DockPanel.SetDock(expand, Dock.Right);
-        headingRow.Children.Add(expand);
-        headingRow.Children.Add(heading);
-        DockPanel.SetDock(headingRow, Dock.Top);
-        panel.Children.Add(headingRow);
-
-        var form = new StackPanel();
-        DockPanel.SetDock(form, Dock.Top);
-        panel.Children.Add(form);
-        AddLabel(form, "Texto a pesquisar");
-        _query.Height = 38;
-        _query.Margin = new Thickness(0, 0, 0, 0);
-        _query.Padding = new Thickness(10, 7, 10, 7);
-        _query.FontSize = 14;
-        StyleInput(_query);
-        form.Children.Add(_query);
-
-        AddLabel(form, "Arquivos ou pastas (um caminho por linha)");
-        _paths.Height = 56;
-        _paths.Margin = new Thickness(0, 0, 0, 0);
-        _paths.AcceptsReturn = true;
-        _paths.TextWrapping = TextWrapping.Wrap;
-        _paths.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
-        StyleInput(_paths);
-        form.Children.Add(_paths);
-
-        AddLabel(form, "Padrão de arquivos");
-        _pattern.Height = 38;
-        _pattern.Margin = new Thickness(0, 0, 0, 0);
-        _pattern.Padding = new Thickness(10, 7, 10, 7);
-        _pattern.FontSize = 14;
-        _pattern.ToolTip = "Exemplos: *.cs ou *.txt;*.md";
-        StyleInput(_pattern);
-        form.Children.Add(_pattern);
-
-        var options = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 8, 0, 0) };
-        _ignoreCase.Content = "Ignorar maiúsculas/minúsculas";
-        _ignoreCase.Foreground = Brushes.White;
-        _ignoreCase.Margin = new Thickness(0, 0, 22, 0);
-        _showLine.Content = "Mostrar linha encontrada";
-        _showLine.Foreground = Brushes.White;
-        options.Children.Add(_ignoreCase);
-        options.Children.Add(_showLine);
-        _includeSubdirectories.Content = "Incluir subpastas";
-        _includeSubdirectories.Foreground = Brushes.White;
-        _includeSubdirectories.Margin = new Thickness(22, 0, 22, 0);
-        _includeSubdirectories.IsChecked = true;
-        options.Children.Add(_includeSubdirectories);
-        form.Children.Add(options);
-
-        _results.Background = Brushes.Transparent;
-        _results.BorderThickness = new Thickness(0);
-        _results.Margin = new Thickness(0, 10, 0, 0);
-        _results.Foreground = Brushes.White;
-        _results.FocusVisualStyle = (Style)Application.Current.FindResource("AccentFocusCue");
-        panel.Children.Add(_results);
-        return panel;
+        if (!_expanded) { _normalWidth = Width; _normalHeight = Height; _normalLeft = Left; _normalTop = Top; }
+        _expanded = !_expanded;
+        Width = _expanded ? SystemParameters.WorkArea.Width : _normalWidth;
+        Height = _expanded ? SystemParameters.WorkArea.Height : _normalHeight;
+        Left = _expanded ? SystemParameters.WorkArea.Left : _normalLeft;
+        Top = _expanded ? SystemParameters.WorkArea.Top : _normalTop;
+        _expandButton.Content = _expanded ? "Restaurar tamanho" : "Expandir resultados";
     }
+
+    private void ChooseFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new Microsoft.Win32.OpenFolderDialog { Title = "Adicionar pasta à busca", Multiselect = true };
+        if (picker.ShowDialog(this) != true) return;
+        var paths = _paths.Text.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        _paths.Text = string.Join(Environment.NewLine, paths.Concat(picker.FolderNames).Distinct(StringComparer.OrdinalIgnoreCase));
+    }
+
+    private async void Search_Click(object sender, RoutedEventArgs e) => await RunSearchAsync();
+    private void Close_Click(object sender, RoutedEventArgs e) => DialogResult = false;
+    private void CancelSearch_Click(object sender, RoutedEventArgs e) => _searchCancellation?.Cancel();
 
     private async Task RunSearchAsync()
     {
@@ -202,15 +86,23 @@ internal sealed class FileTextSearchWindow : Window
         }
 
         _status.Text = "Preparando busca…";
-        _results.ItemsSource = null;
+        _fileGroups = [];
+        _resultFilter.Clear();
+        ApplyResultFilter();
+        _emptyState.Text = "Buscando arquivos…";
+        _errorsPanel.Visibility = Visibility.Collapsed;
+        _errorsPanel.IsExpanded = false;
+        _errors.Clear();
         _searchButton.IsEnabled = false;
         _cancelButton.Visibility = Visibility.Visible;
         _progress.Visibility = Visibility.Visible;
         _progress.IsIndeterminate = true;
         _searchCancellation = new CancellationTokenSource();
         var cancellationToken = _searchCancellation.Token;
+        var acceptingProgress = true;
         var progress = new Progress<FileTextSearchProgress>(state =>
         {
+            if (!acceptingProgress) return;
             if (state.FilesDiscovered > 0)
             {
                 _progress.IsIndeterminate = false;
@@ -219,40 +111,43 @@ internal sealed class FileTextSearchWindow : Window
             }
             _status.Text = state.CurrentFile is null
                 ? $"Localizando arquivos… {state.FilesDiscovered} encontrado(s)."
-                : $"Pesquisando {state.FilesScanned}/{state.FilesDiscovered}: {System.IO.Path.GetFileName(state.CurrentFile)}";
+                : $"Pesquisando {state.FilesScanned}/{state.FilesDiscovered}: {Path.GetFileName(state.CurrentFile)}";
+            _status.ToolTip = state.CurrentFile;
         });
         try
         {
             var result = await Task.Run(() => FileTextSearch.Search(paths, pattern, query, ignoreCase, showLine, includeSubdirectories, cancellationToken, progress), cancellationToken);
-            _results.Items.Clear();
-            foreach (var group in result.Matches.GroupBy(match => match.FilePath, StringComparer.OrdinalIgnoreCase))
-            {
-                var occurrences = group.ToArray();
-                var first = occurrences[0];
-                var label = System.IO.Path.GetFileName(group.Key);
-                var preview = $"  {FormatMatch(first)}";
-                var root = new TreeViewItem { Header = MakeSelectableText($"{label}{preview}", true), IsExpanded = false };
-                root.ToolTip = group.Key;
-                foreach (var match in occurrences.Skip(1))
-                    root.Items.Add(MakeSelectableText(FormatMatch(match), false));
-                _results.Items.Add(root);
-            }
-            var summary = $"{result.Matches.Count} ocorrência(s) em {result.FilesScanned} arquivo(s).";
+            acceptingProgress = false;
+            _fileGroups = result.Matches.GroupBy(match => match.FilePath, StringComparer.OrdinalIgnoreCase)
+                .Select(group => new SearchFileGroup(Path.GetFullPath(group.Key), group.ToArray())).ToArray();
+            ApplyResultFilter();
+            var summary = $"{result.Matches.Count} resultado(s) em {_fileGroups.Count} arquivo(s) · {result.FilesScanned} arquivo(s) processado(s).";
             if (result.Truncated) summary += $" Limite de {FileTextSearch.MaximumMatches} resultados atingido.";
-            if (result.Errors.Count > 0) summary += $" {result.Errors.Count} caminho(s)/arquivo(s) não puderam ser lidos.";
+            if (result.Errors.Count > 0)
+            {
+                summary += $" {result.Errors.Count} erro(s); consulte os detalhes acima.";
+                _errorsPanel.Header = $"Arquivos ou caminhos com erro ({result.Errors.Count}) · a busca continuou nos demais";
+                _errors.Text = string.Join(Environment.NewLine + Environment.NewLine, result.Errors);
+                _errorsPanel.Visibility = Visibility.Visible;
+            }
             _status.Text = summary;
-            if (result.Matches.Count == 0 && result.Errors.Count == 0) _status.Text = $"Nenhum resultado em {result.FilesScanned} arquivo(s).";
+            if (result.Matches.Count == 0)
+                _emptyState.Text = "Nenhum resultado. Confira o texto, os tipos de arquivo e a opção de incluir subpastas.";
         }
         catch (OperationCanceledException)
         {
             _status.Text = "Busca cancelada.";
+            _emptyState.Text = "Busca cancelada. Ajuste os campos e busque novamente.";
         }
         catch (Exception exception)
         {
             _status.Text = $"A pesquisa falhou: {exception.Message}";
+            _emptyState.Text = "Não foi possível concluir a busca.";
         }
         finally
         {
+            acceptingProgress = false;
+            _status.ToolTip = null;
             _searchCancellation?.Dispose();
             _searchCancellation = null;
             _searchButton.IsEnabled = true;
@@ -261,49 +156,88 @@ internal sealed class FileTextSearchWindow : Window
         }
     }
 
-    private static string FormatMatch(FileTextSearchMatch match)
+    private void ResultFilter_TextChanged(object sender, TextChangedEventArgs e)
     {
-        if (match.ColumnName is not null)
-            return $"(registro {match.LineNumber}{(match.IsDeleted ? " · excluído" : string.Empty)}) {match.ColumnName}: {match.LineText}";
-        return match.LineNumber is { } line ? $"({line}) {match.LineText}" : string.Empty;
+        // TextChanged can run while InitializeComponent is still creating the controls.
+        if (_results is not null && _emptyState is not null) ApplyResultFilter();
     }
 
-    private static TextBox MakeSelectableText(string text, bool bold)
+    private void ApplyResultFilter()
     {
-        var box = new TextBox
+        var selectedPath = (_results.SelectedItem as SearchFileGroup)?.Path;
+        var filter = _resultFilter.Text.Trim();
+        var visible = _fileGroups.Where(group => group.Path.Contains(filter, StringComparison.OrdinalIgnoreCase)).ToArray();
+        _results.ItemsSource = visible;
+        _fileCount.Text = filter.Length == 0
+            ? $"Arquivos encontrados ({visible.Length})"
+            : $"Arquivos: {visible.Length} de {_fileGroups.Count}";
+        _emptyState.Visibility = visible.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _emptyState.Text = _fileGroups.Count == 0
+            ? "Os arquivos encontrados aparecerão aqui."
+            : "Nenhum arquivo corresponde ao filtro. Apague ou altere o filtro acima.";
+        _results.SelectedItem = visible.FirstOrDefault(group => group.Path == selectedPath) ?? visible.FirstOrDefault();
+        if (visible.Length == 0) ShowSelectedFile();
+    }
+
+    private void Results_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowSelectedFile();
+
+    private void ShowSelectedFile()
+    {
+        var group = _results.SelectedItem as SearchFileGroup;
+        _fileActions.IsEnabled = group is not null;
+        _selectedName.Text = group?.Name ?? "Selecione um arquivo";
+        _selectedPath.Text = group?.Path ?? string.Empty;
+        _occurrenceCount.Text = group is null
+            ? "Os trechos do arquivo selecionado aparecerão abaixo."
+            : $"{group.Matches.Count} resultado(s) neste arquivo · selecione o texto para copiar.";
+        _occurrences.ItemsSource = group?.Matches.Select(match => new SearchOccurrence(
+            match.ColumnName is not null
+                ? $"Registro {match.LineNumber} · Coluna {match.ColumnName}{(match.IsDeleted ? " · Excluído" : string.Empty)}"
+                : match.LineNumber is { } line ? $"Linha {line}" : "Texto encontrado no arquivo",
+            match.LineText ?? "Ative ‘Mostrar trechos encontrados’ e busque novamente para visualizar as linhas.")).ToArray();
+        if (_occurrences.Items.Count > 0) _occurrences.ScrollIntoView(_occurrences.Items[0]);
+    }
+
+    private void OpenFile_Click(object sender, RoutedEventArgs e) => OpenSelectedFile(showInFolder: false);
+    private void ShowInFolder_Click(object sender, RoutedEventArgs e) => OpenSelectedFile(showInFolder: true);
+
+    private void OpenSelectedFile(bool showInFolder)
+    {
+        if (_results.SelectedItem is not SearchFileGroup group) return;
+        try
         {
-            Text = text,
-            IsReadOnly = true,
-            BorderThickness = new Thickness(0),
-            Background = Brushes.Transparent,
-            Foreground = Brushes.White,
-            Padding = new Thickness(3, 2, 3, 2),
-            IsTabStop = true,
-            FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
-            TextWrapping = TextWrapping.Wrap,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled
-        };
-        return box;
+            if (!File.Exists(group.Path)) throw new FileNotFoundException("O arquivo foi movido, removido ou não está acessível.", group.Path);
+            var startInfo = showInFolder
+                ? new ProcessStartInfo("explorer.exe", $"/select,\"{group.Path}\"") { UseShellExecute = true }
+                : new ProcessStartInfo(group.Path) { UseShellExecute = true };
+            using var process = Process.Start(startInfo);
+        }
+        catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _status.Text = $"Não foi possível {(showInFolder ? "mostrar na pasta" : "abrir")} {group.Name}: {exception.Message}";
+        }
     }
 
-    private static void AddLabel(Panel parent, string text)
-        => parent.Children.Add(new TextBlock { Text = text, Foreground = new SolidColorBrush(Color.FromRgb(180, 185, 196)), FontSize = 12, Margin = new Thickness(0, 0, 0, 5) });
-
-    private static void StyleInput(TextBox input)
+    private void CopyPath_Click(object sender, RoutedEventArgs e)
     {
-        input.Background = new SolidColorBrush(Color.FromRgb(36, 39, 48));
-        input.Foreground = Brushes.White;
-        input.BorderBrush = new SolidColorBrush(Color.FromRgb(58, 62, 72));
-        input.CaretBrush = new SolidColorBrush(Color.FromRgb(180, 243, 106));
+        if (_results.SelectedItem is not SearchFileGroup group) return;
+        try
+        {
+            System.Windows.Clipboard.SetText(group.Path);
+            _status.Text = $"Caminho copiado: {group.Path}";
+        }
+        catch (Exception exception) when (exception is System.Runtime.InteropServices.ExternalException or InvalidOperationException)
+        {
+            _status.Text = "Não foi possível copiar agora. Selecione o caminho acima e use Ctrl+C.";
+        }
     }
 
-    private static Button MakeButton(string text, bool primary) => new()
+    private sealed record SearchFileGroup(string Path, IReadOnlyList<FileTextSearchMatch> Matches)
     {
-        Content = text,
-        Padding = new Thickness(14, 7, 14, 7),
-        Background = primary ? new SolidColorBrush(Color.FromRgb(180, 243, 106)) : new SolidColorBrush(Color.FromRgb(42, 45, 53)),
-        Foreground = primary ? new SolidColorBrush(Color.FromRgb(23, 25, 31)) : Brushes.White,
-        BorderThickness = new Thickness(0),
-        FocusVisualStyle = (Style)Application.Current.FindResource(primary ? "DarkFocusCue" : "AccentFocusCue")
-    };
+        public string Name => System.IO.Path.GetFileName(Path);
+        public string Directory => System.IO.Path.GetDirectoryName(Path) ?? Path;
+        public string CountLabel => $"{Matches.Count} resultado(s)";
+    }
+
+    private sealed record SearchOccurrence(string Location, string Preview);
 }

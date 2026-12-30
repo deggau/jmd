@@ -86,6 +86,13 @@ public static class AppStartupOptions
     public const string OpenSettingsArgument = "--settings";
     public const string UpdateArgument = "--update";
 
+    // Chromium passes the calling extension origin, not custom manifest arguments.
+    // Route these launches before the single-instance logic can activate the UI.
+    public static bool StartsNativeMessaging(IEnumerable<string> arguments)
+        => arguments.FirstOrDefault() is { } argument && (
+            string.Equals(argument, "--native-messaging", StringComparison.OrdinalIgnoreCase) ||
+            argument.StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase));
+
     public static bool StartsInShortcutSettings(IEnumerable<string> arguments)
         => arguments.Any(argument => string.Equals(argument, OpenSettingsArgument, StringComparison.OrdinalIgnoreCase));
 

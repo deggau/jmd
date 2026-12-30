@@ -105,6 +105,31 @@ public sealed class FileTextSearchTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Fact]
+    public void Search_ContinuesAfterMalformedDbfAndDoesNotMisclassifyOrdinaryFiles()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var falseDbf = new byte[64];
+            falseDbf[0] = 0x03;
+            File.WriteAllBytes(Path.Combine(directory, "ordinary.bin"), falseDbf);
+            var malformedDbf = new byte[64];
+            malformedDbf[0] = 0x03;
+            File.WriteAllBytes(Path.Combine(directory, "broken.dbf"), malformedDbf);
+            File.WriteAllText(Path.Combine(directory, "good.txt"), "needle in a readable file");
+
+            var result = FileTextSearch.Search([directory], "*.*", "needle", ignoreCase: true, showLine: true);
+
+            Assert.Equal(3, result.FilesScanned);
+            Assert.Single(result.Matches);
+            Assert.EndsWith("good.txt", result.Matches[0].FilePath, StringComparison.OrdinalIgnoreCase);
+            Assert.Single(result.Errors);
+            Assert.Contains("broken.dbf", result.Errors[0], StringComparison.OrdinalIgnoreCase);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     private static void WriteFoxProFormTable(string tablePath)
     {
         const ushort headerLength = 97;

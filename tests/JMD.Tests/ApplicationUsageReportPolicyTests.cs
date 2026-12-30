@@ -145,5 +145,32 @@ public sealed class ApplicationUsageReportPolicyTests
 
         Assert.Equal(["Google Chrome · music.youtube.com", "Google Chrome · chat.google.com"], groups.Select(group => group.Name));
         Assert.Equal([180L, 60L], groups.Select(group => group.ActiveSeconds));
+        Assert.Equal("Site: music.youtube.com · Navegador: Google Chrome", Assert.Single(groups[0].Contexts));
+        Assert.Equal("Site: chat.google.com · Navegador: Google Chrome", Assert.Single(groups[1].Contexts));
+    }
+
+    [Theory]
+    [InlineData("chrome")]
+    [InlineData("Google Chrome")]
+    [InlineData("msedge")]
+    [InlineData("Microsoft Edge")]
+    public void GroupAudioDetails_ExplainsMissingSitesWithoutInventingHistoricalDomains(string browser)
+    {
+        var start = new DateTime(2026, 12, 30, 10, 0, 0);
+        var group = Assert.Single(ApplicationUsageReportPolicy.GroupAudioDetails(
+            [new(browser, "Saída", start, start.AddMinutes(1), 60)]));
+
+        Assert.Equal(browser, group.Name);
+        Assert.Contains("registros antigos", Assert.Single(group.Contexts));
+    }
+
+    [Fact]
+    public void GroupAudioDetails_ExplainsThatBrowserInputCannotBeAttributedToAnAudibleTab()
+    {
+        var start = new DateTime(2026, 12, 30, 10, 0, 0);
+        var group = Assert.Single(ApplicationUsageReportPolicy.GroupAudioDetails(
+            [new("chrome", "Entrada", start, start.AddMinutes(1), 60)]));
+
+        Assert.Contains("microfone", Assert.Single(group.Contexts));
     }
 }

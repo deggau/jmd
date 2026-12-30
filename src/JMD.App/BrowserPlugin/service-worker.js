@@ -2,15 +2,21 @@ const HOST = "com.jmd.browser_audio";
 const BROWSER = navigator.userAgent.includes("Edg/") ? "Edge" : "Chrome";
 let nativePort;
 let flushingQueue = false;
-let pendingQueueWrite = Promise.resolve();
+let pendingStateWrite = Promise.resolve();
 const pendingAcks = new Map();
 
-function updatePendingQueue(transform) {
-  pendingQueueWrite = pendingQueueWrite.catch(() => {}).then(async () => {
-    const stored = await chrome.storage.local.get("pendingAudioSegments");
-    await chrome.storage.local.set({ pendingAudioSegments: transform(stored.pendingAudioSegments || []) });
+// Tab events, checkpoints and acknowledgements share one read/modify/write queue.
+// Persist each segment together with its tab's checkpoint so a retry cannot
+// create another segment for the same interval with a different requestId.
+function updateState(transform) {
+  const operation = pendingStateWrite.catch(() => {}).then(async () => {
+    const stored = await chrome.storage.local.get(["activeTabs", "pendingAudioSegments"]);
+    const state = { activeTabs: stored.activeTabs || {}, pendingAudioSegments: stored.pendingAudioSegments || [] };
+    transform(state);
+    await chrome.storage.local.set(state);
   });
-  return pendingQueueWrite;
+  pendingStateWrite = operation;
+  return operation;
 }
 
 function rejectPendingAcks() {
@@ -24,12 +30,14 @@ function rejectPendingAcks() {
 function connect() {
   try {
     if (nativePort) return nativePort;
-    nativePort = chrome.runtime.connectNative(HOST);
-    const port = nativePort;
+    const port = chrome.runtime.connectNative(HOST);
+    nativePort = port;
     port.onDisconnect.addListener(() => {
       const error = chrome.runtime.lastError;
-      if (nativePort === port) nativePort = undefined;
-      rejectPendingAcks();
+      if (nativePort === port) {
+        nativePort = undefined;
+        rejectPendingAcks();
+      }
       void error;
     });
     port.onMessage.addListener(message => {
@@ -41,34 +49,17 @@ function connect() {
       pending.resolve(message);
     });
     port.postMessage({ operation: "hello", browser: BROWSER });
-    return nativePort;
+    return port;
   } catch { nativePort = undefined; return undefined; }
 }
 
 function domainFromUrl(url) {
   try {
-    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-    const labels = host.split(".").filter(Boolean);
-    if (labels.length < 3) return host;
-    const twoLabelSuffixes = new Set(["co.uk", "org.uk", "com.br", "net.br", "com.au", "co.jp", "co.nz", "com.mx"]);
-    const suffix = labels.slice(-2).join(".");
-    return twoLabelSuffixes.has(suffix) ? labels.slice(-3).join(".") : suffix;
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+    // Keep meaningful subdomains (music.youtube.com, meet.google.com, etc.).
+    return parsed.hostname.toLowerCase().replace(/^www\./, "");
   } catch { return ""; }
-}
-
-async function readActive() {
-  return (await chrome.storage.local.get("activeTabs")).activeTabs || {};
-}
-
-async function writeActive(active) {
-  await chrome.storage.local.set({ activeTabs: active });
-}
-
-async function appendPendingSegment(segment) {
-  await updatePendingQueue(pending => pending.some(item => item.requestId === segment.requestId)
-    ? pending
-    : [...pending, segment]);
-  void flushPendingSegments();
 }
 
 function sendSegmentAndWait(port, segment) {
@@ -92,6 +83,7 @@ async function flushPendingSegments() {
   flushingQueue = true;
   try {
     while (true) {
+      await pendingStateWrite.catch(() => {});
       const stored = await chrome.storage.local.get("pendingAudioSegments");
       const pending = stored.pendingAudioSegments || [];
       if (pending.length === 0) return;
@@ -101,80 +93,96 @@ async function flushPendingSegments() {
       try { acknowledgement = await sendSegmentAndWait(port, pending[0]); }
       catch { return; }
       if (!acknowledgement.ok) return;
-      await updatePendingQueue(latest => latest.filter(item => item.requestId !== pending[0].requestId));
+      await updateState(state => {
+        state.pendingAudioSegments = state.pendingAudioSegments.filter(item => item.requestId !== pending[0].requestId);
+      });
     }
   } finally {
     flushingQueue = false;
   }
 }
 
-async function begin(tab) {
-  if (!tab || !Number.isInteger(tab.id) || !tab.url) return;
-  const site = domainFromUrl(tab.url);
-  if (!site) return;
-  const active = await readActive();
-  if (!active[tab.id]) {
-    active[tab.id] = { site, startedAt: new Date().toISOString(), lastSentAt: new Date().toISOString() };
-    await writeActive(active);
-  }
-}
-
-async function sendSegment(tabId, endAt, remove) {
-  const active = await readActive();
-  const item = active[tabId];
+function checkpoint(state, tabId, endAt, remove) {
+  const item = state.activeTabs[tabId];
   if (!item) return;
   const started = Date.parse(item.lastSentAt || item.startedAt);
   const ended = Date.parse(endAt);
   if (ended > started) {
-    const requestId = crypto.randomUUID();
-    await appendPendingSegment({ requestId, operation: "audioSegment", browser: BROWSER, site: item.site,
-      startedAt: new Date(started).toISOString(), endedAt: new Date(ended).toISOString() });
+    state.pendingAudioSegments.push({ requestId: crypto.randomUUID(), operation: "audioSegment", browser: BROWSER,
+      site: item.site, startedAt: new Date(started).toISOString(), endedAt: new Date(ended).toISOString() });
+    item.lastSentAt = endAt;
   }
-  if (remove) delete active[tabId]; else item.lastSentAt = endAt;
-  await writeActive(active);
+  if (remove) delete state.activeTabs[tabId];
+}
+
+function updateTab(state, tab, now) {
+  if (!tab || !Number.isInteger(tab.id)) return;
+  const site = domainFromUrl(tab.url);
+  const previous = state.activeTabs[tab.id];
+  if (previous && (!tab.audible || !site || previous.site !== site)) checkpoint(state, tab.id, now, true);
+  if (tab.audible && site && !state.activeTabs[tab.id]) {
+    state.activeTabs[tab.id] = { site, startedAt: now, lastSentAt: now };
+  }
 }
 
 async function syncTab(tab) {
-  if (!tab || !Number.isInteger(tab.id)) return;
-  if (tab.audible) await begin(tab);
-  else await sendSegment(tab.id, new Date().toISOString(), true);
+  const now = new Date().toISOString();
+  await updateState(state => updateTab(state, tab, now));
+  void flushPendingSegments().catch(reportFailure);
+}
+
+async function removeTab(tabId) {
+  const now = new Date().toISOString();
+  await updateState(state => checkpoint(state, tabId, now, true));
+  void flushPendingSegments().catch(reportFailure);
+}
+
+async function reconcile(checkpointActive = false, resetActive = false) {
+  await chrome.alarms.create("jmd-audio-heartbeat", { periodInMinutes: 1 });
+  const tabs = await chrome.tabs.query({});
+  const now = new Date().toISOString();
+  await updateState(state => {
+    if (resetActive) state.activeTabs = {};
+    const tabIds = new Set(tabs.map(tab => String(tab.id)));
+    for (const id of Object.keys(state.activeTabs)) {
+      // A tab can have disappeared while the worker was suspended.
+      if (!tabIds.has(id)) {
+        const item = state.activeTabs[id];
+        checkpoint(state, id, item.lastSentAt || item.startedAt, true);
+      }
+    }
+    for (const tab of tabs) {
+      const previous = state.activeTabs[tab.id];
+      if (previous && (!tab.audible || previous.site !== domainFromUrl(tab.url))) {
+        // A missed event has no reliable stop time. Do not credit the period
+        // while the worker/browser was unavailable to a stale site.
+        checkpoint(state, tab.id, previous.lastSentAt || previous.startedAt, true);
+      }
+      updateTab(state, tab, now);
+      if (checkpointActive && tab.audible) checkpoint(state, tab.id, now, false);
+    }
+  });
+  void flushPendingSegments().catch(reportFailure);
+}
+
+function reportFailure(error) {
+  console.warn("JMD: falha ao atualizar o histórico de áudio", error);
 }
 
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
-  if (Object.hasOwn(changeInfo, "audible")) void syncTab(tab);
-  else if (changeInfo.url) void refreshSite(tabId, changeInfo.url);
+  if (Object.hasOwn(changeInfo, "audible") || changeInfo.url) void syncTab(tab).catch(reportFailure);
 });
-chrome.tabs.onRemoved.addListener(tabId => void sendSegment(tabId, new Date().toISOString(), true));
-chrome.tabs.onCreated.addListener(tab => { if (tab.audible) void begin(tab); });
-chrome.alarms.onAlarm.addListener(async alarm => {
+chrome.tabs.onRemoved.addListener(tabId => void removeTab(tabId).catch(reportFailure));
+chrome.tabs.onCreated.addListener(tab => { if (tab.audible) void syncTab(tab).catch(reportFailure); });
+chrome.alarms.onAlarm.addListener(alarm => {
   if (alarm.name !== "jmd-audio-heartbeat") return;
   const port = connect();
-  if (port) port.postMessage({ operation: "heartbeat", browser: BROWSER });
-  void flushPendingSegments();
-  const active = await readActive();
-  for (const id of Object.keys(active)) await sendSegment(Number(id), new Date().toISOString(), false);
-  const tabs = await chrome.tabs.query({ audible: true });
-  for (const tab of tabs) await begin(tab);
+  try { if (port) port.postMessage({ operation: "heartbeat", browser: BROWSER }); }
+  catch (error) { reportFailure(error); }
+  void reconcile(true).catch(reportFailure);
 });
-chrome.runtime.onStartup.addListener(async () => { await chrome.storage.local.set({ activeTabs: {} }); await reconcile(); });
-chrome.runtime.onInstalled.addListener(() => { chrome.alarms.create("jmd-audio-heartbeat", { periodInMinutes: 1 }); void reconcile(); });
-
-async function refreshSite(tabId, url) {
-  const site = domainFromUrl(url);
-  const active = await readActive();
-  if (active[tabId] && site && active[tabId].site !== site) {
-    await sendSegment(tabId, new Date().toISOString(), false);
-    const refreshed = await readActive();
-    if (refreshed[tabId]) { refreshed[tabId].site = site; await writeActive(refreshed); }
-  }
-}
-
-async function reconcile() {
-  chrome.alarms.create("jmd-audio-heartbeat", { periodInMinutes: 1 });
-  const tabs = await chrome.tabs.query({ audible: true });
-  for (const tab of tabs) await begin(tab);
-}
+chrome.runtime.onStartup.addListener(() => { void reconcile(false, true).catch(reportFailure); });
+chrome.runtime.onInstalled.addListener(() => { void reconcile().catch(reportFailure); });
 
 connect();
-void flushPendingSegments();
-void reconcile();
+void reconcile().catch(reportFailure);

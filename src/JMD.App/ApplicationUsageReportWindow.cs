@@ -388,7 +388,9 @@ internal sealed class ApplicationUsageReportWindow : Window
         var pluginSegments = segments.Where(segment => !string.IsNullOrWhiteSpace(segment.Site)).ToArray();
         if (pluginSegments.Length == 0) return segments;
         return segments.Where(segment => !string.IsNullOrWhiteSpace(segment.Site) || !pluginSegments.Any(plugin =>
-            SameBrowser(segment.ProcessName, plugin.ProcessName) && segment.StartedAt < plugin.EndedAt && segment.EndedAt > plugin.StartedAt)).ToArray();
+            SameBrowser(segment.ProcessName, plugin.ProcessName) &&
+            string.Equals(segment.Direction, plugin.Direction, StringComparison.OrdinalIgnoreCase) &&
+            segment.StartedAt < plugin.EndedAt && segment.EndedAt > plugin.StartedAt)).ToArray();
     }
 
     private static bool SameBrowser(string left, string right)
@@ -402,11 +404,15 @@ internal sealed class ApplicationUsageReportWindow : Window
 
     private static FrameworkElement CreateSoftwareHeading(string name, string? processName = null)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var row = new DockPanel { VerticalAlignment = VerticalAlignment.Center, ToolTip = name };
         var icon = GetSoftwareIcon(processName ?? name);
         if (icon is not null)
-            row.Children.Add(new System.Windows.Controls.Image { Source = icon, Width = 20, Height = 20, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center });
-        row.Children.Add(new TextBlock { Text = name, Foreground = Brushes.White, FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        {
+            var image = new System.Windows.Controls.Image { Source = icon, Width = 20, Height = 20, Stretch = Stretch.Uniform, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(image, Dock.Left);
+            row.Children.Add(image);
+        }
+        row.Children.Add(new TextBlock { Text = name, Foreground = Brushes.White, FontSize = 13, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
         return row;
     }
 

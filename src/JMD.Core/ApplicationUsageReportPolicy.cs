@@ -99,8 +99,18 @@ public static class ApplicationUsageReportPolicy
                 : $"{item.ProcessName.Trim()} · {item.Site.Trim()}", StringComparer.OrdinalIgnoreCase)
             .Select(group => new ApplicationAudioDetailGroup(group.Key, group.Sum(item => Math.Max(0, item.ActiveSeconds)),
                 group.Select(item => item.Direction).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(value => value, StringComparer.OrdinalIgnoreCase).ToArray(),
-                []))
+                group.Select(item => string.IsNullOrWhiteSpace(item.Site)
+                        ? IsSupportedAudioBrowser(item.ProcessName)
+                            ? string.Equals(item.Direction, "Entrada", StringComparison.OrdinalIgnoreCase)
+                                ? "Uso do microfone pelo navegador. A extensão identifica sites apenas nas abas que reproduzem áudio."
+                                : "Site indisponível neste registro. Confira se a extensão está conectada; registros antigos não recebem o domínio retroativamente."
+                            : string.Empty
+                        : $"Site: {item.Site.Trim()} · Navegador: {item.ProcessName.Trim()}")
+                    .Where(context => context.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()))
             .Where(group => group.ActiveSeconds > 0)
             .OrderByDescending(group => group.ActiveSeconds).ThenBy(group => group.Name, StringComparer.OrdinalIgnoreCase).ToArray();
     }
+
+    private static bool IsSupportedAudioBrowser(string processName)
+        => processName.Trim().ToLowerInvariant() is "chrome" or "chrome.exe" or "google chrome" or "msedge" or "msedge.exe" or "microsoft edge";
 }

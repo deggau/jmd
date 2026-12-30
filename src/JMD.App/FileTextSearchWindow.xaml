@@ -1,0 +1,179 @@
+<Window x:Class="JMD.App.FileTextSearchWindow"
+        x:ClassModifier="internal"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Buscar texto em arquivos" Width="1120" Height="780" MinWidth="900" MinHeight="650"
+        WindowStartupLocation="CenterScreen" WindowStyle="None" Background="{StaticResource SurfaceBrush}">
+    <Window.Resources>
+        <Style x:Key="SearchInput" TargetType="TextBox">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="Foreground" Value="#FFE4E7EC" />
+            <Setter Property="BorderBrush" Value="#FF3A3E48" />
+            <Setter Property="Padding" Value="10,8" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="CaretBrush" Value="{StaticResource AccentBrush}" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource AccentFocusCue}" />
+        </Style>
+        <Style x:Key="SelectableText" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="#FFE4E7EC" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Padding" Value="0,3" />
+            <Setter Property="FocusVisualStyle" Value="{StaticResource AccentFocusCue}" />
+        </Style>
+        <Style x:Key="ResultList" TargetType="ListBox">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="VirtualizingPanel.IsVirtualizing" Value="True" />
+            <Setter Property="VirtualizingPanel.VirtualizationMode" Value="Recycling" />
+            <Setter Property="ItemContainerStyle">
+                <Setter.Value>
+                    <Style TargetType="ListBoxItem" BasedOn="{StaticResource KeyboardListItemStyle}">
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Margin" Value="0,0,0,6" />
+                    </Style>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+    <Border BorderBrush="#FF3A3E48" BorderThickness="1" CornerRadius="16" Padding="20">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <DockPanel Margin="0,0,0,16">
+                <Button x:Name="_expandButton" DockPanel.Dock="Right" Content="Expandir resultados"
+                        Style="{StaticResource JeySecondaryButtonStyle}" Click="ToggleExpanded_Click" Margin="12,0,0,0" />
+                <StackPanel x:Name="_heading" Cursor="SizeAll" Background="Transparent">
+                    <TextBlock Text="Buscar texto em arquivos" Foreground="White" FontSize="20" FontWeight="SemiBold" />
+                    <TextBlock Text="Encontre o arquivo, confira os trechos e abra sua localização."
+                               Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0" />
+                </StackPanel>
+            </DockPanel>
+            <Grid Grid.Row="1" Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="240" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock Text="Texto a pesquisar" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,5" />
+                <TextBox x:Name="_query" Grid.Row="1" Style="{StaticResource SearchInput}" Margin="0,0,12,10" AutomationProperties.Name="Texto a pesquisar" />
+                <TextBlock Grid.Column="1" Grid.ColumnSpan="2" Text="Tipos de arquivo" Foreground="{StaticResource MutedBrush}" Margin="0,0,0,5" />
+                <TextBox x:Name="_pattern" Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="2" Style="{StaticResource SearchInput}"
+                         Margin="0,0,0,10" ToolTip="Exemplos: *.* ou *.cs;*.txt;*.dbf" AutomationProperties.Name="Tipos de arquivo" />
+                <TextBlock Grid.Row="2" Grid.ColumnSpan="3" Text="Arquivos ou pastas · um caminho por linha"
+                           Foreground="{StaticResource MutedBrush}" Margin="0,0,0,5" />
+                <TextBox x:Name="_paths" Grid.Row="3" Grid.ColumnSpan="2" Style="{StaticResource SearchInput}"
+                         Height="56" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" TextWrapping="NoWrap"
+                         HorizontalScrollBarVisibility="Auto" Margin="0,0,12,0" AutomationProperties.Name="Arquivos ou pastas, um caminho por linha" />
+                <Button Grid.Row="3" Grid.Column="2" Content="Escolher pasta…" VerticalAlignment="Center"
+                        Style="{StaticResource JeySecondaryButtonStyle}" Click="ChooseFolder_Click"
+                        ToolTip="Adiciona uma pasta aos caminhos da busca" />
+                <WrapPanel Grid.Row="4" Grid.ColumnSpan="3" Margin="0,10,0,0">
+                    <CheckBox x:Name="_ignoreCase" Content="Ignorar maiúsculas/minúsculas" Foreground="White" Margin="0,0,20,4" />
+                    <CheckBox x:Name="_showLine" Content="Mostrar trechos encontrados" Foreground="White" Margin="0,0,20,4" />
+                    <CheckBox x:Name="_includeSubdirectories" Content="Incluir subpastas" Foreground="White" Margin="0,0,0,4" />
+                </WrapPanel>
+            </Grid>
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="340" MinWidth="260" />
+                    <ColumnDefinition Width="10" />
+                    <ColumnDefinition Width="*" MinWidth="340" />
+                </Grid.ColumnDefinitions>
+                <Border Background="{StaticResource CardBrush}" BorderBrush="#FF3A3E48" BorderThickness="1" CornerRadius="8" Padding="10">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                            <TextBlock x:Name="_fileCount" Text="Arquivos encontrados" Foreground="White" FontWeight="SemiBold" FontSize="14" />
+                            <TextBlock Text="Filtrar por nome ou pasta" Foreground="{StaticResource MutedBrush}" Margin="0,10,0,5" />
+                            <TextBox x:Name="_resultFilter" Style="{StaticResource SearchInput}" TextChanged="ResultFilter_TextChanged"
+                                     ToolTip="Filtra os arquivos já encontrados, incluindo seus caminhos" AutomationProperties.Name="Filtrar resultados por nome ou pasta" />
+                        </StackPanel>
+                        <Grid>
+                            <ListBox x:Name="_results" Style="{StaticResource ResultList}" SelectionChanged="Results_SelectionChanged" AutomationProperties.Name="Arquivos encontrados" TextSearch.TextPath="Name">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="10,8">
+                                            <TextBlock Text="{Binding Name}" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="White" />
+                                            <TextBlock Text="{Binding Directory}" TextWrapping="Wrap" Foreground="#FFBCC2CC" Margin="0,5,0,0" />
+                                            <TextBlock Text="{Binding CountLabel}" Foreground="{StaticResource AccentBrush}" Margin="0,6,0,0" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock x:Name="_emptyState" Text="Os arquivos encontrados aparecerão aqui."
+                                       Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="12"
+                                       VerticalAlignment="Center" HorizontalAlignment="Center" IsHitTestVisible="False" />
+                        </Grid>
+                    </DockPanel>
+                </Border>
+                <GridSplitter Grid.Column="1" Width="6" HorizontalAlignment="Center" Background="#FF3A3E48" ResizeBehavior="PreviousAndNext" />
+                <Border Grid.Column="2" BorderBrush="#FF3A3E48" BorderThickness="1" CornerRadius="8" Padding="14">
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Top">
+                            <TextBlock x:Name="_selectedName" Text="Selecione um arquivo" FontSize="17" FontWeight="SemiBold" Foreground="White" TextWrapping="Wrap" />
+                            <TextBox x:Name="_selectedPath" Style="{StaticResource SelectableText}" Foreground="#FFBCC2CC" Margin="0,4,0,0" AutomationProperties.Name="Caminho completo do arquivo selecionado" />
+                            <WrapPanel x:Name="_fileActions" IsEnabled="False" Margin="0,8,0,10">
+                                <Button Content="Abrir arquivo" Style="{StaticResource JeyPrimaryButtonStyle}" Click="OpenFile_Click" Margin="0,0,8,6" />
+                                <Button Content="Mostrar na pasta" Style="{StaticResource JeySecondaryButtonStyle}" Click="ShowInFolder_Click" Margin="0,0,8,6"
+                                        ToolTip="Abre o Explorador com este arquivo selecionado" />
+                                <Button Content="Copiar caminho" Style="{StaticResource JeySecondaryButtonStyle}" Click="CopyPath_Click" Margin="0,0,0,6" />
+                            </WrapPanel>
+                            <TextBlock x:Name="_occurrenceCount" Text="Os trechos do arquivo selecionado aparecerão abaixo."
+                                       Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
+                        </StackPanel>
+                        <ListBox x:Name="_occurrences" Style="{StaticResource ResultList}" AutomationProperties.Name="Trechos encontrados no arquivo selecionado">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{StaticResource CardBrush}" CornerRadius="6" Padding="10">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Location}" Foreground="{StaticResource AccentBrush}" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,5" />
+                                            <TextBox Text="{Binding Preview, Mode=OneWay}" Style="{StaticResource SelectableText}" FontFamily="Consolas" FontSize="13" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                    </DockPanel>
+                </Border>
+            </Grid>
+            <Expander x:Name="_errorsPanel" Grid.Row="3" Visibility="Collapsed" Foreground="#FFFFCF87" Margin="0,10,0,0">
+                <TextBox x:Name="_errors" Style="{StaticResource SelectableText}" MaxHeight="110" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0" />
+            </Expander>
+            <Grid Grid.Row="4" Margin="0,12,0,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                    <ProgressBar x:Name="_progress" Minimum="0" Maximum="100" Height="5" Visibility="Collapsed"
+                                 Foreground="{StaticResource AccentBrush}" Background="#FF3A3E48" Margin="0,0,0,6" />
+                    <TextBlock x:Name="_status" Text="Informe os caminhos e o texto para iniciar a busca."
+                               Foreground="#FFBCC2CC" TextWrapping="Wrap" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Content="Fechar" Style="{StaticResource JeySecondaryButtonStyle}" Click="Close_Click" />
+                    <Button x:Name="_cancelButton" Content="Cancelar busca" Style="{StaticResource JeySecondaryButtonStyle}" Margin="8,0,0,0"
+                            Visibility="Collapsed" Click="CancelSearch_Click" />
+                    <Button x:Name="_searchButton" Content="Buscar" Style="{StaticResource JeyPrimaryButtonStyle}" Margin="8,0,0,0" Click="Search_Click" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+    </Border>
+</Window>

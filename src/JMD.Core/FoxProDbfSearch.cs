@@ -19,8 +19,16 @@ internal static class FoxProDbfSearch
         {
             using var stream = File.OpenRead(path);
             if (stream.Length < 32) return false;
-            var version = stream.ReadByte();
-            return version is 0x02 or 0x03 or 0x04 or 0x05 or 0x30 or 0x31 or 0x32 or 0x43 or 0x63 or 0x83 or 0x8B or 0x8E or 0xCB or 0xF5 or 0xFB;
+            Span<byte> header = stackalloc byte[32];
+            if (stream.Read(header) != header.Length) return false;
+            var version = header[0];
+            if (version is not (0x02 or 0x03 or 0x04 or 0x05 or 0x30 or 0x31 or 0x32 or 0x43 or 0x63 or 0x83 or 0x8B or 0x8E or 0xCB or 0xF5 or 0xFB))
+                return false;
+            var headerLength = BinaryPrimitives.ReadUInt16LittleEndian(header[8..10]);
+            var recordLength = BinaryPrimitives.ReadUInt16LittleEndian(header[10..12]);
+            if (headerLength < 33 || headerLength > stream.Length || recordLength < 1) return false;
+            stream.Position = headerLength - 1;
+            return stream.ReadByte() == 0x0D;
         }
         catch (IOException)
         {

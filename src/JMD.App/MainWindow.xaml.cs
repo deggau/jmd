@@ -416,7 +416,9 @@ public partial class MainWindow : Window
 
     private void MainWindow_SourceInitialized(object? sender, EventArgs e)
     {
-        var source = (HwndSource)PresentationSource.FromVisual(this)!;
+        // EnsureHandle initializes shortcuts while the background window is hidden,
+        // before WPF attaches its root visual on the first Show().
+        var source = HwndSource.FromHwnd(new WindowInteropHelper(this).Handle)!;
         _usesRoundedWindowRegion = !TrySetNativeRoundedCorners(source.Handle);
         if (_usesRoundedWindowRegion)
         {

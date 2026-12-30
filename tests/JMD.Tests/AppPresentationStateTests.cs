@@ -6,6 +6,30 @@ namespace JMD.Tests;
 public sealed class AppPresentationStateTests
 {
     [Theory]
+    [InlineData("chrome-extension://jopfffoodicbdojiebodidjpdbjlkojd/", "--parent-window=0")]
+    [InlineData("chrome-extension://jopfffoodicbdojiebodidjpdbjlkojd/", "--parent-window=123456")]
+    [InlineData("chrome-extension://other-extension/", "--parent-window=0")]
+    [InlineData("--native-messaging", "")]
+    public void Browser_native_launches_are_routed_away_from_the_ui(string firstArgument, string secondArgument)
+        => Assert.True(AppStartupOptions.StartsNativeMessaging([firstArgument, secondArgument]));
+
+    [Theory]
+    [InlineData("--background")]
+    [InlineData("--settings")]
+    [InlineData("--update")]
+    [InlineData("--cli")]
+    public void Ordinary_launches_do_not_enter_native_messaging(string argument)
+        => Assert.False(AppStartupOptions.StartsNativeMessaging([argument]));
+
+    [Fact]
+    public void Launch_without_arguments_does_not_enter_native_messaging()
+        => Assert.False(AppStartupOptions.StartsNativeMessaging([]));
+
+    [Fact]
+    public void Cli_queries_containing_an_extension_url_do_not_enter_native_messaging()
+        => Assert.False(AppStartupOptions.StartsNativeMessaging(["--cli", "-search", "chrome-extension://example/"]));
+
+    [Theory]
     [InlineData("--settings", true)]
     [InlineData("--SETTINGS", true)]
     [InlineData("--other", false)]

@@ -109,7 +109,7 @@ internal sealed class BrowserPluginSetupWindow : Window
         };
         content.Children.Add(openFolder);
 
-        content.Children.Add(StepCard(4, "Confirmação automática", "Depois que carregar a pasta, a extensão se conecta ao JMD. Vou detectar essa conexão automaticamente.", _extensionStatus));
+        content.Children.Add(StepCard(4, "Confirmação automática", "Depois que carregar a pasta, a extensão se conecta ao JMD. Se ela já estava instalada antes de atualizar o JMD, clique em “Recarregar” no cartão da extensão ou reinicie o navegador.", _extensionStatus));
         content.Children.Add(new TextBlock
         {
             Text = "Chrome e Edge usam o mesmo formato de extensão Chromium, mas cada navegador precisa ser configurado separadamente.",

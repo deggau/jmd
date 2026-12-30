@@ -121,7 +121,7 @@ public static class FileTextSearch
                     matches.Add(new FileTextSearchMatch(file, null, null));
                 }
             }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            catch (Exception exception) when (exception is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
                 errors.Add($"Não foi possível ler {file}: {exception.Message}");
             }

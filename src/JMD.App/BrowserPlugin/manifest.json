@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JMD · Áudio por site",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Identifica o domínio das abas que reproduzem áudio para o relatório local de uso do JMD.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxDqIWghxbjC91g7E5om5A7Y4cOqnVGPz2nZENxnbK1kFOa6OGEqKDBmOEBIuY2XM/FFU5W/iAHv7JRJDMdwFNxZ95124iSJ4qAQA+rOOUWwz+cymmQC0P7un8hMLoYRfb6t2S83heg2mfNhqX7cZ3ryZxqn7NjnSbc0hnHqTvX5URSnfJd9XKK3nmifsaaslf6DIHdkn5sDtFwmRnpAWFMiBzTPhQKRO2jmzb0422V8zDiFMHsqx2QgXjW4rM/tnFSxXWpaUnGEIMKafIwjKYFvsJuvPYFrEddhJPHS4tmw3YpliOAK1bR+v9NrFraQL0MAC9/3hxTes4jkZKubMoQIDAQAB",
   "permissions": ["tabs", "storage", "alarms", "nativeMessaging"],
