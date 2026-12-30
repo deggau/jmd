@@ -57,6 +57,8 @@ Para classificar workflows antigos salvos como `Open`, execute `./tools/Organize
 
 `Ctrl+Alt+L` reconhece caminhos locais, UNC e URLs `file://` na seleção ou no clipboard. Arquivos e pastas selecionados no Explorer definem o escopo; sem seleção, a pasta atual é usada quando identificada. Os caminhos ficam visíveis para revisão antes de iniciar a busca. Em janelas com várias abas, a seleção copiada da aba ativa tem prioridade; contextos ambíguos não escolhem uma aba arbitrariamente.
 
+Abra **Extensões e total de arquivos** para contar os arquivos do escopo e escolher quais extensões pesquisar. A lista mostra a quantidade por extensão, incluindo **Sem extensão**, e o total selecionado. Use **Marcar todas**, **Desmarcar todas** e **Atualizar contagem**; não é necessário informar um texto para contar os arquivos. A contagem é cancelável e não lê o conteúdo dos arquivos. Ao mudar caminhos, filtros ou a opção de subpastas, atualize a contagem para selecionar novamente as extensões.
+
 A leitura usa de 2 a 8 arquivos em paralelo, conforme o processador. Cada pasta é enumerada uma vez por caminho informado, mesmo com vários filtros de extensão. Arquivos com erro são listados e os demais continuam sendo pesquisados. O cancelamento e o limite de 5.000 resultados são preservados.
 
 ## Workflow Studio

@@ -21,13 +21,10 @@ public static class FileTextSearch
     public static FileTextSearchResult Search(IEnumerable<string> paths, string filePattern, string text,
         bool ignoreCase, bool showLine, bool includeSubdirectories = true,
         CancellationToken cancellationToken = default, IProgress<FileTextSearchProgress>? progress = null,
-        int? maximumConcurrency = null)
+        int? maximumConcurrency = null, IReadOnlyCollection<string>? selectedExtensions = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         if (string.IsNullOrWhiteSpace(text)) throw new ArgumentException("O texto pesquisado não pode ficar vazio.", nameof(text));
-        var patterns = (string.IsNullOrWhiteSpace(filePattern) ? "*.*" : filePattern)
-            .Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        if (patterns.Length == 0) patterns = ["*.*"];
         var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
         var matches = new List<FileTextSearchMatch>();
         var errors = new ConcurrentQueue<string>();
@@ -46,50 +43,10 @@ public static class FileTextSearch
                 progress.Report(new FileTextSearchProgress(discovered, scanned, currentFile));
             }
         }
-        var files = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-
-        bool MatchesPattern(string path) => patterns.Any(pattern =>
-            System.IO.Enumeration.FileSystemName.MatchesSimpleExpression(pattern == "*.*" ? "*" : pattern,
-                Path.GetFileName(path), ignoreCase: OperatingSystem.IsWindows()));
-
-        foreach (var rawPath in paths.Where(path => !string.IsNullOrWhiteSpace(path)))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var path = rawPath.Trim().Trim('"');
-            try
-            {
-                if (File.Exists(path))
-                {
-                    if (MatchesPattern(path))
-                        files.Add(Path.GetFullPath(path));
-                }
-                else if (Directory.Exists(path))
-                {
-                    var options = new EnumerationOptions
-                    {
-                        RecurseSubdirectories = includeSubdirectories,
-                        IgnoreInaccessible = true,
-                        ReturnSpecialDirectories = false,
-                        AttributesToSkip = FileAttributes.ReparsePoint
-                    };
-                    foreach (var candidate in Directory.EnumerateFiles(path, "*", options))
-                    {
-                        cancellationToken.ThrowIfCancellationRequested();
-                        if (!MatchesPattern(candidate)) continue;
-                        files.Add(Path.GetFullPath(candidate));
-                        Report(files.Count, 0, null);
-                    }
-                }
-                else
-                {
-                    errors.Enqueue($"Caminho não encontrado: {path}");
-                }
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                errors.Enqueue($"Não foi possível acessar {path}: {exception.Message}");
-            }
-        }
+        var inventory = FileSearchInventory.Discover(paths, filePattern, includeSubdirectories, cancellationToken, progress);
+        foreach (var error in inventory.Errors) errors.Enqueue(error);
+        var extensions = selectedExtensions is null ? null : new HashSet<string>(selectedExtensions, StringComparer.OrdinalIgnoreCase);
+        var files = inventory.Files.Where(file => extensions is null || extensions.Contains(FileSearchInventory.GetExtension(file))).ToArray();
 
         var filesScanned = 0;
         var truncated = false;
@@ -107,7 +64,7 @@ public static class FileTextSearch
                 return true;
             }
         }
-        Report(files.Count, 0, null, force: true);
+        Report(files.Length, 0, null, force: true);
         Parallel.ForEach(files, new ParallelOptions { MaxDegreeOfParallelism = concurrency, CancellationToken = cancellationToken }, (file, loop) =>
         {
             if (Volatile.Read(ref truncated)) { loop.Stop(); return; }
@@ -153,12 +110,12 @@ public static class FileTextSearch
                 lock (progressGate)
                 {
                     filesScanned++;
-                    Report(files.Count, filesScanned, file);
+                    Report(files.Length, filesScanned, file);
                 }
             }
         });
 
-        Report(files.Count, filesScanned, null, force: true);
+        Report(files.Length, filesScanned, null, force: true);
         return new FileTextSearchResult(matches.OrderBy(match => match.FilePath, StringComparer.OrdinalIgnoreCase)
             .ThenBy(match => match.LineNumber).ToArray(), filesScanned, errors.Order(StringComparer.OrdinalIgnoreCase).ToArray(), truncated);
     }

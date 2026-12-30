@@ -59,13 +59,14 @@
                                Foreground="{StaticResource MutedBrush}" Margin="0,4,0,0" />
                 </StackPanel>
             </DockPanel>
-            <Grid Grid.Row="1" Margin="0,0,0,14">
+            <Grid x:Name="_searchInputs" Grid.Row="1" Margin="0,0,0,14">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="240" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
@@ -90,6 +91,44 @@
                     <CheckBox x:Name="_showLine" Content="Mostrar trechos encontrados" Foreground="White" Margin="0,0,20,4" />
                     <CheckBox x:Name="_includeSubdirectories" Content="Incluir subpastas" Foreground="White" Margin="0,0,0,4" />
                 </WrapPanel>
+                <Expander x:Name="_extensionsExpander" Grid.Row="5" Grid.ColumnSpan="3" Margin="0,8,0,0"
+                          Header="Extensões e total de arquivos" Foreground="White" Expanded="Extensions_Expanded">
+                    <Border Background="{StaticResource CardBrush}" CornerRadius="8" Padding="10" Margin="0,6,0,0">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Top">
+                                <DockPanel>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button Content="Marcar todas" Style="{StaticResource JeySecondaryButtonStyle}" Click="SelectAllExtensions_Click" Margin="6,0,0,0" />
+                                        <Button Content="Desmarcar todas" Style="{StaticResource JeySecondaryButtonStyle}" Click="ClearExtensions_Click" Margin="6,0,0,0" />
+                                        <Button Content="Atualizar contagem" Style="{StaticResource JeySecondaryButtonStyle}" Click="RefreshExtensions_Click" Margin="6,0,0,0" />
+                                    </StackPanel>
+                                    <TextBlock x:Name="_extensionSummary" Text="Liste os arquivos para escolher as extensões."
+                                               Foreground="White" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0" />
+                                </DockPanel>
+                                <TextBlock Text="A contagem respeita os caminhos, os tipos de arquivo e a opção de incluir subpastas. Desmarque as extensões que deseja ignorar."
+                                           Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" Margin="0,6,0,6" />
+                            </StackPanel>
+                            <ListBox x:Name="_extensions" MaxHeight="115" Style="{StaticResource ResultList}"
+                                     AutomationProperties.Name="Extensões disponíveis para pesquisar">
+                                <ListBox.ItemsPanel>
+                                    <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                                </ListBox.ItemsPanel>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                  Foreground="White" Padding="6,2" HorizontalContentAlignment="Stretch"
+                                                  AutomationProperties.Name="{Binding AccessibilityLabel}">
+                                            <DockPanel>
+                                                <TextBlock DockPanel.Dock="Right" Text="{Binding CountLabel}" Foreground="{StaticResource MutedBrush}" Margin="20,0,0,0" />
+                                                <TextBlock Text="{Binding Label}" FontWeight="SemiBold" />
+                                            </DockPanel>
+                                        </CheckBox>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </Border>
+                </Expander>
             </Grid>
             <Grid Grid.Row="2">
                 <Grid.ColumnDefinitions>

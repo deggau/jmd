@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
@@ -11,6 +12,9 @@ internal sealed partial class FileTextSearchWindow : Window
 {
     private CancellationTokenSource? _searchCancellation;
     private IReadOnlyList<SearchFileGroup> _fileGroups = [];
+    private IReadOnlyList<FileExtensionChoice> _extensionChoices = [];
+    private bool _hasExtensionInventory;
+    private bool _updatingExtensionSelection;
     private bool _expanded;
     private double _normalWidth;
     private double _normalHeight;
@@ -33,6 +37,10 @@ internal sealed partial class FileTextSearchWindow : Window
         _ignoreCase.IsChecked = ignoreCase;
         _showLine.IsChecked = showLine;
         _includeSubdirectories.IsChecked = includeSubdirectories;
+        _paths.TextChanged += (_, _) => InvalidateExtensionInventory();
+        _pattern.TextChanged += (_, _) => InvalidateExtensionInventory();
+        _includeSubdirectories.Checked += (_, _) => InvalidateExtensionInventory();
+        _includeSubdirectories.Unchecked += (_, _) => InvalidateExtensionInventory();
         PreviewKeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { e.Handled = true; DialogResult = false; }
@@ -65,6 +73,102 @@ internal sealed partial class FileTextSearchWindow : Window
     private void Close_Click(object sender, RoutedEventArgs e) => DialogResult = false;
     private void CancelSearch_Click(object sender, RoutedEventArgs e) => _searchCancellation?.Cancel();
 
+    private void InvalidateExtensionInventory()
+    {
+        _hasExtensionInventory = false;
+        _extensionChoices = [];
+        _extensions.ItemsSource = null;
+        _extensionsExpander.Header = "Extensões e total de arquivos";
+        _extensionSummary.Text = "Caminhos ou filtros alterados. Atualize a contagem para escolher as extensões.";
+    }
+
+    private async void Extensions_Expanded(object sender, RoutedEventArgs e)
+    {
+        if (!_hasExtensionInventory) await RefreshExtensionsAsync();
+    }
+
+    private async void RefreshExtensions_Click(object sender, RoutedEventArgs e) => await RefreshExtensionsAsync();
+    private void SelectAllExtensions_Click(object sender, RoutedEventArgs e) => SelectExtensions(true);
+    private void ClearExtensions_Click(object sender, RoutedEventArgs e) => SelectExtensions(false);
+
+    private void SelectExtensions(bool selected)
+    {
+        _updatingExtensionSelection = true;
+        try { foreach (var choice in _extensionChoices) choice.IsSelected = selected; }
+        finally { _updatingExtensionSelection = false; }
+        UpdateExtensionSummary();
+    }
+
+    private void UpdateExtensionSummary()
+    {
+        if (!_hasExtensionInventory) return;
+        var total = _extensionChoices.Sum(choice => choice.FileCount);
+        var selected = _extensionChoices.Where(choice => choice.IsSelected).Sum(choice => choice.FileCount);
+        _extensionsExpander.Header = $"Extensões · {total:N0} arquivo(s) · {selected:N0} selecionado(s)";
+        _extensionSummary.Text = $"Total: {total:N0} arquivo(s) em {_extensionChoices.Count} extensão(ões).\nPesquisar em {selected:N0} arquivo(s).";
+    }
+
+    private void SetSearchBusy(bool busy, string cancelText = "Cancelar busca")
+    {
+        _searchInputs.IsEnabled = !busy;
+        _searchButton.IsEnabled = !busy;
+        _cancelButton.Content = cancelText;
+        _cancelButton.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        _progress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
+        if (busy) _progress.IsIndeterminate = true;
+    }
+
+    private async Task RefreshExtensionsAsync()
+    {
+        if (_searchCancellation is not null) return;
+        var paths = _paths.Text.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (paths.Length == 0)
+        {
+            _status.Text = "Informe os caminhos antes de listar as extensões.";
+            _paths.Focus();
+            return;
+        }
+        var pattern = _pattern.Text;
+        var includeSubdirectories = IncludeSubdirectories;
+        var previousSelection = _extensionChoices.ToDictionary(choice => choice.Extension, choice => choice.IsSelected, StringComparer.OrdinalIgnoreCase);
+        _searchCancellation = new CancellationTokenSource();
+        var cancellationToken = _searchCancellation.Token;
+        SetSearchBusy(true, "Cancelar contagem");
+        _status.Text = "Contando arquivos e agrupando por extensão…";
+        var acceptingProgress = true;
+        var progress = new Progress<FileTextSearchProgress>(state =>
+        {
+            if (acceptingProgress) _status.Text = $"Contando arquivos… {state.FilesDiscovered:N0} localizado(s).";
+        });
+        try
+        {
+            var inventory = await Task.Run(() => FileSearchInventory.Discover(paths, pattern, includeSubdirectories, cancellationToken, progress), cancellationToken);
+            acceptingProgress = false;
+            _extensionChoices = inventory.Extensions.Select(group => new FileExtensionChoice(group,
+                !previousSelection.TryGetValue(group.Extension, out var selected) || selected)).ToArray();
+            foreach (var choice in _extensionChoices)
+                choice.PropertyChanged += (_, _) => { if (!_updatingExtensionSelection) UpdateExtensionSummary(); };
+            _extensions.ItemsSource = _extensionChoices;
+            _hasExtensionInventory = true;
+            UpdateExtensionSummary();
+            _errors.Text = string.Join(Environment.NewLine + Environment.NewLine, inventory.Errors);
+            _errorsPanel.Header = $"Caminhos com erro na contagem ({inventory.Errors.Count})";
+            _errorsPanel.Visibility = inventory.Errors.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            _errorsPanel.IsExpanded = false;
+            _status.Text = $"{inventory.Files.Count:N0} arquivo(s) localizado(s). Marque as extensões e clique em Buscar.";
+            if (inventory.Errors.Count > 0) _status.Text += " Alguns caminhos não puderam ser contados; consulte os detalhes.";
+        }
+        catch (OperationCanceledException) { _status.Text = "Contagem cancelada. A seleção anterior foi mantida."; }
+        catch (Exception exception) { _status.Text = $"Não foi possível contar os arquivos: {exception.Message}"; }
+        finally
+        {
+            acceptingProgress = false;
+            _searchCancellation?.Dispose();
+            _searchCancellation = null;
+            SetSearchBusy(false);
+        }
+    }
+
     private async Task RunSearchAsync()
     {
         if (_searchCancellation is not null) return;
@@ -87,6 +191,16 @@ internal sealed partial class FileTextSearchWindow : Window
             return;
         }
 
+        var selectedExtensions = _hasExtensionInventory
+            ? _extensionChoices.Where(choice => choice.IsSelected).Select(choice => choice.Extension).ToArray()
+            : null;
+        if (selectedExtensions is { Length: 0 })
+        {
+            _status.Text = "Marque pelo menos uma extensão para pesquisar ou atualize a contagem.";
+            _extensionsExpander.IsExpanded = true;
+            return;
+        }
+
         _status.Text = "Preparando busca…";
         _fileGroups = [];
         _resultFilter.Clear();
@@ -95,10 +209,7 @@ internal sealed partial class FileTextSearchWindow : Window
         _errorsPanel.Visibility = Visibility.Collapsed;
         _errorsPanel.IsExpanded = false;
         _errors.Clear();
-        _searchButton.IsEnabled = false;
-        _cancelButton.Visibility = Visibility.Visible;
-        _progress.Visibility = Visibility.Visible;
-        _progress.IsIndeterminate = true;
+        SetSearchBusy(true);
         _searchCancellation = new CancellationTokenSource();
         var cancellationToken = _searchCancellation.Token;
         var acceptingProgress = true;
@@ -118,7 +229,7 @@ internal sealed partial class FileTextSearchWindow : Window
         });
         try
         {
-            var result = await Task.Run(() => FileTextSearch.Search(paths, pattern, query, ignoreCase, showLine, includeSubdirectories, cancellationToken, progress), cancellationToken);
+            var result = await Task.Run(() => FileTextSearch.Search(paths, pattern, query, ignoreCase, showLine, includeSubdirectories, cancellationToken, progress, selectedExtensions: selectedExtensions), cancellationToken);
             acceptingProgress = false;
             _fileGroups = result.Matches.GroupBy(match => match.FilePath, StringComparer.OrdinalIgnoreCase)
                 .Select(group => new SearchFileGroup(Path.GetFullPath(group.Key), group.ToArray())).ToArray();
@@ -152,9 +263,7 @@ internal sealed partial class FileTextSearchWindow : Window
             _status.ToolTip = null;
             _searchCancellation?.Dispose();
             _searchCancellation = null;
-            _searchButton.IsEnabled = true;
-            _cancelButton.Visibility = Visibility.Collapsed;
-            _progress.Visibility = Visibility.Collapsed;
+            SetSearchBusy(false);
         }
     }
 
@@ -232,6 +341,27 @@ internal sealed partial class FileTextSearchWindow : Window
         {
             _status.Text = "Não foi possível copiar agora. Selecione o caminho acima e use Ctrl+C.";
         }
+    }
+
+    private sealed class FileExtensionChoice(FileSearchExtensionGroup group, bool selected) : INotifyPropertyChanged
+    {
+        public string Extension => group.Extension;
+        public string Label => group.Label;
+        public int FileCount => group.FileCount;
+        public string CountLabel => $"{FileCount:N0} arquivo(s)";
+        public string AccessibilityLabel => $"{Label} · {CountLabel}";
+        private bool _isSelected = selected;
+        public bool IsSelected
+        {
+            get => _isSelected;
+            set
+            {
+                if (_isSelected == value) return;
+                _isSelected = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
+            }
+        }
+        public event PropertyChangedEventHandler? PropertyChanged;
     }
 
     private sealed record SearchFileGroup(string Path, IReadOnlyList<FileTextSearchMatch> Matches)
