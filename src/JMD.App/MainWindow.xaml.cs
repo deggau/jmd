@@ -8239,7 +8239,9 @@ public partial class MainWindow : Window
                 _applicationUsageStore ??= new ApplicationUsageStore(_applicationUsageDatabasePath
                     ?? throw new InvalidOperationException("O caminho do banco de atividade não foi inicializado."));
                 var browser = string.Equals(segment.Browser, "Edge", StringComparison.OrdinalIgnoreCase) ? "Microsoft Edge" : "Google Chrome";
-                _applicationUsageStore.SaveAudioSession(new ApplicationAudioUsageSession(Guid.NewGuid().ToString("N"), startedAt, endedAt,
+                _applicationUsageStore.SaveAudioSession(new ApplicationAudioUsageSession(
+                    string.IsNullOrWhiteSpace(segment.RequestId) ? Guid.NewGuid().ToString("N") : segment.RequestId,
+                    startedAt, endedAt,
                     browser, "Saída", Math.Max(1, (long)Math.Round((endedAt - startedAt).TotalSeconds)), segment.Site));
                 return new JmdCliResponse(true, "Áudio do navegador registrado.", 0);
             }

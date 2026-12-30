@@ -54,7 +54,11 @@ public partial class App : System.Windows.Application
         if (!isFirstInstance)
         {
             if (updateOnStartup) _updateSignal.Set();
-            await ActivateExistingInstanceAsync();
+            // Background launches are service requests (for example, browser audio).
+            // Activating the existing instance here would unexpectedly open its UI
+            // whenever two such requests arrive while the first launch is starting.
+            if (!backgroundOnStartup || updateOnStartup)
+                await ActivateExistingInstanceAsync();
             _updateSignal.Dispose();
             _updateSignal = null;
             _instanceMutex.Dispose();
@@ -345,10 +349,13 @@ public partial class App : System.Windows.Application
                     continue;
                 }
                 if (operationName != "audioSegment") continue;
+                var requestId = root.TryGetProperty("requestId", out var requestIdProperty)
+                    ? requestIdProperty.GetString()
+                    : null;
                 var browserAudioJson = root.GetRawText();
                 var request = new JmdCliRequest("browserAudio", browserAudioJson);
                 var response = await SendNativeAudioToJmdAsync(request);
-                var responseJson = JsonSerializer.SerializeToUtf8Bytes(new { ok = response.Success, error = response.Success ? null : response.Output });
+                var responseJson = JsonSerializer.SerializeToUtf8Bytes(new { requestId, ok = response.Success, error = response.Success ? null : response.Output });
                 await output.WriteAsync(BitConverter.GetBytes(responseJson.Length));
                 await output.WriteAsync(responseJson);
                 await output.FlushAsync();
@@ -469,7 +476,7 @@ public partial class App : System.Windows.Application
 
 internal sealed record JmdCliRequest(string Operation, string Query, int? Index = null, bool Verbose = false);
 internal sealed record JmdCliResponse(bool Success, string Output, int ExitCode);
-internal sealed record BrowserAudioSegment(string Operation, string Browser, string Site, string StartedAt, string EndedAt);
+internal sealed record BrowserAudioSegment(string Operation, string Browser, string Site, string StartedAt, string EndedAt, string? RequestId = null);
 
 internal sealed class UserSettings
 {

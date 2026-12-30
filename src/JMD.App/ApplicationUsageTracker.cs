@@ -167,7 +167,7 @@ internal sealed class ApplicationUsageStore
     {
         using var connection = Open();
         using var command = connection.CreateCommand();
-        command.CommandText = "INSERT INTO app_audio_usage_segments (id, started_utc, ended_utc, process_name, direction, active_seconds, site) VALUES ($id, $started, $ended, $process, $direction, $active, $site);";
+        command.CommandText = "INSERT OR IGNORE INTO app_audio_usage_segments (id, started_utc, ended_utc, process_name, direction, active_seconds, site) VALUES ($id, $started, $ended, $process, $direction, $active, $site);";
         command.Parameters.AddWithValue("$id", session.Id);
         command.Parameters.AddWithValue("$started", session.StartedAt.UtcDateTime.ToString("O"));
         command.Parameters.AddWithValue("$ended", session.EndedAt.UtcDateTime.ToString("O"));

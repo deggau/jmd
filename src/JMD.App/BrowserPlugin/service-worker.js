@@ -1,6 +1,25 @@
 const HOST = "com.jmd.browser_audio";
 const BROWSER = navigator.userAgent.includes("Edg/") ? "Edge" : "Chrome";
 let nativePort;
+let flushingQueue = false;
+let pendingQueueWrite = Promise.resolve();
+const pendingAcks = new Map();
+
+function updatePendingQueue(transform) {
+  pendingQueueWrite = pendingQueueWrite.catch(() => {}).then(async () => {
+    const stored = await chrome.storage.local.get("pendingAudioSegments");
+    await chrome.storage.local.set({ pendingAudioSegments: transform(stored.pendingAudioSegments || []) });
+  });
+  return pendingQueueWrite;
+}
+
+function rejectPendingAcks() {
+  for (const pending of pendingAcks.values()) {
+    clearTimeout(pending.timeout);
+    pending.reject(new Error("JMD native host desconectado"));
+  }
+  pendingAcks.clear();
+}
 
 function connect() {
   try {
@@ -10,7 +29,16 @@ function connect() {
     port.onDisconnect.addListener(() => {
       const error = chrome.runtime.lastError;
       if (nativePort === port) nativePort = undefined;
-      if (error) console.error(`JMD native host desconectado: ${error.message}`);
+      rejectPendingAcks();
+      void error;
+    });
+    port.onMessage.addListener(message => {
+      if (!message || !message.requestId) return;
+      const pending = pendingAcks.get(message.requestId);
+      if (!pending) return;
+      pendingAcks.delete(message.requestId);
+      clearTimeout(pending.timeout);
+      pending.resolve(message);
     });
     port.postMessage({ operation: "hello", browser: BROWSER });
     return nativePort;
@@ -36,6 +64,50 @@ async function writeActive(active) {
   await chrome.storage.local.set({ activeTabs: active });
 }
 
+async function appendPendingSegment(segment) {
+  await updatePendingQueue(pending => pending.some(item => item.requestId === segment.requestId)
+    ? pending
+    : [...pending, segment]);
+  void flushPendingSegments();
+}
+
+function sendSegmentAndWait(port, segment) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      pendingAcks.delete(segment.requestId);
+      reject(new Error("Tempo esgotado aguardando confirmação do JMD"));
+    }, 20000);
+    pendingAcks.set(segment.requestId, { resolve, reject, timeout });
+    try { port.postMessage(segment); }
+    catch (error) {
+      clearTimeout(timeout);
+      pendingAcks.delete(segment.requestId);
+      reject(error);
+    }
+  });
+}
+
+async function flushPendingSegments() {
+  if (flushingQueue) return;
+  flushingQueue = true;
+  try {
+    while (true) {
+      const stored = await chrome.storage.local.get("pendingAudioSegments");
+      const pending = stored.pendingAudioSegments || [];
+      if (pending.length === 0) return;
+      const port = connect();
+      if (!port) return;
+      let acknowledgement;
+      try { acknowledgement = await sendSegmentAndWait(port, pending[0]); }
+      catch { return; }
+      if (!acknowledgement.ok) return;
+      await updatePendingQueue(latest => latest.filter(item => item.requestId !== pending[0].requestId));
+    }
+  } finally {
+    flushingQueue = false;
+  }
+}
+
 async function begin(tab) {
   if (!tab || !Number.isInteger(tab.id) || !tab.url) return;
   const site = domainFromUrl(tab.url);
@@ -54,8 +126,8 @@ async function sendSegment(tabId, endAt, remove) {
   const started = Date.parse(item.lastSentAt || item.startedAt);
   const ended = Date.parse(endAt);
   if (ended > started) {
-    const port = connect();
-    if (port) port.postMessage({ operation: "audioSegment", browser: BROWSER, site: item.site,
+    const requestId = crypto.randomUUID();
+    await appendPendingSegment({ requestId, operation: "audioSegment", browser: BROWSER, site: item.site,
       startedAt: new Date(started).toISOString(), endedAt: new Date(ended).toISOString() });
   }
   if (remove) delete active[tabId]; else item.lastSentAt = endAt;
@@ -78,6 +150,7 @@ chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name !== "jmd-audio-heartbeat") return;
   const port = connect();
   if (port) port.postMessage({ operation: "heartbeat", browser: BROWSER });
+  void flushPendingSegments();
   const active = await readActive();
   for (const id of Object.keys(active)) await sendSegment(Number(id), new Date().toISOString(), false);
   const tabs = await chrome.tabs.query({ audible: true });
@@ -103,4 +176,5 @@ async function reconcile() {
 }
 
 connect();
+void flushPendingSegments();
 void reconcile();
