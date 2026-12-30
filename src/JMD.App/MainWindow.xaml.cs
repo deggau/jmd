@@ -114,6 +114,7 @@ public partial class MainWindow : Window
     private bool _loadingNotificationSchedule;
     private bool _loadingAdvancedSoundSettings;
     private bool _showingDialog;
+    private bool _workflowRecording;
     private TodoTaskEditWindow? _activeTodoTaskEditWindow;
     private bool _checkingUpdates;
     private readonly AsyncLocal<CommandExecutionContext?> _commandExecutionContext = new();
@@ -525,7 +526,9 @@ public partial class MainWindow : Window
             });
         }
         _commands.Add(new CommandRow("createCustomShortcut", "Criar atalho personalizado",
-            "Cria workflows com etapas de abertura, teclado e texto.", "Sem atalho"));
+            "Abre o Workflow Studio para criar e editar automações visuais.", "Sem atalho"));
+        _commands.Add(new CommandRow("workflowStudio", "Workflow Studio · Gravar interações",
+            "Abre a toolbox em overlay para gravar, revisar e salvar interações como workflow.", GetShortcut("workflowStudio")));
         foreach (var shortcut in _settings.CustomShortcuts)
         {
             var row = new CommandRow(shortcut.Id, shortcut.Name, DescribeCustomWorkflow(shortcut),
@@ -542,7 +545,7 @@ public partial class MainWindow : Window
     private void RegisterConfiguredShortcuts(bool resetRegistrations = false, bool reportCustomFailures = true)
     {
         if (_hotkeys is null) return;
-        if (_hotkeysPausedForSettings || _hotkeysPausedForSearch)
+        if (_hotkeysPausedForSettings || _hotkeysPausedForSearch || _workflowRecording)
         {
             _hotkeys.UnregisterAll();
             return;
@@ -1458,24 +1461,14 @@ public partial class MainWindow : Window
     }
 
     private async void CreateCustomShortcutFromDialog(CustomShortcutEntry? existing = null, CustomShortcutEntry? template = null,
-        IEnumerable<string>? templatePhrases = null)
+        IEnumerable<string>? templatePhrases = null, bool startRecording = false)
     {
         var initialTarget = existing is null && template is null ? await CaptureSelectedWorkflowTargetAsync() : null;
         (string Name, string Target, string Shortcut, bool FocusIfAlreadyOpen, bool AllowJmdroidExecution, string? IconTarget, string? IconDataUrl, List<CustomWorkflowStep> Steps)? previous = existing is null
             ? null : (existing.Name, existing.Target, existing.Shortcut, existing.FocusIfAlreadyOpen,
                 existing.AllowJmdroidExecution,
                 existing.IconTarget, existing.IconDataUrl,
-                existing.Steps.Select(step => new CustomWorkflowStep
-                {
-                    Id = step.Id, Action = step.Action, Value = step.Value, VariableName = step.VariableName, DisplayText = step.DisplayText, DelayMilliseconds = step.DelayMilliseconds,
-                    RepeatCount = step.RepeatCount, TimeoutMilliseconds = step.TimeoutMilliseconds,
-                    MonitorDeviceName = step.MonitorDeviceName, ControlCondition = step.ControlCondition,
-                    SkipStepsWhenFalse = step.SkipStepsWhenFalse, MouseAction = step.MouseAction,
-                    ChromeProfileDirectory = step.ChromeProfileDirectory, UseExplicitControlTargets = step.UseExplicitControlTargets,
-                    InputMappings = step.InputMappings, OutputMappings = step.OutputMappings,
-                    TrueTargetStepId = step.TrueTargetStepId, FalseTargetStepId = step.FalseTargetStepId,
-                    ExpectedControlValue = step.ExpectedControlValue, JumpTargetStepId = step.JumpTargetStepId
-                }).ToList());
+                existing.Steps.Select(step => step.Clone()).ToList());
         var previousPhrases = existing is not null && _settings.VoicePhrases.TryGetValue(existing.Id, out var savedPhrases)
             ? savedPhrases.ToList() : templatePhrases?.ToList() ?? [];
         var dialog = new CustomShortcutEditorWindow(existing, previousPhrases,
@@ -1494,11 +1487,23 @@ public partial class MainWindow : Window
                 .Select(command => (command.Name, command.Id)),
             _settings.CustomShortcuts.Where(workflow => workflow.Id != existing?.Id)
                 .Select(workflow => (workflow.Name, workflow.Id)));
+        dialog.RecordOnOpen = startRecording;
+        var ownerWasVisibleBeforeDesktopMode = false;
+        dialog.DesktopModeChanged += active =>
+        {
+            if (active) { ownerWasVisibleBeforeDesktopMode = IsVisible; Hide(); }
+            else if (ownerWasVisibleBeforeDesktopMode && !_closingForExit) Show();
+        };
+        dialog.RecordingStateChanged += recording =>
+        {
+            _workflowRecording = recording;
+            RegisterConfiguredShortcuts(resetRegistrations: true, reportCustomFailures: false);
+        };
         dialog.Owner = this;
         PrepareWindowForCaptureExclusion(dialog);
         _showingDialog = true;
         bool accepted;
-        try { accepted = dialog.ShowEditorDialog() == true; }
+        try { accepted = await dialog.ShowEditorDialogAsync(); }
         finally { _showingDialog = false; }
         if (!accepted) return;
 
@@ -1654,6 +1659,8 @@ public partial class MainWindow : Window
         if (steps.Any(step => step.Action == "OpenUrl" && !WorkflowLaunchTargetPolicy.IsValidUrlTarget(step.Value))) return "Informe um endereço http:// ou https:// válido nessa etapa.";
         if (steps.Any(step => step.Action == "Key" && !TryGetWorkflowKey(step.Value, out _))) return "Informe uma tecla válida, como Tab, Enter, Escape ou F1.";
         if (steps.Any(step => step.Action == "Key" && !WorkflowRepeatPolicy.IsValidCount(step.RepeatCount))) return $"A repetição da tecla deve ficar entre {WorkflowRepeatPolicy.MinimumCount} e {WorkflowRepeatPolicy.MaximumCount} vezes.";
+        if (steps.Any(step => step.Action == "Shortcut" && !ShortcutParser.TryParse(step.Value, out _, out _))) return "Informe um atalho válido, como Ctrl+L ou Ctrl+Shift+Tab.";
+        if (steps.Any(step => step.Action is "ClickControl" or "SetControlValue" && !WorkflowControlIdentifierPolicy.TryParse(step.Value, out _))) return "Informe o ID ou nome acessível do controle.";
         if (steps.Any(step => step.Action == "Type" && string.IsNullOrEmpty(step.Value))) return "Informe o texto a digitar em cada etapa de texto.";
         if (steps.Any(step => step.Action == "Speak" && string.IsNullOrWhiteSpace(step.Value))) return "Informe o texto que o Jey deve falar.";
         if (steps.Any(step => step.Action == "Wait" && (!int.TryParse(step.Value, out var milliseconds) || milliseconds is < 1 or > 60000))) return "A etapa de espera deve ter entre 1 e 60000 ms.";
@@ -1744,9 +1751,11 @@ public partial class MainWindow : Window
             if (step.Action == "CopyText" && string.IsNullOrEmpty(step.Value)) return "Informe o texto que será copiado.";
             if (step.Action == "CopyHyperlink" && (string.IsNullOrWhiteSpace(step.Value) || string.IsNullOrWhiteSpace(step.DisplayText)))
                 return "Informe o endereço do hiperlink e o texto visível.";
-            var templates = step.Action == "CopyHyperlink" ? new[] { step.Value, step.DisplayText }
+            var templates = step.Action is "CopyHyperlink" or "SetControlValue" ? new[] { step.Value, step.DisplayText }
                 : step.Action is "IfControl" or "IfVariable" ? new[] { step.ExpectedControlValue }
                 : new[] { step.Value };
+            if (step.RecordedLiteral && step.Action == "Type") templates = [];
+            else if (step.RecordedLiteral && step.Action == "SetControlValue") templates = [step.Value];
             foreach (var token in templates.SelectMany(template => Regex.Matches(template, "\\{\\{([A-Za-z][A-Za-z0-9_]{0,39})\\}\\}").Select(match => match.Groups[1].Value)))
             {
                 if (!WorkflowSpeechTemplatePolicy.IsBuiltInVariable(token) && !availableAtRuntime.Contains(token))
@@ -1765,7 +1774,7 @@ public partial class MainWindow : Window
     }
 
     private bool IsWorkflowInvokableJmdCommand(string commandId)
-        => commandId is not ("createCustomShortcut" or "disableJmdForApp" or "enableJmdForApp" or "hibernate" or "suspend" or "lock") &&
+        => commandId is not ("createCustomShortcut" or "workflowStudio" or "disableJmdForApp" or "enableJmdForApp" or "hibernate" or "suspend" or "lock") &&
            _commands.Any(command => command.Id == commandId && !command.IsCustomShortcut);
 
     private void EditCustomCommandButton_Click(object sender, RoutedEventArgs e)
@@ -2223,14 +2232,11 @@ public partial class MainWindow : Window
 
     private async Task SearchFilesAsync()
     {
-        var initialPaths = ReadClipboardSearchPaths();
-        if (initialPaths.Count == 0 && _previousWindow != IntPtr.Zero)
-        {
-            var explorerDirectory = GetExplorerCurrentDirectory(_previousWindow);
-            if (explorerDirectory is not null) initialPaths = [explorerDirectory];
-        }
-        var initialQuery = await CaptureSelectedTextForFileSearchAsync();
-        var dialog = new FileTextSearchWindow(initialPaths, initialQuery, _settings.SearchFilesIgnoreCase, _settings.SearchFilesShowLine, _settings.SearchFilesIncludeSubdirectories);
+        var clipboardPaths = ReadClipboardSearchPaths();
+        var explorer = ExplorerSearchContext.Capture(_previousWindow);
+        var selectedText = await CaptureSelectedTextForFileSearchAsync();
+        var context = FileSearchContextPolicy.Resolve(selectedText, explorer.SelectedPaths, explorer.DirectoryPath, clipboardPaths);
+        var dialog = new FileTextSearchWindow(context.Paths, context.Query, _settings.SearchFilesIgnoreCase, _settings.SearchFilesShowLine, _settings.SearchFilesIncludeSubdirectories);
         PrepareWindowForCaptureExclusion(dialog);
         if (IsVisible) dialog.Owner = this;
         var wasShowingDialog = _showingDialog;
@@ -2250,117 +2256,8 @@ public partial class MainWindow : Window
         }
     }
 
-    private static IReadOnlyList<string> GetExplorerSelectedPaths(IntPtr foregroundWindow)
-    {
-        if (foregroundWindow == IntPtr.Zero) return [];
-        object? shellWindows = null;
-        try
-        {
-            var shellType = Type.GetTypeFromProgID("Shell.Application");
-            if (shellType is null) return [];
-            shellWindows = Activator.CreateInstance(shellType);
-            if (shellWindows is null) return [];
-            var count = Convert.ToInt32(ReadComProperty(shellWindows, "Count"), System.Globalization.CultureInfo.InvariantCulture);
-            for (var index = 0; index < count; index++)
-            {
-                object? window = null;
-                object? document = null;
-                object? selectedItems = null;
-                try
-                {
-                    window = InvokeComMember(shellWindows, "Item", index);
-                    if (window is null || Convert.ToInt64(ReadComProperty(window, "HWND"), System.Globalization.CultureInfo.InvariantCulture) != foregroundWindow.ToInt64()) continue;
-                    document = ReadComProperty(window, "Document");
-                    if (document is null) return [];
-                    selectedItems = InvokeComMember(document, "SelectedItems");
-                    if (selectedItems is null) return [];
-                    var selectedCount = Convert.ToInt32(ReadComProperty(selectedItems, "Count"), System.Globalization.CultureInfo.InvariantCulture);
-                    var paths = new List<string>(selectedCount);
-                    for (var selectedIndex = 0; selectedIndex < selectedCount; selectedIndex++)
-                    {
-                        object? item = null;
-                        try
-                        {
-                            item = InvokeComMember(selectedItems, "Item", selectedIndex);
-                            var path = item is null ? null : Convert.ToString(ReadComProperty(item, "Path"), System.Globalization.CultureInfo.InvariantCulture);
-                            if (!string.IsNullOrWhiteSpace(path)) paths.Add(path.Trim());
-                        }
-                        catch (Exception exception) when (exception is COMException or InvalidComObjectException or ArgumentException or MissingMethodException or TargetInvocationException) { }
-                        finally { ReleaseComObject(item); }
-                    }
-                    return paths;
-                }
-                catch (Exception exception) when (exception is COMException or InvalidComObjectException or UnauthorizedAccessException or ArgumentException or MissingMethodException or TargetInvocationException or InvalidCastException or FormatException) { }
-                finally
-                {
-                    ReleaseComObject(selectedItems);
-                    ReleaseComObject(document);
-                    ReleaseComObject(window);
-                }
-            }
-        }
-        catch (Exception exception) when (exception is COMException or InvalidComObjectException or UnauthorizedAccessException or ArgumentException or MissingMethodException or TargetInvocationException or InvalidCastException or FormatException)
-        {
-            return [];
-        }
-        finally { ReleaseComObject(shellWindows); }
-        return [];
-    }
-
-    private static object? ReadComProperty(object target, string name) =>
-        target.GetType().InvokeMember(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.GetProperty, null, target, null);
-
-    private static object? InvokeComMember(object target, string name, params object?[] arguments) =>
-        target.GetType().InvokeMember(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.InvokeMethod | BindingFlags.GetProperty, null, target, arguments);
-
-    private static void ReleaseComObject(object? value)
-    {
-        if (value is not null && Marshal.IsComObject(value)) Marshal.ReleaseComObject(value);
-    }
-
-    private static string? GetExplorerCurrentDirectory(IntPtr foregroundWindow)
-    {
-        object? shellWindows = null;
-        try
-        {
-            var shellType = Type.GetTypeFromProgID("Shell.Application");
-            if (shellType is null) return null;
-            shellWindows = Activator.CreateInstance(shellType);
-            if (shellWindows is null) return null;
-            var countValue = shellWindows.GetType().InvokeMember("Count", System.Reflection.BindingFlags.GetProperty, null, shellWindows, null);
-            var count = Convert.ToInt32(countValue, System.Globalization.CultureInfo.InvariantCulture);
-            dynamic windows = shellWindows;
-            for (var index = 0; index < count; index++)
-            {
-                object? window = null;
-                try
-                {
-                    window = windows.Item(index);
-                    if (window is null) continue;
-                    dynamic explorer = window;
-                    if ((long)explorer.HWND != foregroundWindow.ToInt64()) continue;
-                    var location = Convert.ToString(explorer.LocationURL) ?? string.Empty;
-                    if (!Uri.TryCreate(location, UriKind.Absolute, out Uri? uri) || !uri!.IsFile) return null;
-                    var path = uri!.LocalPath;
-                    return Directory.Exists(path) ? path : null;
-                }
-                catch (COMException) { }
-                finally
-                {
-                    if (window is not null && Marshal.IsComObject(window)) Marshal.ReleaseComObject(window);
-                }
-            }
-        }
-        catch (Exception exception) when (exception is COMException or InvalidComObjectException or UnauthorizedAccessException or ArgumentException or MissingMethodException or System.Reflection.TargetInvocationException)
-        {
-            return null;
-        }
-        finally
-        {
-            if (shellWindows is not null && Marshal.IsComObject(shellWindows)) Marshal.ReleaseComObject(shellWindows);
-        }
-        return null;
-    }
+    private static IReadOnlyList<string> GetExplorerSelectedPaths(IntPtr foregroundWindow) =>
+        ExplorerSearchContext.Capture(foregroundWindow).SelectedPaths;
 
     private async Task<string?> CaptureSelectedTextForFileSearchAsync()
     {
@@ -2382,7 +2279,14 @@ public partial class MainWindow : Window
         {
             await Task.Delay(25);
             if (_clipboard.SequenceNumber == sequenceBeforeCopy) continue;
-            selectedText = await _clipboard.TryGetTextAsync();
+            try
+            {
+                if (System.Windows.Clipboard.ContainsFileDropList())
+                    selectedText = string.Join(Environment.NewLine, System.Windows.Clipboard.GetFileDropList().Cast<string>());
+                else selectedText = await _clipboard.TryGetTextAsync();
+            }
+            catch (Exception exception) when (exception is ExternalException or InvalidOperationException or ArgumentException) { }
+
             break;
         }
 
@@ -2410,12 +2314,7 @@ public partial class MainWindow : Window
                 paths.AddRange(System.Windows.Clipboard.GetFileDropList().Cast<string>());
             if (paths.Count == 0 && System.Windows.Clipboard.ContainsText())
             {
-                var clipboardText = System.Windows.Clipboard.GetText();
-                foreach (var candidate in clipboardText.Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-                {
-                    var path = candidate.Trim().Trim('"');
-                    if (File.Exists(path) || Directory.Exists(path)) paths.Add(path);
-                }
+                paths.AddRange(FileSearchContextPolicy.ParsePaths(System.Windows.Clipboard.GetText()));
             }
             return paths.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal).ToArray();
         }
@@ -2445,7 +2344,7 @@ public partial class MainWindow : Window
     [
         "palette", "clipboard", "selection", "upperCase", "lowerCase", "titleCase", "jsonPretty", "jsonCompact",
         "snippets", "saveSnippet", "draftSave", "draftRestore", "repeatNotification", "searchFiles", "copyExplorerPaths", "applicationUsageReport", "todoCreate", "todoAppendSelection", "todoPanel", "todoPanelClose", "screenShare", "desktopScreenShare", "about",
-        "checkUpdates", "transcribe", "createCustomShortcut", "disableJmdForApp", "enableJmdForApp",
+        "checkUpdates", "transcribe", "createCustomShortcut", "workflowStudio", "disableJmdForApp", "enableJmdForApp",
         .. SystemPowerCommandCatalog.All.Select(command => command.Id)
     ];
 
@@ -2572,6 +2471,7 @@ public partial class MainWindow : Window
     private async Task<bool> HandleHotkeyAsync(string id, VoiceCommandInvocation? voiceCommand = null,
         IReadOnlyDictionary<string, string>? dynamicVariables = null, string? matchedPhrase = null)
     {
+        if (_workflowRecording) return false;
         try
         {
             if (voiceCommand is null)
@@ -2643,6 +2543,9 @@ public partial class MainWindow : Window
                     succeeded = ExecuteSystemPowerCommand(id);
                     if (succeeded && voiceCommand is not null && SystemPowerCommandCatalog.TryGet(id, out var powerCommand))
                         RecordActionHistory(powerCommand.Name, string.Empty, powerCommand.Description, voiceCommand);
+                    break;
+                case "workflowStudio":
+                    CreateCustomShortcutFromDialog(startRecording: true);
                     break;
                 case "createCustomShortcut":
                     CreateCustomShortcutFromDialog();
@@ -2760,11 +2663,11 @@ public partial class MainWindow : Window
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
 
             var firstLaunch = true;
-            var hasTypingOrKeys = steps.Any(step => step.Action is "Key" or "Type" or "Focus" or "Click" or "WaitControl" or "IfControl" or "PasteClipboard");
+            var hasTypingOrKeys = steps.Any(step => step.Action is "Key" or "Shortcut" or "Type" or "Focus" or "Click" or "ClickControl" or "SetControlValue" or "WaitControl" or "IfControl" or "PasteClipboard");
             var hasOpenStep = steps.Any(step => IsWorkflowLaunchAction(step.Action));
-            if (hasTypingOrKeys && !hasOpenStep && _previousWindow == IntPtr.Zero)
+            if (hasTypingOrKeys && !hasOpenStep && steps[0].Action != "WaitWindow" && _previousWindow == IntPtr.Zero)
                 throw new InvalidOperationException("Não foi possível identificar a janela que deve receber o texto.");
-            if (hasTypingOrKeys && !hasOpenStep)
+            if (hasTypingOrKeys && !hasOpenStep && steps[0].Action != "WaitWindow")
             {
                 SetForegroundWindow(_previousWindow);
                 await Task.Delay(100);
@@ -2794,6 +2697,9 @@ public partial class MainWindow : Window
                     "CopyText" => "Copiar texto",
                     "CopyHyperlink" => "Copiar hiperlink",
                     "PasteClipboard" => "Colar área de transferência",
+                    "Shortcut" => "Atalho de teclado",
+                    "ClickControl" => "Clicar em controle",
+                    "SetControlValue" => "Preencher campo",
                     "Key" => "Pressionar tecla",
                     "Type" => "Digitar texto",
                     "Focus" => "Focar controle",
@@ -3039,8 +2945,26 @@ public partial class MainWindow : Window
                                 throw new InvalidOperationException($"Não foi possível pressionar a tecla {step.Value} (repetição {repetition + 1} de {step.RepeatCount}).");
                         }
                         break;
+                    case "Shortcut":
+                        if (!ShortcutParser.TryParse(step.Value, out var recordedShortcut, out _) || recordedShortcut is null ||
+                            !_keyboard.SendShortcut(recordedShortcut))
+                            throw new InvalidOperationException($"Não foi possível executar o atalho {step.Value}.");
+                        break;
+                    case "ClickControl":
+                    case "SetControlValue":
+                        activeWorkflowWindow = GetWorkflowWindow(activeWorkflowWindow);
+                        var semanticTarget = ExpandWorkflowVariables(step.Value, workflowVariables);
+                        if (activeWorkflowWindow == IntPtr.Zero || !WorkflowWindowAutomation.Activate(activeWorkflowWindow))
+                            throw new InvalidOperationException("A janela da etapa não está disponível.");
+                        var semanticSucceeded = step.Action == "ClickControl"
+                            ? _focusedText.ClickWorkflowControl(semanticTarget, activeWorkflowWindow)
+                            : _focusedText.SetWorkflowControlValue(semanticTarget,
+                                step.RecordedLiteral ? step.DisplayText : ExpandWorkflowVariables(step.DisplayText, workflowVariables), activeWorkflowWindow);
+                        if (!semanticSucceeded)
+                            throw new InvalidOperationException($"O controle ‘{semanticTarget}’ não está disponível ou não é único nesta janela. Revise o alvo no Workflow Studio.");
+                        break;
                     case "Type":
-                        var textToType = ExpandWorkflowVariables(step.Value, workflowVariables);
+                        var textToType = step.RecordedLiteral ? step.Value : ExpandWorkflowVariables(step.Value, workflowVariables);
                         if (string.IsNullOrEmpty(textToType) || !_keyboard.SendUnicodeText(textToType))
                             throw new InvalidOperationException("Não foi possível digitar o texto da etapa.");
                         break;

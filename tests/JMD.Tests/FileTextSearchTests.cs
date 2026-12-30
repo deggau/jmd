@@ -6,6 +6,53 @@ namespace JMD.Tests;
 public sealed class FileTextSearchTests
 {
     [Fact]
+    public void Search_ParallelAndSequentialResultsAgreeWithoutDuplicates()
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            var subdirectory = Directory.CreateDirectory(Path.Combine(directory, "nested")).FullName;
+            for (var index = 0; index < 40; index++)
+                File.WriteAllText(Path.Combine(index % 2 == 0 ? directory : subdirectory, $"{index:D3}.txt"), "needle\nother\nneedle");
+            var sequential = FileTextSearch.Search([directory], "*.txt", "needle", true, true, maximumConcurrency: 1);
+            var parallel = FileTextSearch.Search([directory, subdirectory], "*.txt;*.*", "needle", true, true, maximumConcurrency: 4);
+            Assert.Equal(40, parallel.FilesScanned);
+            Assert.Equal(sequential.Matches, parallel.Matches);
+            Assert.Empty(parallel.Errors);
+            Assert.False(parallel.Truncated);
+            var topOnly = FileTextSearch.Search([directory], "*.txt", "needle", true, false, includeSubdirectories: false);
+            Assert.Equal(20, topOnly.FilesScanned);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(5000, false)]
+    [InlineData(5001, true)]
+    public void Search_ParallelLimitIsExact(int count, bool truncated)
+    {
+        var directory = CreateDirectory();
+        try
+        {
+            File.WriteAllLines(Path.Combine(directory, "one.txt"), Enumerable.Repeat("needle", count / 2));
+            File.WriteAllLines(Path.Combine(directory, "two.txt"), Enumerable.Repeat("needle", count - count / 2));
+            var result = FileTextSearch.Search([directory], "*.*", "needle", true, true, maximumConcurrency: 4);
+            Assert.Equal(FileTextSearch.MaximumMatches, result.Matches.Count);
+            Assert.Equal(truncated, result.Truncated);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void Search_HonorsCancellation()
+    {
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        Assert.Throws<OperationCanceledException>(() => FileTextSearch.Search([Path.GetTempPath()], "*.*", "needle", true, true,
+            cancellationToken: cancellation.Token));
+    }
+
+    [Fact]
     public void Search_ReturnsMatchingLinesAndHonorsCaseOption()
     {
         var directory = CreateDirectory();

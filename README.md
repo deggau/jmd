@@ -7,7 +7,7 @@ O JMD é uma caixa de ferramentas residente para Windows. A paleta e os atalhos 
 - **Paleta e atalhos globais:** pesquisar e executar comandos; atalhos podem ser alterados e comandos desativados.
 - **Ferramentas de texto:** converter listas para SQL `IN`, alterar maiúsculas/minúsculas e formatar ou compactar JSON e XML.
 - **Snippets e rascunhos:** salvar textos pelo título, inserir conteúdo reutilizável e guardar/restaurar rascunhos.
-- **Workflows personalizados:** encadear ações configuradas, com variáveis e parâmetros definidos pelo usuário.
+- **Workflow Studio:** montar workflows em um diagrama, gravar interações do desktop e revisar etapas, condições, variáveis e parâmetros antes de salvar.
 - **Tarefas:** criar e acompanhar tarefas, checklists, lembretes e referências a arquivos ou URLs.
 - **Voz:** acionar comandos e transcrever fala com os mecanismos disponíveis nas configurações do Jey.
 - **Android e rede local:** descobrir computadores por broadcast, aprovar identidades por chave pública, reconectar aparelhos conhecidos, executar comandos autorizados, consultar tarefas e compartilhar a tela. QR segue disponível como alternativa.
@@ -52,6 +52,28 @@ Por padrão, `Alt+J` abre a paleta, `Ctrl+Shift+I` formata o clipboard para SQL 
 O comando de seleção copia o texto antes de transformar. Se a transformação falhar, a seleção continua no lugar; se a colagem final falhar, o resultado fica no clipboard para colagem manual. Aplicativos elevados, sessões remotas e campos protegidos podem bloquear atalhos ou entrada sintetizada. A compatibilidade deve ser confirmada por aplicativo; veja a [matriz de validação no Windows](docs/testes/validacao-windows.md).
 
 Para classificar workflows antigos salvos como `Open`, execute `./tools/Organize-Workflows.ps1` no PowerShell. A execução padrão só mostra uma prévia. Para aplicar a conversão ao `settings.json` do usuário, use `./tools/Organize-Workflows.ps1 -Apply`; o script cria um backup ao lado do arquivo antes de salvar. Um arquivo alternativo pode ser selecionado com `-Path`.
+
+## Busca em arquivos
+
+`Ctrl+Alt+L` reconhece caminhos locais, UNC e URLs `file://` na seleção ou no clipboard. Arquivos e pastas selecionados no Explorer definem o escopo; sem seleção, a pasta atual é usada quando identificada. Os caminhos ficam visíveis para revisão antes de iniciar a busca. Em janelas com várias abas, a seleção copiada da aba ativa tem prioridade; contextos ambíguos não escolhem uma aba arbitrariamente.
+
+A leitura usa de 2 a 8 arquivos em paralelo, conforme o processador. Cada pasta é enumerada uma vez por caminho informado, mesmo com vários filtros de extensão. Arquivos com erro são listados e os demais continuam sendo pesquisados. O cancelamento e o limite de 5.000 resultados são preservados.
+
+## Workflow Studio
+
+Na paleta (`Alt+J`), procure **Workflow Studio · Gravar interações** para abrir a toolbox em overlay. O comando **Criar atalho personalizado** e a edição de workflows existentes abrem o Studio completo.
+
+1. Inicie **Recording…** e use os aplicativos normalmente. A captura é iniciada explicitamente e termina ao fechar o overlay.
+2. Use **Pausar / Continuar** para excluir interações da sequência. A toolbox permite adicionar abertura de arquivo, texto, atalhos, seleção de campo e pausas.
+3. Clique em **Save · Revisar** para levar a gravação ao diagrama. Isso adiciona etapas ao rascunho; a gravação só vira um workflow persistido ao clicar em **Salvar workflow** no Studio.
+4. Selecione um nó para editar suas propriedades, arraste para reordenar e use os conectores **Sim / Não** para escolher os destinos de condições. Desfazer/refazer preserva os identificadores e as conexões. Uma etapa que recebe conexões precisa ser redirecionada antes de ser removida.
+5. Na aba **Workflow**, escolha nome, atalho opcional e frases do Jey. Use **Testar workflow** para executar o rascunho no computador antes de salvar.
+
+O gravador prefere nomes/IDs acessíveis únicos. Quando um campo expõe seu valor, as edições são agrupadas em uma etapa de preenchimento, incluindo a limpeza do campo. Cliques sem um controle identificável usam posições relativas à janela; revise-os se o layout do aplicativo mudar. Trocas de janela são gravadas pelo título; substitua títulos variáveis por `process:nome` quando apropriado. Os atalhos do próprio JMD ficam suspensos durante a gravação e são restaurados ao voltar ao Studio.
+
+Campos identificados pelo Windows como senha não entram na gravação. Textos capturados são literais por padrão; desmarque essa opção na etapa para usar `{{variaveis}}`. A gravação de navegadores usa a acessibilidade do Windows e os cliques/atalhos; não exige alterar a extensão de áudio. Aplicativos elevados, campos sem acessibilidade, IME e layouts de teclado precisam de conferência na sessão Windows de destino.
+
+O formato das etapas existentes é preservado. Workflows antigos continuam usando o mesmo executor, inclusive condições, variáveis, perfis do Chrome, monitor de destino e chamadas a outros workflows.
 
 ## Instalar
 

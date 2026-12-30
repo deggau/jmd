@@ -18,7 +18,7 @@ using Orientation = System.Windows.Controls.Orientation;
 
 namespace JMD.App;
 
-internal sealed class CustomShortcutEditorWindow : Window
+internal sealed partial class CustomShortcutEditorWindow : Window
 {
     private readonly TextBox _name = CreateBox(36);
     private readonly TextBox _shortcut = CreateBox(36);
@@ -26,7 +26,6 @@ internal sealed class CustomShortcutEditorWindow : Window
     private readonly CheckBox _focusIfAlreadyOpen = new() { Content = "Se já estiver aberto, trazer para frente", Foreground = Brushes.White, FontSize = 12, Margin = new Thickness(2, 8, 0, 0) };
     private readonly CheckBox _blockJmdroidExecution = new() { Content = "Bloquear execução pelo JMDroid (Android)", Foreground = Brushes.White, FontSize = 12, Margin = new Thickness(2, 8, 0, 0) };
     private readonly StackPanel _stepsPanel = new();
-    private readonly WrapPanel _flowMap = new() { Margin = new Thickness(2, 2, 2, 10) };
     private readonly List<StepDraft> _steps = [];
     private IReadOnlyList<WorkflowJmdCommandOption> _workflowCommandOptions = [];
     private IReadOnlyList<WorkflowCallOption> _workflowCallOptions = [];
@@ -49,11 +48,28 @@ internal sealed class CustomShortcutEditorWindow : Window
     public string[] VoicePhrases => _phrases.Text.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     public bool FocusIfAlreadyOpen => _focusIfAlreadyOpen.IsChecked == true;
     public bool BlockJmdroidExecution => _blockJmdroidExecution.IsChecked == true;
-    public bool ShowEditorDialog()
+    public async Task<bool> ShowEditorDialogAsync()
     {
         _accepted = false;
-        ShowDialog();
-        return _accepted;
+        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var owner = Owner;
+        var ownerWasEnabled = owner?.IsEnabled ?? false;
+        void OnClosed(object? sender, EventArgs args) => completion.TrySetResult(_accepted);
+        Closed += OnClosed;
+        try
+        {
+            // WPF ShowDialog ends its modal loop when Hide is called. Recording,
+            // inspection and testing hide the Studio temporarily; keep the edit
+            // session alive until Close so Save still reaches the settings store.
+            if (owner is not null) owner.IsEnabled = false;
+            Show();
+            return await completion.Task;
+        }
+        finally
+        {
+            Closed -= OnClosed;
+            if (owner is not null) owner.IsEnabled = ownerWasEnabled;
+        }
     }
 
     private void CompleteDialog(bool accepted)
@@ -71,6 +87,7 @@ internal sealed class CustomShortcutEditorWindow : Window
                 Value = step.Value,
                 VariableName = step.VariableName,
                 DisplayText = step.DisplayText,
+                RecordedLiteral = step.RecordedLiteral,
                 DelayMilliseconds = step.DelayMilliseconds,
                 RepeatCount = step.RepeatCount,
                 TimeoutMilliseconds = step.TimeoutMilliseconds,
@@ -112,7 +129,7 @@ internal sealed class CustomShortcutEditorWindow : Window
                     step.DelayMilliseconds, step.RepeatCount, step.TimeoutMilliseconds, step.MonitorDeviceName,
                     step.ControlCondition, step.SkipStepsWhenFalse, step.MouseAction, step.ChromeProfileDirectory,
                     step.VariableName, step.DisplayText)
-                    { Id = step.Id, UseExplicitControlTargets = step.UseExplicitControlTargets,
+                    { Id = step.Id, RecordedLiteral = step.RecordedLiteral, UseExplicitControlTargets = step.UseExplicitControlTargets,
                         TrueTargetStepId = step.TrueTargetStepId, FalseTargetStepId = step.FalseTargetStepId,
                         ExpectedControlValue = step.ExpectedControlValue, JumpTargetStepId = step.JumpTargetStepId,
                         InputMappings = step.InputMappings, OutputMappings = step.OutputMappings }));
@@ -122,6 +139,7 @@ internal sealed class CustomShortcutEditorWindow : Window
         else if (template is not null)
         {
             _name.Text = template.Name;
+            _focusIfAlreadyOpen.IsChecked = template.FocusIfAlreadyOpen;
             _shortcut.Text = template.Shortcut;
             _blockJmdroidExecution.IsChecked = !template.AllowJmdroidExecution;
             _phrases.Text = string.Join(Environment.NewLine, existingPhrases ?? []);
@@ -129,27 +147,27 @@ internal sealed class CustomShortcutEditorWindow : Window
                 step.DelayMilliseconds, step.RepeatCount, step.TimeoutMilliseconds, step.MonitorDeviceName,
                 step.ControlCondition, step.SkipStepsWhenFalse, step.MouseAction, step.ChromeProfileDirectory,
                 step.VariableName, step.DisplayText)
-                { Id = step.Id, UseExplicitControlTargets = step.UseExplicitControlTargets,
+                { Id = step.Id, RecordedLiteral = step.RecordedLiteral, UseExplicitControlTargets = step.UseExplicitControlTargets,
                     TrueTargetStepId = step.TrueTargetStepId, FalseTargetStepId = step.FalseTargetStepId,
                     ExpectedControlValue = step.ExpectedControlValue, JumpTargetStepId = step.JumpTargetStepId,
                     InputMappings = step.InputMappings, OutputMappings = step.OutputMappings }));
         }
-        if (_steps.Count == 0)
+        if (_steps.Count == 0 && !string.IsNullOrWhiteSpace(initialTarget))
         {
             var launchAction = WorkflowLaunchTargetPolicy.IsUrlTarget(initialTarget) ? "OpenUrl" : "OpenProgram";
             _steps.Add(new StepDraft(string.IsNullOrWhiteSpace(initialTarget) ? "Open" : launchAction,
                 initialTarget?.Trim() ?? string.Empty, 0));
         }
 
-        Title = existing is null ? "Criar comando personalizado" : "Editar comando personalizado";
-        Width = 590;
-        Height = 740;
-        MinWidth = 500;
-        MinHeight = 560;
+        Title = "Workflow Studio";
+        Width = Math.Min(1380, SystemParameters.WorkArea.Width);
+        Height = Math.Min(850, SystemParameters.WorkArea.Height);
+        MinWidth = 1000;
+        MinHeight = 620;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         WindowStyle = WindowStyle.None;
         Background = new SolidColorBrush(Color.FromRgb(23, 25, 31));
-        Topmost = true;
+        ResizeMode = ResizeMode.CanResizeWithGrip;
 
         var outer = new Border
         {
@@ -165,6 +183,7 @@ internal sealed class CustomShortcutEditorWindow : Window
             _closed = true;
             _controlInspector?.Close();
             _controlInspector = null;
+            _recordingOverlay?.Close();
         };
         var layout = new DockPanel();
         outer.Child = layout;
@@ -173,13 +192,14 @@ internal sealed class CustomShortcutEditorWindow : Window
         layout.Children.Add(footer);
         var cancel = MakeButton("Cancelar", false);
         cancel.Click += (_, _) => CompleteDialog(false);
-        var save = MakeButton("Salvar comando", true);
+        var save = MakeButton("Salvar workflow", true);
         save.Margin = new Thickness(8, 0, 0, 0);
         save.Click += (_, _) =>
         {
             var error = _validate?.Invoke(this);
             if (error is not null)
             {
+                if (CommandName.Length == 0 && _propertiesTabs is not null) { _propertiesTabs.SelectedIndex = 1; _name.Focus(); }
                 MessageBox.Show(this, error, "Workflow inválido", MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
@@ -193,156 +213,33 @@ internal sealed class CustomShortcutEditorWindow : Window
             Background = Brushes.Transparent,
             Padding = new Thickness(0, 0, 0, 4),
             Cursor = System.Windows.Input.Cursors.SizeAll,
-            Child = new TextBlock { Text = existing is null ? "Novo workflow" : "Editar workflow", Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.SemiBold }
+            Child = new TextBlock { Text = "Workflow Studio · " + (existing is null ? "Novo workflow" : "Editar workflow"), Foreground = Brushes.White, FontSize = 18, FontWeight = FontWeights.SemiBold }
         };
         heading.MouseLeftButtonDown += (_, e) => { if (e.ButtonState == MouseButtonState.Pressed) DragMove(); };
         DockPanel.SetDock(heading, Dock.Top);
         layout.Children.Add(heading);
 
-        var form = new StackPanel();
-        var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = form };
-        layout.Children.Add(scroll);
-        AddField(form, "Nome do comando", _name, "Nome exibido na lista de comandos");
-        AddField(form, "Atalho de teclado (opcional)", _shortcut, "Clique no campo e pressione Ctrl, Alt, Shift ou Win + outra tecla");
-        AddField(form, "Frases do Jey (opcional)", _phrases, "Uma frase por linha");
-        form.Children.Add(new TextBlock
-        {
-            Text = "Use {{nome}} nas frases para capturar valores. Também pode usar {{hora}} e {{data}} na etapa Falar.",
-            Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(2, -4, 2, 8)
-        });
-        _shortcut.PreviewKeyDown += CaptureShortcut;
-
-        var workflowHeading = new DockPanel { Margin = new Thickness(2, 14, 2, 3) };
-        var inspectControl = MakeButton("Inspecionar controle", false);
-        inspectControl.Padding = new Thickness(9, 5, 9, 5);
-        inspectControl.ToolTip = "Esconda esta janela e mostre o nome acessível do controle sob o cursor.";
-        inspectControl.Click += (_, _) => OpenControlInspector();
-        var workflowActions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = System.Windows.HorizontalAlignment.Right };
-        var testButton = MakeButton("Testar workflow", false);
-        testButton.ToolTip = "Executa as etapas configuradas no programa selecionado. O teste pode interagir com esse programa.";
-        testButton.Click += async (_, _) =>
-        {
-            var runTest = _testWorkflow;
-            var error = _validate?.Invoke(this);
-            if (error is not null)
-            {
-                _testStatus.Text = error;
-                _testStatus.Foreground = Brushes.OrangeRed;
-                return;
-            }
-            if (runTest is null)
-            {
-                _testStatus.Text = "Não foi possível iniciar o teste do workflow.";
-                _testStatus.Foreground = Brushes.OrangeRed;
-                return;
-            }
-
-            testButton.IsEnabled = false;
-            _testStatus.Text = "Executando o workflow…";
-            _testStatus.Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167));
-            try
-            {
-                SyncSteps();
-                Hide();
-                await Task.Delay(120);
-                var succeeded = await runTest(this);
-                if (!_closed)
-                {
-                    _testStatus.Text = succeeded
-                        ? "Teste concluído. Confira o programa; você pode continuar editando o workflow."
-                        : "O teste falhou. Confira o detalhe exibido no JMD ou no Histórico.";
-                    _testStatus.Foreground = succeeded
-                        ? new SolidColorBrush(Color.FromRgb(180, 243, 106))
-                        : Brushes.OrangeRed;
-                }
-            }
-            catch (Exception exception)
-            {
-                CriticalErrorLog.Write("Testar workflow pelo editor", exception);
-                if (!_closed)
-                {
-                    _testStatus.Text = $"O teste falhou: {exception.Message}";
-                    _testStatus.Foreground = Brushes.OrangeRed;
-                }
-            }
-            finally
-            {
-                if (!_closed)
-                {
-                    if (!IsVisible) Show();
-                    Activate();
-                    testButton.IsEnabled = true;
-                }
-            }
-        };
-        testButton.Margin = new Thickness(0, 0, 6, 0);
-        workflowActions.Children.Add(testButton);
-        workflowActions.Children.Add(inspectControl);
-        DockPanel.SetDock(workflowActions, Dock.Right);
-        workflowHeading.Children.Add(workflowActions);
-        workflowHeading.Children.Add(new TextBlock { Text = "Etapas do workflow", Foreground = Brushes.White, FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
-        form.Children.Add(workflowHeading);
-        form.Children.Add(_testStatus);
-        form.Children.Add(new TextBlock { Text = "As etapas rodam em sequência. Configure cada uma nos campos abaixo.", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 8) });
-        var availableVariables = variableNames?.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray() ?? [];
-        if (availableVariables.Length > 0)
-            form.Children.Add(new TextBlock { Text = $"Variáveis disponíveis: {string.Join(", ", availableVariables.Select(name => $"{{{{{name}}}}}"))}",
-                Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 10, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(2, 0, 2, 8) });
-        form.Children.Add(new TextBlock { Text = "Fluxo", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 2, 2, 2) });
-        form.Children.Add(_flowMap);
-        form.Children.Add(_stepsPanel);
-        var addStep = MakeButton("+ Adicionar etapa", false);
-        addStep.HorizontalAlignment = System.Windows.HorizontalAlignment.Left;
-        addStep.Margin = new Thickness(0, 6, 0, 2);
-        addStep.Click += (_, _) => { SyncSteps(); _steps.Add(new StepDraft("Type", "", 0)); RenderSteps(); };
-        form.Children.Add(addStep);
-        _focusIfAlreadyOpen.IsChecked = existing?.FocusIfAlreadyOpen == true;
-        form.Children.Add(_focusIfAlreadyOpen);
-        form.Children.Add(_blockJmdroidExecution);
-        form.Children.Add(new TextBlock
-        {
-            Text = "Permite iniciar este workflow pelo JMDroid.",
-            Foreground = new SolidColorBrush(Color.FromRgb(220, 185, 130)), FontSize = 10, TextWrapping = TextWrapping.Wrap,
-            Margin = new Thickness(2, 2, 2, 8)
-        });
+        var status = _testStatus;
+        DockPanel.SetDock(status, Dock.Bottom);
+        layout.Children.Add(status);
+        layout.Children.Add(BuildStudioContent(variableNames));
         RenderSteps();
-        Loaded += (_, _) => _name.Focus();
+        _historySnapshot = SerializeDrafts();
+        UpdateHistoryButtons();
+        Loaded += (_, _) => { _name.Focus(); if (RecordOnOpen) Dispatcher.BeginInvoke(new Action(BeginRecording)); };
     }
 
     private void RenderSteps()
     {
+        foreach (var draft in _steps) draft.ClearControls();
         _stepsPanel.Children.Clear();
-        _flowMap.Children.Clear();
-        var flowNodes = new List<Border>();
-        for (var mapIndex = 0; mapIndex < _steps.Count; mapIndex++)
-        {
-            var mapStep = _steps[mapIndex];
-            var nodeContent = new StackPanel { Width = 145 };
-            nodeContent.Children.Add(new TextBlock { Text = $"{mapIndex + 1}. {ActionLabel(mapStep.Action)}", Foreground = Brushes.White, FontSize = 10, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap });
-            if (mapStep.Action is "IfControl" or "IfVariable")
-            {
-                nodeContent.Children.Add(new TextBlock { Text = $"✓ {TargetLabel(mapStep.TrueTargetStepId, mapIndex)}", Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 9, TextWrapping = TextWrapping.Wrap });
-                var falsePath = mapStep.UseExplicitControlTargets ? TargetLabel(mapStep.FalseTargetStepId, mapIndex) : $"pular {mapStep.SkipStepsWhenFalse} etapa(s)";
-                nodeContent.Children.Add(new TextBlock { Text = $"✕ {falsePath}", Foreground = new SolidColorBrush(Color.FromRgb(255, 174, 120)), FontSize = 9, TextWrapping = TextWrapping.Wrap });
-            }
-            else if (mapStep.Action == "Jump")
-                nodeContent.Children.Add(new TextBlock { Text = $"↳ {TargetLabel(mapStep.JumpTargetStepId, mapIndex)}", Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), FontSize = 9 });
-            var mapNode = new Border { Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), BorderBrush = new SolidColorBrush(Color.FromRgb(83, 91, 105)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(7), Padding = new Thickness(8, 5, 8, 5), Margin = new Thickness(0, 2, 0, 2), Child = nodeContent };
-            mapNode.Cursor = System.Windows.Input.Cursors.Hand;
-            mapNode.ToolTip = mapStep.Action switch
-            {
-                "IfControl" or "IfVariable" => $"Se verdadeiro → {TargetLabel(mapStep.TrueTargetStepId, mapIndex)}\nSe falso → {(mapStep.UseExplicitControlTargets ? TargetLabel(mapStep.FalseTargetStepId, mapIndex) : "pular etapas")}",
-                "Jump" => $"Ir para → {TargetLabel(mapStep.JumpTargetStepId, mapIndex)}",
-                _ => "Próxima etapa"
-            };
-            flowNodes.Add(mapNode);
-            _flowMap.Children.Add(mapNode);
-            if (mapIndex < _steps.Count - 1)
-                _flowMap.Children.Add(new TextBlock { Text = mapStep.Action is "IfControl" or "IfVariable" ? " ⇉ " : " → ", Foreground = new SolidColorBrush(Color.FromRgb(180, 243, 106)), VerticalAlignment = VerticalAlignment.Center, FontSize = 12 });
-        }
+        _selectedIndex = Math.Clamp(_selectedIndex, 0, Math.Max(0, _steps.Count - 1));
+        RenderStudioGraph();
+        if (_steps.Count == 0)
+            _stepsPanel.Children.Add(new TextBlock { Text = "Adicione uma ação pela biblioteca ou inicie uma gravação.", Foreground = Brushes.LightGray, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10) });
         for (var index = 0; index < _steps.Count; index++)
         {
+            if (index != _selectedIndex) continue;
             var stepIndex = index;
             var step = _steps[index];
             var card = new Border
@@ -354,7 +251,6 @@ internal sealed class CustomShortcutEditorWindow : Window
                 Padding = new Thickness(10),
                 Margin = new Thickness(0, 0, 0, 8)
             };
-            flowNodes[stepIndex].MouseLeftButtonDown += (_, _) => card.BringIntoView();
             var body = new StackPanel();
             card.Child = body;
             var heading = new DockPanel();
@@ -365,6 +261,7 @@ internal sealed class CustomShortcutEditorWindow : Window
             body.Children.Add(heading);
             AddSmallAction("↑", "Mover para cima", () => MoveStep(stepIndex, -1));
             AddSmallAction("↓", "Mover para baixo", () => MoveStep(stepIndex, 1));
+            AddSmallAction("⧉", "Duplicar etapa", () => DuplicateStep(stepIndex));
             AddSmallAction("Remover", "Remover etapa", () => RemoveStep(stepIndex));
             void AddSmallAction(string text, string tooltip, Action action)
             {
@@ -389,7 +286,8 @@ internal sealed class CustomShortcutEditorWindow : Window
                 new WorkflowStepTypeOption(16, "Colar área de transferência"), new WorkflowStepTypeOption(17, "Ir para etapa"),
                 new WorkflowStepTypeOption(18, "Ouvir resposta por voz"), new WorkflowStepTypeOption(19, "Se variável corresponder"),
                 new WorkflowStepTypeOption(20, "Executar comando do JMD"), new WorkflowStepTypeOption(21, "Chamar workflow"),
-                new WorkflowStepTypeOption(22, "Ler texto de controle"), new WorkflowStepTypeOption(23, "Mostrar notificação")
+                new WorkflowStepTypeOption(22, "Ler texto de controle"), new WorkflowStepTypeOption(23, "Mostrar notificação"),
+                new WorkflowStepTypeOption(24, "Clicar em controle"), new WorkflowStepTypeOption(25, "Preencher campo"), new WorkflowStepTypeOption(26, "Atalho de teclado")
             }.OrderBy(option => option.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
             var type = new ComboBox { Margin = new Thickness(0, 8, 0, 5), Padding = new Thickness(6, 4, 6, 4), ItemsSource = typeOptions, DisplayMemberPath = nameof(WorkflowStepTypeOption.Name) };
             var selectedKind = step.Action switch
@@ -398,7 +296,7 @@ internal sealed class CustomShortcutEditorWindow : Window
                 "OpenProgram" => 0, "OpenUrl" => 1, "Key" => 2, "Type" => 3, "Wait" => 4, "Focus" => 5,
                 "WaitWindow" => 6, "WaitControl" => 7, "IfControl" => 8, "Click" => 9, "PositionWindow" => 10, "Speak" => 11,
                 "PromptVariable" => 12, "SetVariable" => 13, "CopyText" => 14, "CopyHyperlink" => 15, "PasteClipboard" => 16, "Jump" => 17,
-                "ListenVoice" => 18, "IfVariable" => 19, "JmdCommand" => -1, "RunCommand" => 20, "CallWorkflow" => 21, "ReadControl" => 22, "Notify" => 23, _ => 3
+                "ListenVoice" => 18, "IfVariable" => 19, "JmdCommand" => -1, "RunCommand" => 20, "CallWorkflow" => 21, "ReadControl" => 22, "Notify" => 23, "ClickControl" => 24, "SetControlValue" => 25, "Shortcut" => 26, _ => 3
             };
             type.SelectedItem = typeOptions.FirstOrDefault(option => option.Kind == selectedKind);
             if (step.Action == "JmdCommand")
@@ -408,6 +306,12 @@ internal sealed class CustomShortcutEditorWindow : Window
                 type.Text = "Ação antiga do JMD (remova esta etapa)";
             }
             body.Children.Add(type);
+            var literal = new CheckBox { Content = "Texto literal · não expandir {{variaveis}}", Foreground = Brushes.White,
+                IsChecked = step.RecordedLiteral, Margin = new Thickness(2, 8, 2, 8) };
+            literal.Checked += (_, _) => step.RecordedLiteral = true;
+            literal.Unchecked += (_, _) => step.RecordedLiteral = false;
+            body.Children.Add(literal);
+
             var value = CreateBox(step.Action is "Type" or "Speak" ? 68 : 36, multiline: step.Action is "Type" or "Speak");
             value.Text = step.Value;
             var variableName = CreateBox(34);
@@ -436,10 +340,11 @@ internal sealed class CustomShortcutEditorWindow : Window
             workflowCallPanel.Children.Add(inputMappings);
             workflowCallPanel.Children.Add(new TextBlock { Text = "Saídas · variável do workflow atual = variável retornada", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 5, 2, 2), TextWrapping = TextWrapping.Wrap });
             workflowCallPanel.Children.Add(outputMappings);
-            var displayText = CreateBox(34);
+            var displayText = CreateBox(step.Action == "SetControlValue" ? 90 : 34, multiline: step.Action == "SetControlValue");
             displayText.Text = step.DisplayText;
             var displayTextPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
-            displayTextPanel.Children.Add(new TextBlock { Text = "Texto visível do hiperlink", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 0, 2, 2) });
+            var displayTextLabel = new TextBlock { Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 0, 2, 2) };
+            displayTextPanel.Children.Add(displayTextLabel);
             displayTextPanel.Children.Add(displayText);
             var chromeProfiles = ChromeProfileService.GetProfiles().ToList();
             if (!string.IsNullOrWhiteSpace(step.ChromeProfileDirectory) &&
@@ -462,9 +367,10 @@ internal sealed class CustomShortcutEditorWindow : Window
                 if (_closed || !_steps.Contains(step)) return;
                 SyncSteps();
                 step.Value = target;
-                step.Action = isPosition ? "Click" : step.Action is "IfControl" or "WaitControl" ? step.Action : "Focus";
+                step.Action = isPosition ? "Click" : step.Action is "IfControl" or "WaitControl" or "ClickControl" or "SetControlValue" ? step.Action : "Focus";
                 if (step.TypeBox is not null)
-                    step.TypeBox.SelectedIndex = step.Action switch { "Focus" => 5, "WaitControl" => 7, "IfControl" => 8, "Click" => 9, _ => step.TypeBox.SelectedIndex };
+                    step.TypeBox.SelectedIndex = step.Action switch { "Focus" => 5, "WaitControl" => 7, "IfControl" => 8, "Click" => 9, "ClickControl" => 24, "SetControlValue" => 25, _ => step.TypeBox.SelectedIndex };
+                CommitEdit();
                 RenderSteps();
             });
             var delay = CreateBox(34);
@@ -531,6 +437,14 @@ internal sealed class CustomShortcutEditorWindow : Window
             var delayLabel = new TextBlock { Text = "Pausa após a etapa (ms, opcional)", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 6, 2, 3) };
             body.Children.Add(valueLabel);
             body.Children.Add(value);
+            var browseFile = MakeButton("Escolher arquivo ou programa…", false);
+            browseFile.Margin = new Thickness(0, 5, 0, 5);
+            browseFile.Click += (_, _) =>
+            {
+                var picker = new Microsoft.Win32.OpenFileDialog { Title = "Arquivo ou programa do workflow" };
+                if (picker.ShowDialog(this) == true) value.Text = $"\"{picker.FileName}\"";
+            };
+            body.Children.Add(browseFile);
             body.Children.Add(selectTarget);
             body.Children.Add(variablePanel);
             body.Children.Add(workflowCommandPanel);
@@ -552,10 +466,26 @@ internal sealed class CustomShortcutEditorWindow : Window
             void UpdateKind()
             {
                 var kind = GetStepTypeKind(type);
+                browseFile.Visibility = kind == 0 ? Visibility.Visible : Visibility.Collapsed;
+                displayTextLabel.Text = kind == 25 ? "Texto para preencher (vazio limpa o campo)" : "Texto visível do hiperlink";
+                displayText.Height = kind == 25 ? 90 : 34;
+                displayText.AcceptsReturn = kind == 25;
+                displayText.TextWrapping = kind == 25 ? TextWrapping.Wrap : TextWrapping.NoWrap;
                 valueLabel.Visibility = Visibility.Visible;
                 value.Visibility = Visibility.Visible;
                 switch (kind)
                 {
+                    case 24:
+                    case 25:
+                        valueLabel.Text = "Controle · id:AutomationId ou name:nome acessível";
+                        value.ToolTip = "Prefira um identificador único. Use Escolher campo no aplicativo.";
+                        delayLabel.Text = "Pausa após a interação (ms)";
+                        break;
+                    case 26:
+                        valueLabel.Text = "Atalho de teclado";
+                        value.ToolTip = "Ex.: Ctrl+L, Alt+Tab, Ctrl+Shift+Tab.";
+                        delayLabel.Text = "Pausa após o atalho (ms)";
+                        break;
                     case 0:
                         valueLabel.Text = "Programa e parâmetros";
                         value.ToolTip = "Ex.: notepad.exe ou explorer.exe \"C:\\Pasta com espaços\"";
@@ -712,7 +642,8 @@ internal sealed class CustomShortcutEditorWindow : Window
                 else if (kind == 12) variableLabel.Text = "Guardar resposta na variável";
                 else if (kind == 13) variableLabel.Text = "Nome da variável";
                 else if (kind == 22) variableLabel.Text = "Guardar texto na variável";
-                displayTextPanel.Visibility = kind == 15 ? Visibility.Visible : Visibility.Collapsed;
+                literal.Visibility = kind is 3 or 25 ? Visibility.Visible : Visibility.Collapsed;
+                displayTextPanel.Visibility = kind is 15 or 25 ? Visibility.Visible : Visibility.Collapsed;
                 repeatPanel.Visibility = kind == 2 ? Visibility.Visible : Visibility.Collapsed;
                 timeoutPanel.Visibility = kind is 6 or 7 or 18 ? Visibility.Visible : Visibility.Collapsed;
                 monitorPanel.Visibility = kind is 0 or 1 or 10 ? Visibility.Visible : Visibility.Collapsed;
@@ -733,7 +664,7 @@ internal sealed class CustomShortcutEditorWindow : Window
                 skipPanel.Visibility = (kind is 8 or 19) && !step.UseExplicitControlTargets ? Visibility.Visible : Visibility.Collapsed;
                 jumpTargetPanel.Visibility = kind == 17 ? Visibility.Visible : Visibility.Collapsed;
                 mousePanel.Visibility = kind == 9 ? Visibility.Visible : Visibility.Collapsed;
-                selectTarget.Visibility = kind is 5 or 7 or 8 or 9 ? Visibility.Visible : Visibility.Collapsed;
+                selectTarget.Visibility = kind is 5 or 7 or 8 or 9 or 24 or 25 ? Visibility.Visible : Visibility.Collapsed;
                 if (kind == 8 && condition.SelectedIndex is 11 or 12)
                 {
                     valueLabel.Visibility = Visibility.Collapsed;
@@ -773,19 +704,15 @@ internal sealed class CustomShortcutEditorWindow : Window
         }
     }
 
-    private void MoveStep(int index, int delta)
-    {
-        SyncSteps();
-        var destination = index + delta;
-        if (destination < 0 || destination >= _steps.Count) return;
-        (_steps[index], _steps[destination]) = (_steps[destination], _steps[index]);
-        RenderSteps();
-    }
+    private void MoveStep(int index, int delta) => TryMoveStep(index, index + delta);
 
     private void RemoveStep(int index)
     {
         SyncSteps();
+        var id = _steps[index].Id;
+        if (Connections().Any(edge => edge.Target == id)) { StudioStatus("Esta etapa recebe uma conexão. Redirecione a conexão antes de remover.", true); return; }
         _steps.RemoveAt(index);
+        CommitEdit();
         RenderSteps();
     }
 
@@ -796,39 +723,39 @@ internal sealed class CustomShortcutEditorWindow : Window
     {
         foreach (var step in _steps)
         {
-            if (step.TypeBox is { SelectedIndex: >= 0 } typeBox)
+            if (step.TypeBox is { SelectedIndex: >= 0 } typeBox && !(step.Action == "Open" && GetStepTypeKind(typeBox) is 0 or 1))
                 step.Action = GetStepTypeKind(typeBox) switch
                 {
                     0 => "OpenProgram", 1 => "OpenUrl", 2 => "Key", 3 => "Type", 4 => "Wait", 5 => "Focus",
                     6 => "WaitWindow", 7 => "WaitControl", 8 => "IfControl", 9 => "Click", 10 => "PositionWindow", 11 => "Speak",
                     12 => "PromptVariable", 13 => "SetVariable", 14 => "CopyText", 15 => "CopyHyperlink", 16 => "PasteClipboard", 17 => "Jump",
-                    18 => "ListenVoice", 19 => "IfVariable", 20 => "RunCommand", 21 => "CallWorkflow", 22 => "ReadControl", 23 => "Notify", _ => "Type"
+                    18 => "ListenVoice", 19 => "IfVariable", 20 => "RunCommand", 21 => "CallWorkflow", 22 => "ReadControl", 23 => "Notify", 24 => "ClickControl", 25 => "SetControlValue", 26 => "Shortcut", _ => "Type"
                 };
             var kind = step.TypeBox is null ? -1 : GetStepTypeKind(step.TypeBox);
             if (step.ValueBox is not null && kind is not (17 or 18)) step.Value = step.ValueBox.Text;
             if (kind == 20 && step.WorkflowCommandBox?.SelectedItem is WorkflowJmdCommandOption workflowCommand) step.Value = workflowCommand.Id;
             if (kind == 21 && step.WorkflowCallBox?.SelectedItem is WorkflowCallOption workflowCall) step.Value = workflowCall.Id;
-            if (step.InputMappingsBox is not null) step.InputMappings = step.InputMappingsBox.Text;
-            if (step.OutputMappingsBox is not null) step.OutputMappings = step.OutputMappingsBox.Text;
-            if (step.VariableNameBox is not null) step.VariableName = step.VariableNameBox.Text.Trim();
-            if (step.DisplayTextBox is not null) step.DisplayText = step.DisplayTextBox.Text;
-            if (step.ChromeProfileBox?.SelectedItem is ChromeProfileOption chromeProfile) step.ChromeProfileDirectory = chromeProfile.DirectoryName;
+            if (kind == 21 && step.InputMappingsBox is not null) step.InputMappings = step.InputMappingsBox.Text;
+            if (kind == 21 && step.OutputMappingsBox is not null) step.OutputMappings = step.OutputMappingsBox.Text;
+            if (kind is 12 or 13 or 18 or 22 && step.VariableNameBox is not null) step.VariableName = step.VariableNameBox.Text.Trim();
+            if (kind is 15 or 25 && step.DisplayTextBox is not null) step.DisplayText = step.DisplayTextBox.Text;
+            if (kind == 1 && step.ChromeProfileBox?.SelectedItem is ChromeProfileOption chromeProfile) step.ChromeProfileDirectory = chromeProfile.DirectoryName;
             if (step.DelayBox is not null)
                 step.DelayMilliseconds = int.TryParse(step.DelayBox.Text, out var milliseconds) ? milliseconds : -1;
-            if (step.RepeatCountBox is not null)
+            if (kind == 2 && step.RepeatCountBox is not null)
                 step.RepeatCount = int.TryParse(step.RepeatCountBox.Text, out var count) ? count : -1;
-            if (step.TimeoutBox is not null)
+            if (kind is 6 or 7 or 18 && step.TimeoutBox is not null)
                 step.TimeoutMilliseconds = int.TryParse(step.TimeoutBox.Text, out var timeout) ? timeout : -1;
-            if (step.MonitorBox?.SelectedItem is MonitorOption monitor) step.MonitorDeviceName = monitor.DeviceName;
-            if (step.ConditionBox is not null)
+            if (kind is 0 or 1 or 10 && step.MonitorBox?.SelectedItem is MonitorOption monitor) step.MonitorDeviceName = monitor.DeviceName;
+            if (kind is 8 or 19 && step.ConditionBox is not null)
                 step.ControlCondition = GetConditionName(step.ConditionBox.SelectedIndex, step.Action == "IfVariable");
-            if (step.ExpectedControlValueBox is not null) step.ExpectedControlValue = step.ExpectedControlValueBox.Text;
-            if (step.TrueTargetBox?.SelectedItem is WorkflowTargetOption trueTarget) step.TrueTargetStepId = trueTarget.StepId;
-            if (step.FalseTargetBox?.SelectedItem is WorkflowTargetOption falseTarget) step.FalseTargetStepId = falseTarget.StepId;
-            if (step.JumpTargetBox?.SelectedItem is WorkflowTargetOption jumpTarget) step.JumpTargetStepId = jumpTarget.StepId;
-            if (step.SkipCountBox is not null)
+            if (kind is 8 or 19 && step.ExpectedControlValueBox is not null) step.ExpectedControlValue = step.ExpectedControlValueBox.Text;
+            if (kind is 8 or 19 && step.UseExplicitControlTargets && step.TrueTargetBox?.SelectedItem is WorkflowTargetOption trueTarget) step.TrueTargetStepId = trueTarget.StepId;
+            if (kind is 8 or 19 && step.UseExplicitControlTargets && step.FalseTargetBox?.SelectedItem is WorkflowTargetOption falseTarget) step.FalseTargetStepId = falseTarget.StepId;
+            if (kind == 17 && step.JumpTargetBox?.SelectedItem is WorkflowTargetOption jumpTarget) step.JumpTargetStepId = jumpTarget.StepId;
+            if (kind is 8 or 19 && !step.UseExplicitControlTargets && step.SkipCountBox is not null)
                 step.SkipStepsWhenFalse = int.TryParse(step.SkipCountBox.Text, out var skipCount) ? skipCount : -1;
-            if (step.MouseActionBox is not null)
+            if (kind == 9 && step.MouseActionBox is not null)
                 step.MouseAction = step.MouseActionBox.SelectedIndex switch
                 {
                     1 => "DoubleClick", 2 => "RightClick", 3 => "ScrollUp", 4 => "ScrollDown", _ => "LeftClick"
@@ -873,6 +800,7 @@ internal sealed class CustomShortcutEditorWindow : Window
         public string Value { get; set; } = value;
         public string VariableName { get; set; } = variableName;
         public string DisplayText { get; set; } = displayText;
+        public bool RecordedLiteral { get; set; }
         public int DelayMilliseconds { get; set; } = delayMilliseconds;
         public int RepeatCount { get; set; } = repeatCount;
         public int TimeoutMilliseconds { get; set; } = timeoutMilliseconds;
@@ -909,6 +837,12 @@ internal sealed class CustomShortcutEditorWindow : Window
         public TextBox? OutputMappingsBox { get; set; }
         public string InputMappings { get; set; } = string.Empty;
         public string OutputMappings { get; set; } = string.Empty;
+        public void ClearControls()
+        {
+            TypeBox = WorkflowCommandBox = WorkflowCallBox = MonitorBox = ConditionBox = TrueTargetBox = FalseTargetBox = JumpTargetBox = MouseActionBox = ChromeProfileBox = null;
+            InputMappingsBox = OutputMappingsBox = ValueBox = VariableNameBox = DisplayTextBox = DelayBox = RepeatCountBox = TimeoutBox = SkipCountBox = ExpectedControlValueBox = null;
+            SelectTargetButton = null;
+        }
     }
 
     private sealed record WorkflowTargetOption(string Display, string StepId)
@@ -935,6 +869,7 @@ internal sealed class CustomShortcutEditorWindow : Window
     private static string ActionLabel(string action) => action switch
     {
         "IfControl" => "Condição", "Jump" => "Desvio", "WaitControl" => "Aguardar campo", "Focus" => "Focar campo",
+        "ClickControl" => "Clicar em controle", "SetControlValue" => "Preencher campo", "Shortcut" => "Atalho",
         "Click" => "Clique", "Type" => "Digitar", "Key" => "Tecla", "Open" or "OpenProgram" or "OpenUrl" => "Abrir",
         "WaitWindow" => "Aguardar janela", "PositionWindow" => "Mover janela", "PromptVariable" => "Solicitar valor",
         "SetVariable" => "Definir variável", "CopyText" => "Copiar texto", "PasteClipboard" => "Colar",

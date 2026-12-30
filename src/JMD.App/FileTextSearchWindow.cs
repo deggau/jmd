@@ -27,6 +27,8 @@ internal sealed partial class FileTextSearchWindow : Window
         WindowDragBehavior.Attach(this, _heading);
         _paths.Text = string.Join(Environment.NewLine, initialPaths);
         _query.Text = initialQuery ?? string.Empty;
+        if (!string.IsNullOrWhiteSpace(_paths.Text))
+            _status.Text = "Caminhos preenchidos pelo contexto atual. Confira a lista e digite o texto da busca.";
         _pattern.Text = "*.*";
         _ignoreCase.IsChecked = ignoreCase;
         _showLine.IsChecked = showLine;

@@ -39,6 +39,23 @@ public sealed class KeyboardAutomation : IKeyboardAutomation
     public bool SendHome() => SendKey(VkHome);
     public bool SendVirtualKey(ushort virtualKey) => virtualKey != 0 && SendKey(virtualKey);
 
+    public bool SendShortcut(ShortcutBinding binding)
+    {
+        var transitions = WorkflowShortcutPolicy.CreateInputs(binding);
+        if (transitions.Count == 0) return false;
+        var inputs = transitions.Select(input => Key(input.Key, input.IsKeyUp)).ToArray();
+        var sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<Input>());
+        if (sent == inputs.Length) return true;
+        if (sent > 0)
+        {
+            // A partial SendInput must not leave Ctrl/Alt/Shift/Win held down.
+            var releases = transitions.Take((int)sent).Where(input => !input.IsKeyUp).Reverse()
+                .Select(input => Key(input.Key, true)).ToArray();
+            if (releases.Length > 0) SendInput((uint)releases.Length, releases, Marshal.SizeOf<Input>());
+        }
+        return false;
+    }
+
     public bool SendShiftEnd()
     {
         var inputs = new[] { Key(0x10, false), Key(VkEnd, false), Key(VkEnd, true), Key(0x10, true) };

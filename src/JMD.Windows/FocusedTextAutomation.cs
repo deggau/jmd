@@ -81,7 +81,46 @@ public sealed class FocusedTextAutomation(KeyboardAutomation keyboard)
         }
     }
 
-    private static AutomationElement? FindControl(string identifier, IntPtr targetWindow, bool requireFocusable)
+    public bool ClickWorkflowControl(string identifier, IntPtr targetWindow)
+    {
+        var element = FindControl(identifier, targetWindow, requireFocusable: false, requireUnique: true);
+        if (element is null) return false;
+        try
+        {
+            if (!element.Current.IsEnabled || element.Current.IsOffscreen || element.Current.IsPassword) return false;
+            if (element.TryGetCurrentPattern(InvokePattern.Pattern, out var invoke)) ((InvokePattern)invoke).Invoke();
+            else if (element.TryGetCurrentPattern(SelectionItemPattern.Pattern, out var selection)) ((SelectionItemPattern)selection).Select();
+            else if (element.TryGetCurrentPattern(TogglePattern.Pattern, out var toggle)) ((TogglePattern)toggle).Toggle();
+            else
+            {
+                var bounds = element.Current.BoundingRectangle;
+                if (bounds.IsEmpty || !WorkflowWindowAutomation.TryGetBounds(targetWindow, out var windowBounds)) return false;
+                var point = WorkflowRelativePoint.FromScreenPoint(new System.Drawing.Point(
+                    (int)(bounds.Left + bounds.Width / 2), (int)(bounds.Top + bounds.Height / 2)), windowBounds);
+                return WorkflowWindowAutomation.TryClick(targetWindow, point, WorkflowMouseAction.LeftClick);
+            }
+            return true;
+        }
+        catch (Exception exception) when (IsAutomationFailure(exception) || exception is UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+
+    public bool SetWorkflowControlValue(string identifier, string value, IntPtr targetWindow)
+    {
+        var element = FindControl(identifier, targetWindow, requireFocusable: false, requireUnique: true);
+        if (element is null) return false;
+        try
+        {
+            if (!element.Current.IsEnabled || element.Current.IsPassword || element.Current.IsOffscreen ||
+                !element.TryGetCurrentPattern(ValuePattern.Pattern, out var pattern)) return false;
+            var valuePattern = (ValuePattern)pattern;
+            if (valuePattern.Current.IsReadOnly) return false;
+            valuePattern.SetValue(value);
+            return true;
+        }
+        catch (Exception exception) when (IsAutomationFailure(exception) || exception is UnauthorizedAccessException or ArgumentException) { return false; }
+    }
+
+    private static AutomationElement? FindControl(string identifier, IntPtr targetWindow, bool requireFocusable, bool requireUnique = false)
     {
         if (!WorkflowControlIdentifierPolicy.TryParse(identifier, out var parsed)) return null;
         try
@@ -97,6 +136,7 @@ public sealed class FocusedTextAutomation(KeyboardAutomation keyboard)
             };
             foreach (var property in properties)
             {
+                AutomationElement? found = null;
                 var matches = root.FindAll(TreeScope.Descendants,
                     new PropertyCondition(property, parsed.Value, PropertyConditionFlags.IgnoreCase));
                 foreach (AutomationElement element in matches)
@@ -104,8 +144,14 @@ public sealed class FocusedTextAutomation(KeyboardAutomation keyboard)
                     var current = element.Current;
                     var actual = property == AutomationElement.AutomationIdProperty ? current.AutomationId : current.Name;
                     if (string.Equals(actual?.Trim(), parsed.Value, StringComparison.OrdinalIgnoreCase) &&
-                        (!requireFocusable || current.IsEnabled && current.IsKeyboardFocusable)) return element;
+                        (!requireFocusable || current.IsEnabled && current.IsKeyboardFocusable))
+                    {
+                        if (!requireUnique) return element;
+                        if (found is not null) return null;
+                        found = element;
+                    }
                 }
+                if (found is not null) return found;
             }
         }
         catch (Exception exception) when (IsAutomationFailure(exception) || exception is UnauthorizedAccessException or ArgumentException)

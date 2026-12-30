@@ -39,7 +39,19 @@ Não marque uma aplicação como compatível com base apenas em outra aplicaçã
 | Clipboard | Clipboard ocupado, substituído por outro processo ou com formato não suportado | Operação falha com mensagem clara e sem declarar sucesso indevido | Pendente |
 | Snippets | Salvar seleção, buscar pelo título e inserir texto simples | Conteúdo correto é inserido na aplicação que estava ativa | Pendente |
 | Snippets ricos | Inserir conteúdo HTML/RTF em aplicações que aceitam esses formatos | Formatação disponível é preservada; aplicações sem suporte recebem fallback adequado | Pendente |
+| Busca de arquivos | Acionar Ctrl+Alt+L com caminho local/UNC selecionado, entre aspas ou copiado no clipboard | Caminho preenche o escopo, sem virar texto de pesquisa; share indisponível não é consultado para abrir a tela | Pendente |
+| Busca de arquivos | Selecionar arquivos e pastas no Explorer, incluindo grupos e aba ativa com outras abas abertas | Busca usa somente os itens selecionados; clipboard anterior é restaurado e não amplia o escopo | Pendente |
+| Busca de arquivos | Abrir a busca no Explorer sem itens selecionados | Pasta atual preenche o escopo quando identificada; nenhuma aba ambígua é escolhida automaticamente | Pendente |
+| Busca de arquivos | Pesquisar pasta grande em disco/rede, com vários filtros, DBF inválido e cancelamento | Leitura concorrente mantém a interface responsiva, apresenta falhas individuais e respeita cancelamento/limite de resultados | Pendente |
 | Workflows | Abrir programa/URL e executar sequência configurada | Etapas executam na ordem configurada; falhas são visíveis e não deixam estado incorreto | Pendente |
+| Workflow Studio | Abrir workflow antigo com condições, variáveis, perfil Chrome e chamadas de workflows; salvar e reiniciar o JMD | IDs, conexões e configurações continuam iguais; execução mantém o comportamento anterior | Pendente |
+| Workflow Studio | Gravar preenchimento e limpeza de campos, cliques e mudança entre dois aplicativos; salvar, revisar e executar | Valores finais são agrupados por campo, cada janela recebe a interação correta e o rascunho só persiste ao salvar o workflow | Pendente |
+| Workflow Studio | Gravar Ctrl+L, Ctrl+Shift+Tab, Shift+Tab, Enter, colagem e troca de aba no Chrome/Edge | Atalhos mantêm modificadores; abas e campos correspondem à sequência gravada | Pendente |
+| Workflow Studio | Pausar, digitar conteúdo que deve ser omitido, continuar e encerrar; fechar o overlay e o Studio | Interações em pausa não aparecem; hooks e suspensão dos atalhos do JMD são encerrados corretamente | Pendente |
+| Workflow Studio | Preencher campo de senha identificado pela acessibilidade | Conteúdo não aparece nas etapas, no rascunho ou no arquivo salvo | Pendente |
+| Workflow Studio | Arrastar nós com ramificações, conectar Sim/Não, duplicar, desfazer e refazer | IDs permanecem estáveis; conexões inválidas e remoção de destinos referenciados são recusadas | Pendente |
+| Workflow Studio | Gravar clique duplo, botão direito e rolagem em janela movida entre monitores/DPI diferentes | Ação e posição relativa se mantêm; revisar os casos em que o layout mudou | Pendente |
+| Workflow Studio | Salvar enquanto um aplicativo está lento e consultar a fila de gravação | A gravação aguarda as últimas interações, informa a demora e não declara sucesso antes de concluí-las | Pendente |
 | Tarefas | Criar, editar, concluir e reabrir tarefa com checklist, lembrete e anexo | Alterações são persistidas e os itens continuam associados à tarefa correta | Pendente |
 | Persistência | Reiniciar JMD após alterar atalhos, snippets, workflows, tarefas e retenção do histórico | Preferências e dados locais permanecem consistentes; itens vencidos seguem a retenção configurada | Pendente |
 | Voz | Acionar comando e transcrever fala com os mecanismos configurados | Comando ou texto reconhecido corresponde à configuração; ausência de modelo é informada | Pendente |
