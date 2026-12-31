@@ -120,6 +120,7 @@ internal sealed partial class CustomShortcutEditorWindow
         _shortcut.PreviewKeyDown += CaptureShortcut;
         AddField(metadata, "Frases do Jey (opcional)", _phrases, "Uma frase por linha");
         metadata.Children.Add(StudioText("Use {{nome}} nas frases para capturar valores e nas etapas para reutilizá-los.", 11));
+        metadata.Children.Add(BuildWorkflowAppearance());
         metadata.Children.Add(_isComponent);
         metadata.Children.Add(_inputsSummary);
         metadata.Children.Add(StudioText("Componentes recebem valores pelas variáveis de entrada e podem ser chamados por vários fluxos. Edite o componente para atualizar todos os usos.", 11));

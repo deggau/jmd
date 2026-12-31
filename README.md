@@ -7,6 +7,7 @@ O JMD é uma caixa de ferramentas residente para Windows. A paleta e os atalhos 
 - **Paleta e atalhos globais:** pesquisar e executar comandos; atalhos podem ser alterados e comandos desativados.
 - **Ferramentas de texto:** converter listas para SQL `IN`, alterar maiúsculas/minúsculas e formatar ou compactar JSON e XML.
 - **Snippets e rascunhos:** salvar textos pelo título, inserir conteúdo reutilizável e guardar/restaurar rascunhos.
+- **Toolbox por aplicativo:** `Ctrl+Alt+U` mostra botões de comandos e workflows sobre a janela em foco, com posição persistente e ícones configuráveis.
 - **Workflow Studio:** montar workflows em um diagrama, gravar interações do desktop e revisar etapas, condições, variáveis e parâmetros antes de salvar.
 - **Tarefas:** criar e acompanhar tarefas, checklists, lembretes e referências a arquivos ou URLs.
 - **Voz:** acionar comandos e transcrever fala com os mecanismos disponíveis nas configurações do Jey.
@@ -26,6 +27,8 @@ Os recursos disponíveis dependem da configuração e dos dispositivos conectado
 - [Casos de uso](docs/use-cases/README.md)
 - [Testes e validação no Windows](docs/testes/README.md)
 - [API local para Android](docs/api/jmdroid-api.md)
+- [Toolbox por aplicativo](docs/application-toolbox.md)
+- [Ícones dos comandos](docs/assets/command-icons.svg)
 - [Instalador](installer/README.md)
 
 ## Stack e estrutura
@@ -60,6 +63,14 @@ Para classificar workflows antigos salvos como `Open`, execute `./tools/Organize
 Abra **Extensões e total de arquivos** para contar os arquivos do escopo e escolher quais extensões pesquisar. A lista mostra a quantidade por extensão, incluindo **Sem extensão**, e o total selecionado. Use **Marcar todas**, **Desmarcar todas** e **Atualizar contagem**; não é necessário informar um texto para contar os arquivos. A contagem é cancelável e não lê o conteúdo dos arquivos. Ao mudar caminhos, filtros ou a opção de subpastas, atualize a contagem para selecionar novamente as extensões.
 
 A leitura usa de 2 a 8 arquivos em paralelo, conforme o processador. Cada pasta é enumerada uma vez por caminho informado, mesmo com vários filtros de extensão. Arquivos com erro são listados e os demais continuam sendo pesquisados. O cancelamento e o limite de 5.000 resultados são preservados.
+
+## Toolbox por aplicativo
+
+Com um aplicativo em foco, pressione `Ctrl+Alt+U` para mostrar seu toolbox. Inicialmente ele contém apenas **Configurar**. Escolha os comandos e workflows, organize a ordem e opte por ícones compactos ou ícones com nomes. Arraste qualquer borda para reposicionar; a posição é salva em relação à área da janela e acompanha movimentos e redimensionamentos.
+
+O atalho novamente esconde o toolbox daquele aplicativo. Ao mudar de aplicativo, ele desaparece ou é substituído pelo toolbox habilitado do outro software. Perfis, botões, orientação e posição são preservados entre sessões. **Criar workflow no Studio**, nas configurações do toolbox, permite criar uma automação exclusiva do aplicativo e adicioná-la como botão ao salvar.
+
+Os comandos usam ícones vetoriais próprios. Na aba **Workflow** do Studio, use **Escolher imagem** para personalizar o ícone de um workflow ou **Restaurar padrão** para recuperar o desenho padrão. A mesma imagem é usada na paleta e nos toolboxes. Consulte [o guia do toolbox](docs/application-toolbox.md).
 
 ## Workflow Studio
 

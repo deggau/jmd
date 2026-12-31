@@ -355,6 +355,7 @@ public partial class MainWindow : Window
         };
         _foregroundAppHotkeyTimer.Tick += (_, _) => CheckForegroundAppHotkeyScope();
         _foregroundAppHotkeyTimer.Start();
+        InitializeApplicationToolbox();
         RefreshMemoryStatus();
         _benchmarkRecordingTimer.Tick += BenchmarkRecordingTimer_Tick;
         Closing += MainWindow_Closing;
@@ -527,6 +528,8 @@ public partial class MainWindow : Window
         }
         _commands.Add(new CommandRow("createCustomShortcut", "Criar atalho personalizado",
             "Abre o Workflow Studio para criar e editar automações visuais.", "Sem atalho"));
+        _commands.Add(new CommandRow("applicationToolbox", "Toolbox deste aplicativo",
+            "Mostra ou esconde os botões JMD personalizados sobre o aplicativo em foco.", GetShortcut("applicationToolbox")));
         _commands.Add(new CommandRow("workflowStudio", "Workflow Studio · Gravar interações",
             "Abre a toolbox em overlay para gravar, revisar e salvar interações como workflow.", GetShortcut("workflowStudio")));
         foreach (var shortcut in _settings.CustomShortcuts)
@@ -545,7 +548,7 @@ public partial class MainWindow : Window
     private void RegisterConfiguredShortcuts(bool resetRegistrations = false, bool reportCustomFailures = true)
     {
         if (_hotkeys is null) return;
-        if (_hotkeysPausedForSettings || _hotkeysPausedForSearch || _workflowRecording)
+        if (_hotkeysPausedForSettings || _hotkeysPausedForSearch || _workflowRecording || _toolboxConfigurationOpen)
         {
             _hotkeys.UnregisterAll();
             return;
@@ -588,8 +591,11 @@ public partial class MainWindow : Window
             else
                 SetShortcutStatus(id, "Ativo", true);
         }
+        var scopeTarget = ApplicationWindowReader.ReadForeground()?.Handle ?? _previousWindow;
         foreach (var shortcut in _settings.CustomShortcuts)
         {
+            if (_settings.DisabledCommands.Contains(shortcut.Id) || !IsWorkflowAvailableForWindow(shortcut, scopeTarget))
+            { _hotkeys.Unregister(shortcut.Id); continue; }
             if (string.IsNullOrWhiteSpace(shortcut.Shortcut))
             {
                 _hotkeys.Unregister(shortcut.Id);
@@ -1462,8 +1468,16 @@ public partial class MainWindow : Window
 
     private async void CreateCustomShortcutFromDialog(CustomShortcutEntry? existing = null, CustomShortcutEntry? template = null,
         IEnumerable<string>? templatePhrases = null, bool startRecording = false)
+        => await EditCustomShortcutAsync(existing, template, templatePhrases, startRecording);
+
+    private async Task<CustomShortcutEntry?> EditCustomShortcutAsync(CustomShortcutEntry? existing = null, CustomShortcutEntry? template = null,
+        IEnumerable<string>? templatePhrases = null, bool startRecording = false, string? applicationKey = null,
+        string? applicationName = null, IntPtr sourceWindow = default)
     {
-        var initialTarget = existing is null && template is null ? await CaptureSelectedWorkflowTargetAsync() : null;
+        if (sourceWindow != IntPtr.Zero) _previousWindow = sourceWindow;
+        var initialTarget = existing is null && template is null && applicationKey is null ? await CaptureSelectedWorkflowTargetAsync() : null;
+        var previousApplicationKey = existing?.ApplicationKey ?? "";
+        var previousApplicationName = existing?.ApplicationName ?? "";
         (string Name, string Target, string Shortcut, bool FocusIfAlreadyOpen, bool AllowJmdroidExecution, string? IconTarget, string? IconDataUrl, List<CustomWorkflowStep> Steps)? previous = existing is null
             ? null : (existing.Name, existing.Target, existing.Shortcut, existing.FocusIfAlreadyOpen,
                 existing.AllowJmdroidExecution,
@@ -1481,12 +1495,13 @@ public partial class MainWindow : Window
                 Target = draft.Steps.FirstOrDefault(step => IsWorkflowLaunchAction(step.Action))?.Value ?? string.Empty,
                 Shortcut = draft.Shortcut,
                 FocusIfAlreadyOpen = draft.FocusIfAlreadyOpen,
+                ApplicationKey = draft.WorkflowApplicationKey, ApplicationName = draft.WorkflowApplicationName,
                 Steps = draft.Steps
             }, isTestExecution: true, execution: draft.TestExecution), initialTarget, template,
             _commands.Where(command => IsWorkflowInvokableJmdCommand(command.Id))
                 .Select(command => (command.Name, command.Id)),
             _settings.CustomShortcuts.Where(workflow => workflow.Id != existing?.Id)
-                .Select(workflow => (workflow.Name, workflow.Id)));
+                .Select(workflow => (workflow.Name, workflow.Id)), applicationKey, applicationName);
         dialog.InitialWindowHandle = _previousWindow;
         dialog.Components = _settings.CustomShortcuts.Where(workflow => workflow.IsComponent && workflow.Id != existing?.Id)
             .Select(workflow => new WorkflowComponentOption(workflow.Name, workflow.Id, WorkflowEditingPolicy.Inputs(workflow.Steps))).ToArray();
@@ -1510,7 +1525,7 @@ public partial class MainWindow : Window
         bool accepted;
         try { accepted = await dialog.ShowEditorDialogAsync(); }
         finally { _showingDialog = false; }
-        if (!accepted) return;
+        if (!accepted) return null;
 
         var name = dialog.CommandName;
         var steps = dialog.Steps;
@@ -1523,23 +1538,24 @@ public partial class MainWindow : Window
         if (error is not null)
         {
             Notify("JMD", error, false);
-            return;
+            return null;
         }
 
-        var resolvedIcon = await WorkflowIconService.ResolveAsync(steps,
-            existing?.IconTarget, existing?.IconDataUrl);
+        var selectedIcon = dialog.WorkflowIconDataUrl;
 
         var entry = existing ?? new CustomShortcutEntry();
         var wasComponent = entry.IsComponent;
         entry.IsComponent = dialog.IsComponent;
+        entry.ApplicationKey = dialog.WorkflowApplicationKey;
+        entry.ApplicationName = dialog.WorkflowApplicationName;
         entry.Name = name;
         entry.Target = target;
         entry.Steps = steps;
         entry.Shortcut = shortcutText;
         entry.FocusIfAlreadyOpen = focusIfAlreadyOpen;
         entry.AllowJmdroidExecution = allowJmdroidExecution;
-        entry.IconTarget = resolvedIcon?.Target;
-        entry.IconDataUrl = resolvedIcon?.DataUrl;
+        entry.IconTarget = "jmd:workflow";
+        entry.IconDataUrl = selectedIcon;
         if (existing is null) _settings.CustomShortcuts.Add(entry);
         _settings.VoicePhrases[entry.Id] = phrases;
         var settingsPersisted = false;
@@ -1560,7 +1576,7 @@ public partial class MainWindow : Window
             {
                 _hotkeys.Unregister(entry.Id);
                 if (!string.IsNullOrWhiteSpace(entry.Shortcut) && ShortcutParser.TryParse(entry.Shortcut, out var binding, out _) &&
-                    !_settings.DisabledCommands.Contains(entry.Id))
+                    !_settings.DisabledCommands.Contains(entry.Id) && IsWorkflowAvailableForWindow(entry, _previousWindow))
                     _hotkeys.TryRegister(entry.Id, binding!, out _);
             }
             _commandView?.Refresh();
@@ -1577,6 +1593,8 @@ public partial class MainWindow : Window
             else if (!settingsPersisted && previous is not null)
             {
                 entry.IsComponent = wasComponent;
+                entry.ApplicationKey = previousApplicationKey;
+                entry.ApplicationName = previousApplicationName;
                 entry.Name = previous.Value.Name;
                 entry.Target = previous.Value.Target;
                 entry.Shortcut = previous.Value.Shortcut;
@@ -1597,6 +1615,8 @@ public partial class MainWindow : Window
             CriticalErrorLog.Write("Atualizar frases de voz após salvar workflow", exception);
             SetStatus($"O workflow foi salvo, mas as frases de voz não foram atualizadas: {exception.Message}", false);
         }
+        _applicationToolbox?.Invalidate();
+        return settingsPersisted ? entry : null;
     }
 
     private async Task<string?> CaptureSelectedWorkflowTargetAsync()
@@ -1802,7 +1822,7 @@ public partial class MainWindow : Window
     }
 
     private bool IsWorkflowInvokableJmdCommand(string commandId)
-        => commandId is not ("createCustomShortcut" or "workflowStudio" or "disableJmdForApp" or "enableJmdForApp" or "hibernate" or "suspend" or "lock") &&
+        => commandId is not ("applicationToolbox" or "createCustomShortcut" or "workflowStudio" or "disableJmdForApp" or "enableJmdForApp" or "hibernate" or "suspend" or "lock") &&
            _commands.Any(command => command.Id == commandId && !command.IsCustomShortcut);
 
     private void EditCustomCommandButton_Click(object sender, RoutedEventArgs e)
@@ -2372,7 +2392,7 @@ public partial class MainWindow : Window
     [
         "palette", "clipboard", "selection", "upperCase", "lowerCase", "titleCase", "jsonPretty", "jsonCompact",
         "snippets", "saveSnippet", "draftSave", "draftRestore", "repeatNotification", "searchFiles", "copyExplorerPaths", "applicationUsageReport", "todoCreate", "todoAppendSelection", "todoPanel", "todoPanelClose", "screenShare", "desktopScreenShare", "about",
-        "checkUpdates", "transcribe", "createCustomShortcut", "workflowStudio", "disableJmdForApp", "enableJmdForApp",
+        "checkUpdates", "transcribe", "createCustomShortcut", "workflowStudio", "applicationToolbox", "disableJmdForApp", "enableJmdForApp",
         .. SystemPowerCommandCatalog.All.Select(command => command.Id)
     ];
 
@@ -2497,16 +2517,16 @@ public partial class MainWindow : Window
     }
 
     private async Task<bool> HandleHotkeyAsync(string id, VoiceCommandInvocation? voiceCommand = null,
-        IReadOnlyDictionary<string, string>? dynamicVariables = null, string? matchedPhrase = null)
+        IReadOnlyDictionary<string, string>? dynamicVariables = null, string? matchedPhrase = null, IntPtr targetWindow = default, bool workflowCommand = false)
     {
-        if (_workflowRecording) return false;
+        if ((_workflowRecording || _toolboxConfigurationOpen) && !workflowCommand) return false;
         try
         {
             if (voiceCommand is null)
                 ActivationSoundService.PlayShortcutActivated(_settings.ShortcutActivatedSound);
             else
                 ActivationSoundService.PlayVoiceCommandFound(_settings.VoiceCommandFoundSound);
-            _previousWindow = _keyboard.GetForegroundWindow();
+            _previousWindow = targetWindow != IntPtr.Zero ? targetWindow : _keyboard.GetForegroundWindow();
             var succeeded = true;
             switch (id)
             {
@@ -2571,6 +2591,9 @@ public partial class MainWindow : Window
                     succeeded = ExecuteSystemPowerCommand(id);
                     if (succeeded && voiceCommand is not null && SystemPowerCommandCatalog.TryGet(id, out var powerCommand))
                         RecordActionHistory(powerCommand.Name, string.Empty, powerCommand.Description, voiceCommand);
+                    break;
+                case "applicationToolbox":
+                    _applicationToolbox?.Toggle();
                     break;
                 case "workflowStudio":
                     CreateCustomShortcutFromDialog(startRecording: true);
@@ -2688,6 +2711,9 @@ public partial class MainWindow : Window
         var launchedProgram = false;
         try
         {
+            var scopeWindow = execution.WindowHandle != IntPtr.Zero ? execution.WindowHandle : _previousWindow;
+            if (!IsWorkflowAvailableForWindow(shortcut, scopeWindow))
+                throw new InvalidOperationException($"Este workflow é exclusivo de {shortcut.ApplicationName}. Ative uma janela desse aplicativo.");
             if (!await _keyboard.WaitForModifiersReleasedAsync())
                 throw new InvalidOperationException("Solte as teclas modificadoras para iniciar o workflow.");
             var steps = shortcut.Steps ?? [];
@@ -2891,7 +2917,7 @@ public partial class MainWindow : Window
                             throw new InvalidOperationException("O comando selecionado não pode ser chamado por um workflow.");
                         if (_settings.DisabledCommands.Contains(step.Value))
                             throw new InvalidOperationException("Ative o comando selecionado em Gerenciar atalhos antes de usá-lo no workflow.");
-                        if (!await HandleHotkeyAsync(step.Value))
+                        if (!await HandleHotkeyAsync(step.Value, targetWindow: activeWorkflowWindow, workflowCommand: true))
                             throw new InvalidOperationException("O comando do JMD não foi concluído.");
                         break;
                     case "CallWorkflow":
@@ -8131,7 +8157,9 @@ public partial class MainWindow : Window
                 phrases.Any(phrase => phrase.Contains(query, StringComparison.CurrentCultureIgnoreCase));
 
             command.SearchRank = query.Length == 0 || exactMatch ? 0 : startsWithMatch ? 1 : 2;
-            command.Visible = query.Length == 0 || containsMatch || command.Id == dynamicMatch?.CommandId;
+            var workflow = _settings.CustomShortcuts.FirstOrDefault(workflow => workflow.Id == command.Id);
+            command.Visible = (workflow is null || IsWorkflowAvailableForWindow(workflow, _previousWindow)) &&
+                (query.Length == 0 || containsMatch || command.Id == dynamicMatch?.CommandId);
         }
         _commandView?.Refresh();
     }
@@ -8612,7 +8640,7 @@ public partial class MainWindow : Window
 
     private void MainWindow_Closing(object? sender, CancelEventArgs e)
     {
-        if (_closingForExit) return;
+        if (_closingForExit) { _applicationToolbox?.Dispose(); return; }
         e.Cancel = true;
         HideToBackground();
     }
@@ -8741,7 +8769,7 @@ public partial class MainWindow : Window
         }
     }
 
-    public void PrepareForExit() => _closingForExit = true;
+    public void PrepareForExit() { _closingForExit = true; _applicationToolbox?.Dispose(); }
 
     public void DisposeServices()
     {
@@ -8862,7 +8890,7 @@ internal sealed class CommandRow(string id, string name, string description, str
     private bool _isCustomShortcut;
     private string? _iconDataUrl;
     private string _iconGlyph = "◇";
-    private System.Windows.Media.ImageSource? _iconImage;
+    private System.Windows.Media.ImageSource? _iconImage = CommandIconService.Image(id);
     public bool IsCustomShortcut { get => _isCustomShortcut; set { _isCustomShortcut = value; Changed(nameof(IsCustomShortcut)); } }
     public string? IconDataUrl
     {
@@ -8870,7 +8898,7 @@ internal sealed class CommandRow(string id, string name, string description, str
         set
         {
             _iconDataUrl = value;
-            _iconImage = WorkflowIconService.ToImageSource(value);
+            _iconImage = CommandIconService.Image(Id, value);
             Changed(nameof(IconDataUrl));
             Changed(nameof(IconImage));
             Changed(nameof(HasIcon));

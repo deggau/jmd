@@ -524,6 +524,7 @@ internal sealed class UserSettings
     public string JeyEnglishModel { get; set; } = "vosk";
     public List<SnippetEntry> Snippets { get; set; } = [];
     public List<CustomShortcutEntry> CustomShortcuts { get; set; } = [];
+    public List<ApplicationToolboxProfile> ApplicationToolboxes { get; set; } = [];
     public List<JmdroidPairedDevice> JmdroidDevices { get; set; } = [];
     public bool JmdroidUseHttp { get; set; }
     public bool DesktopNetworkDiscoveryEnabled { get; set; } = true;
@@ -541,6 +542,7 @@ internal sealed class UserSettings
     public Dictionary<string, string> Shortcuts { get; set; } = new(StringComparer.Ordinal)
     {
         ["palette"] = ShortcutDefaults.ForCommand("palette"),
+        ["applicationToolbox"] = ShortcutDefaults.ForCommand("applicationToolbox"),
         ["clipboard"] = ShortcutDefaults.ForCommand("clipboard"),
         ["selection"] = ShortcutDefaults.ForCommand("selection"),
         ["upperCase"] = ShortcutDefaults.ForCommand("upperCase"),
@@ -599,6 +601,8 @@ internal sealed class SnippetEntry
 
 internal sealed class CustomShortcutEntry
 {
+    public string ApplicationKey { get; set; } = "";
+    public string ApplicationName { get; set; } = "";
     public bool IsComponent { get; set; }
     public string Id { get; set; } = $"custom:{Guid.NewGuid():N}";
     public string Name { get; set; } = string.Empty;
@@ -672,6 +676,10 @@ internal sealed class SettingsStore
                     loaded.DisabledCommands ??= new HashSet<string>(StringComparer.Ordinal);
                     loaded.Snippets ??= [];
                     loaded.CustomShortcuts ??= [];
+                    loaded.Shortcuts.TryAdd("applicationToolbox", ShortcutDefaults.ForCommand("applicationToolbox"));
+                    loaded.ApplicationToolboxes = (loaded.ApplicationToolboxes ?? []).Where(profile => profile is not null && !string.IsNullOrWhiteSpace(profile.ApplicationKey))
+                        .DistinctBy(profile => profile.ApplicationKey, StringComparer.OrdinalIgnoreCase).ToList();
+                    foreach (var profile in loaded.ApplicationToolboxes) ApplicationToolboxPolicy.NormalizeProfile(profile);
                     loaded.JmdroidDevices ??= [];
                     loaded.JmdroidScreenShareMaxFps = JmdroidScreenSharePolicy.NormalizeFramesPerSecond(loaded.JmdroidScreenShareMaxFps);
                     loaded.WorkflowVariables ??= [];

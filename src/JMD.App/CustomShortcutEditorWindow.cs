@@ -88,8 +88,13 @@ internal sealed partial class CustomShortcutEditorWindow : Window
         IEnumerable<string>? variableNames = null, Func<CustomShortcutEditorWindow, string?>? validate = null,
         Func<CustomShortcutEditorWindow, Task<bool>>? testWorkflow = null, string? initialTarget = null, CustomShortcutEntry? template = null,
         IEnumerable<(string Name, string Id)>? workflowCommandOptions = null,
-        IEnumerable<(string Name, string Id)>? workflowCallOptions = null)
+        IEnumerable<(string Name, string Id)>? workflowCallOptions = null,
+        string? applicationKey = null, string? applicationName = null)
     {
+        _workflowIconDataUrl = (existing ?? template)?.IconDataUrl;
+        _applicationScopeKey = applicationKey ?? (existing ?? template)?.ApplicationKey ?? "";
+        _applicationScopeName = applicationName ?? (existing ?? template)?.ApplicationName ?? "";
+        _restrictToApplication = _applicationScopeKey.Length > 0;
         _validate = validate;
         _testWorkflow = testWorkflow;
         _workflowCommandOptions = (workflowCommandOptions ?? []).Select(option => new WorkflowJmdCommandOption(option.Name, option.Id)).ToArray();

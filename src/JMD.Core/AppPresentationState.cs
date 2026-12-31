@@ -152,6 +152,7 @@ public static class ShortcutDefaults
     public static string ForCommand(string commandId) => commandId switch
     {
         "palette" => "Alt+J",
+        "applicationToolbox" => "Ctrl+Alt+U",
         "clipboard" => "Ctrl+Shift+I",
         "selection" => "Ctrl+Alt+I",
         "upperCase" => "Ctrl+Shift+U",
