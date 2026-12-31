@@ -1,7 +1,8 @@
 namespace JMD.Core;
 
 public sealed record WorkflowStudioAction(string Action, string Name, string Category, string Hint);
-public sealed record WorkflowRecordedStep(string Action, string Value, string DisplayText = "", string MouseAction = "LeftClick", int RepeatCount = 1, bool ReplacesPreviousClick = false);
+public sealed record WorkflowRecordedStep(string Action, string Value, string DisplayText = "", string MouseAction = "LeftClick", int RepeatCount = 1, bool ReplacesPreviousClick = false,
+    string WindowBounds = "", string MonitorDeviceName = "", string CapturedMonitorBounds = "", string WindowState = "Normal");
 public sealed record WorkflowRecordingEvent(string WindowTarget, WorkflowRecordedStep Step, bool IsSensitive = false, int Generation = 0);
 
 /// <summary>Turns explicitly recorded interactions into the same steps used by existing workflows.</summary>
@@ -79,6 +80,9 @@ public static class WorkflowStudioPolicy
         new("OpenUrl", "Abrir site", "Aplicativos", "Navegue para um endereço HTTP ou HTTPS."),
         new("WaitWindow", "Mudar de janela", "Aplicativos", "Aguarde e ative uma janela pelo título ou processo."),
         new("PositionWindow", "Organizar janela", "Aplicativos", "Posicione a janela no monitor escolhido."),
+        new("MaximizeWindow", "Maximizar janela", "Aplicativos", "Maximize a janela ativa ou uma janela pelo título ou processo."),
+        new("ResizeWindow", "Mover e redimensionar janela", "Aplicativos", "Defina X, Y, largura e altura da janela em pixels da tela."),
+        new("PrepareWindow", "Preparar janela gravada", "Aplicativos", "Restaure monitor, posição, tamanho e estado; aguarde a janela e um controle ficarem prontos."),
         new("ClickControl", "Clicar em controle", "Interação", "Clique pelo ID ou nome acessível, sem depender da posição."),
         new("Focus", "Focar campo", "Interação", "Leve o foco ao campo ou botão escolhido."),
         new("SetControlValue", "Preencher campo", "Interação", "Substitua o valor de um campo pelo texto configurado."),
@@ -101,18 +105,37 @@ public static class WorkflowStudioPolicy
         new("Speak", "Falar", "JMD", "Leia um texto em voz alta."),
         new("ListenVoice", "Ouvir resposta", "JMD", "Capture uma resposta por voz."),
         new("Notify", "Notificar", "JMD", "Mostre uma notificação."),
-        new("RunCommand", "Executar comando JMD", "JMD", "Execute um dos comandos disponíveis do JMD.")
+        new("RunCommand", "Executar comando JMD", "JMD", "Execute um dos comandos disponíveis do JMD."),
+        new("ClickImage", "Clicar por imagem", "Reconhecimento visual", "Localize uma imagem única na janela e clique no centro."),
+        new("WaitImage", "Aguardar imagem", "Reconhecimento visual", "Aguarde uma imagem aparecer na janela."),
+        new("ReadScreenText", "Ler texto da tela (OCR)", "Reconhecimento visual", "Leia uma região com o OCR local do Windows."),
+        new("Repeat", "Repetir N vezes", "Repetição", "Adicione ações até Fim da repetição."),
+        new("ForEach", "Para cada linha", "Repetição", "Percorra as linhas de uma lista usando uma variável."),
+        new("EndLoop", "Fim da repetição", "Repetição", "Finalize o bloco de repetição mais próximo.")
     ];
 
     public static string Label(string action) => action == "Open" ? "Abrir arquivo ou site" : Actions.FirstOrDefault(item => item.Action == action)?.Name ?? action;
 
     public static IReadOnlyList<CustomWorkflowStep> ImportRecording(IEnumerable<WorkflowRecordedStep> recording)
-        => recording.Select(step => new CustomWorkflowStep
+    {
+        var imported = recording.Select(step => new CustomWorkflowStep
         {
             Action = step.Action, Value = step.Value, DisplayText = step.DisplayText, MouseAction = step.MouseAction,
+            WindowBounds = step.WindowBounds, MonitorDeviceName = step.MonitorDeviceName,
+            CapturedMonitorBounds = step.CapturedMonitorBounds, WindowState = step.WindowState,
             RepeatCount = step.RepeatCount, RecordedLiteral = step.Action is "Type" or "SetControlValue",
             DelayMilliseconds = step.Action is "Click" or "ClickControl" ? 150 : 0
         }).ToArray();
+        for (var index = 0; index < imported.Length; index++)
+        {
+            if (imported[index].Action != "PrepareWindow") continue;
+            var nextInteraction = imported.Skip(index + 1).TakeWhile(step => step.Action is not ("WaitWindow" or "PrepareWindow" or "Open" or "OpenProgram" or "OpenUrl"))
+                .FirstOrDefault(step => step.Action is "Focus" or "ClickControl" or "SetControlValue" or "ReadControl" or "Click" or "Key" or "Shortcut" or "Type");
+            if (nextInteraction?.Action is "Focus" or "ClickControl" or "SetControlValue" or "ReadControl")
+                imported[index].ReadyControl = nextInteraction.Value;
+        }
+        return imported;
+    }
 
     public static bool HasValidForwardTargets(IReadOnlyList<string> ids, IEnumerable<(string Source, string Target)> connections)
     {

@@ -34,6 +34,11 @@ public sealed class WorkflowInteractionRecorder : IDisposable
     private AutomationElement? _lastFocusedElement;
     private IntPtr _lastFocusedWindow;
     private int _lastGeneration = -1;
+    private readonly HashSet<uint> _shortcutKeysDown = [];
+    private IntPtr _lastExternalWindow;
+    private IntPtr _preparedWindow;
+    private volatile bool _captureWindowLayout = true;
+    public bool CaptureWindowLayout { get => _captureWindowLayout; set => _captureWindowLayout = value; }
 
     public event Action<WorkflowRecordingEvent>? Interaction;
     public event Action<string>? Notice;
@@ -62,7 +67,7 @@ public sealed class WorkflowInteractionRecorder : IDisposable
 
     public void SetPaused(bool paused)
     {
-        lock (_sync) { _paused = paused; _generation++; _observedWindow = IntPtr.Zero; _observedTitle = ""; }
+        lock (_sync) { _paused = paused; _generation++; _observedWindow = IntPtr.Zero; _observedTitle = ""; _shortcutKeysDown.Clear(); }
     }
 
     private void ObserveWindow()
@@ -70,12 +75,14 @@ public sealed class WorkflowInteractionRecorder : IDisposable
         if (_paused || _disposed || _stopping) return;
         var window = GetForegroundWindow();
         if (!IsExternalWindow(window)) return;
+        _lastExternalWindow = window;
         var title = ReadTitle(window);
         lock (_sync)
         {
             if (_paused || _disposed || _stopping || window == _observedWindow && title == _observedTitle) return;
             _observedWindow = window; _observedTitle = title;
-            Enqueue(new("Window", window, title, default, 0, 0, ShortcutModifiers.None, _generation, 0));
+            WorkflowWindowPreparation.TryCapture(window, out var layout);
+            Enqueue(new("Window", window, title, default, 0, 0, ShortcutModifiers.None, _generation, 0, Layout: layout));
         }
     }
 
@@ -96,12 +103,22 @@ public sealed class WorkflowInteractionRecorder : IDisposable
             var window = GetForegroundWindow();
             var kind = message.ToInt32();
             var modifiers = ReadModifiers();
+            // A shortcut's key-up must never become a text event when Ctrl/Alt
+            // was released first. This is common with OEM punctuation keys.
+            lock (_sync)
+            {
+                if (kind is 0x0101 or 0x0105 && _shortcutKeysDown.Remove(key.VirtualKey))
+                    return CallNextHookEx(IntPtr.Zero, code, message, data);
+            }
             if ((key.Flags & 0x10) == 0 && IsExternalWindow(window) && !IsModifier(key.VirtualKey))
             {
+                _lastExternalWindow = window;
                 var textKey = IsTextKey(key.VirtualKey) || key.VirtualKey == 0x08;
                 var paste = key.VirtualKey == 0x56 && modifiers == ShortcutModifiers.Control || key.VirtualKey == 0x2D && modifiers == ShortcutModifiers.Shift;
                 var shortcut = !paste && ((modifiers & ~ShortcutModifiers.Shift) != ShortcutModifiers.None || !textKey && modifiers != ShortcutModifiers.None);
                 if (paste) textKey = true;
+                if (shortcut && kind is 0x0100 or 0x0104)
+                    lock (_sync) _shortcutKeysDown.Add(key.VirtualKey);
                 if ((kind is 0x0100 or 0x0104) && (shortcut || !textKey) || (kind is 0x0101 or 0x0105) && !shortcut && textKey)
                     Enqueue(new(shortcut ? "Shortcut" : textKey ? "Text" : "Key", window, ReadTitle(window), default,
                         key.VirtualKey, key.ScanCode, modifiers, _generation, key.Time, (GetKeyState(0x14) & 1) != 0));
@@ -114,10 +131,12 @@ public sealed class WorkflowInteractionRecorder : IDisposable
     {
         if (code >= 0 && !_paused && !_disposed && !_stopping && message.ToInt32() is 0x0201 or 0x0204 or 0x020A)
         {
+            using var dpi = new WorkflowDpiScope();
             var mouse = Marshal.PtrToStructure<MouseData>(data);
             var window = GetAncestor(WindowFromPoint(mouse.Point), 2);
             if ((mouse.Flags & 0x03) == 0 && IsExternalWindow(window))
             {
+                _lastExternalWindow = window;
                 var kind = message.ToInt32() switch { 0x0204 => "RightClick", 0x020A => (short)(mouse.Data >> 16) > 0 ? "ScrollUp" : "ScrollDown", _ => "LeftClick" };
                 if (kind == "LeftClick")
                 {
@@ -125,7 +144,12 @@ public sealed class WorkflowInteractionRecorder : IDisposable
                         Math.Abs(mouse.Point.X - _lastLeftPoint.X) <= 4 && Math.Abs(mouse.Point.Y - _lastLeftPoint.Y) <= 4) kind = "DoubleClick";
                     _lastLeftTime = kind == "DoubleClick" ? 0 : mouse.Time; _lastLeftPoint = mouse.Point;
                 }
-                Enqueue(new(kind, window, ReadTitle(window), mouse.Point, 0, 0, ShortcutModifiers.None, _generation, mouse.Time));
+                if (WorkflowWindowAutomation.TryGetBounds(window, out var bounds))
+                {
+                    WorkflowWindowPreparation.TryCapture(window, out var layout);
+                    Enqueue(new(kind, window, ReadTitle(window), mouse.Point, 0, 0, ShortcutModifiers.None, _generation, mouse.Time,
+                        RelativePoint: WorkflowRelativePoint.FromScreenPoint(mouse.Point, bounds), Layout: layout));
+                }
             }
         }
         return CallNextHookEx(IntPtr.Zero, code, message, data);
@@ -143,7 +167,19 @@ public sealed class WorkflowInteractionRecorder : IDisposable
                     var window = WorkflowWindowAutomation.FindWindowByHandle(item.Window);
                     if (window is null) continue;
                     var target = string.IsNullOrWhiteSpace(item.Title) ? $"process:{window.ProcessName}" : item.Title;
-                    if (_lastGeneration != item.Generation) { _lastGeneration = item.Generation; _lastFocusedSelector = ""; _lastFocusedValue = ""; _lastFocusedElement = null; }
+                    if (_lastGeneration != item.Generation) { _lastGeneration = item.Generation; _lastFocusedSelector = ""; _lastFocusedValue = ""; _lastFocusedElement = null; _preparedWindow = IntPtr.Zero; }
+                    if (!CaptureWindowLayout) _preparedWindow = IntPtr.Zero;
+                    else if (_preparedWindow != item.Window)
+                    {
+                        var layout = item.Layout;
+                        if (layout is null) WorkflowWindowPreparation.TryCapture(item.Window, out layout);
+                        if (layout is not null)
+                        {
+                            Emit(item, target, new("WaitWindow", target));
+                            Emit(item, target, PreparationStep(target, layout));
+                            _preparedWindow = item.Window;
+                        }
+                    }
                     if (item.Kind == "Window") { Emit(item, target, new("WaitWindow", target)); continue; }
                     if (item.Kind is "Text" or "Shortcut" or "Key")
                     {
@@ -189,8 +225,7 @@ public sealed class WorkflowInteractionRecorder : IDisposable
                         Emit(item, target, new("OpenProgram", command, ReplacesPreviousClick: true));
                         continue;
                     }
-                    if (!WorkflowWindowAutomation.TryGetBounds(item.Window, out var bounds)) continue;
-                    var point = WorkflowRelativePoint.FromScreenPoint(item.Point, bounds);
+                    if (item.RelativePoint is not { } point) continue;
                     var element = AutomationElement.FromPoint(new System.Windows.Point(item.Point.X, item.Point.Y));
                     if (element?.Current.ProcessId != window.ProcessId) element = null;
                     if (element is not null && element.Current.IsPassword) { Emit(item, target, new("Click", ""), sensitive: true); continue; }
@@ -221,6 +256,23 @@ public sealed class WorkflowInteractionRecorder : IDisposable
     {
         if (!_paused && !_disposed && item.Generation == _generation) Interaction?.Invoke(new(window, step, sensitive, item.Generation));
     }
+
+    public bool TryCaptureWindowPreparation(out WorkflowRecordingEvent? interaction)
+    {
+        interaction = null;
+        var window = _lastExternalWindow;
+        if (!IsExternalWindow(window) || !WorkflowWindowPreparation.TryCapture(window, out var layout) || layout is null) return false;
+        var details = WorkflowWindowAutomation.FindWindowByHandle(window);
+        if (details is null) return false;
+        var target = ReadTitle(window);
+        if (target.Length == 0) target = $"process:{details.ProcessName}";
+        interaction = new(target, PreparationStep(target, layout));
+        return true;
+    }
+
+    private static WorkflowRecordedStep PreparationStep(string target, WorkflowWindowLayout layout)
+        => new("PrepareWindow", target, WindowBounds: layout.Bounds, MonitorDeviceName: layout.MonitorDeviceName,
+            CapturedMonitorBounds: layout.MonitorBounds, WindowState: layout.State);
 
     private static string UniqueIdentifier(AutomationElement element, IntPtr window)
     {
@@ -277,7 +329,7 @@ public sealed class WorkflowInteractionRecorder : IDisposable
         _cancellation.Dispose();
     }
 
-    private sealed record RawInteraction(string Kind, IntPtr Window, string Title, DrawingPoint Point, uint VirtualKey, uint ScanCode, ShortcutModifiers Modifiers, int Generation, uint Time, bool CapsLock = false);
+    private sealed record RawInteraction(string Kind, IntPtr Window, string Title, DrawingPoint Point, uint VirtualKey, uint ScanCode, ShortcutModifiers Modifiers, int Generation, uint Time, bool CapsLock = false, WorkflowRelativePoint? RelativePoint = null, WorkflowWindowLayout? Layout = null);
     private delegate IntPtr HookProc(int code, IntPtr message, IntPtr data);
     [StructLayout(LayoutKind.Sequential)] private struct KeyData { public uint VirtualKey, ScanCode, Flags, Time; public UIntPtr Extra; }
     [StructLayout(LayoutKind.Sequential)] private struct MouseData { public DrawingPoint Point; public uint Data, Flags, Time; public UIntPtr Extra; }

@@ -1,3 +1,4 @@
+using ComboBox = System.Windows.Controls.ComboBox;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -42,23 +43,32 @@ internal sealed partial class CustomShortcutEditorWindow
     {
         var layout = new DockPanel { Margin = new Thickness(0, 12, 0, 0) };
         var toolbar = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
-        AddStudioButton(toolbar, "● Recording…", BeginRecording, primary: true);
+        AddStudioButton(toolbar, "● Gravar interações", BeginRecording, primary: true);
         AddStudioButton(toolbar, "▶ Testar workflow", async () => await TestStudioWorkflowAsync());
         AddStudioButton(toolbar, "Inspecionar controle", () => OpenControlInspector());
         _undoButton = AddStudioButton(toolbar, "↶ Desfazer etapa", UndoStep);
         _redoButton = AddStudioButton(toolbar, "↷ Refazer etapa", RedoStep);
+        AddProductivityToolbar(toolbar);
         DockPanel.SetDock(toolbar, Dock.Top); layout.Children.Add(toolbar);
 
+        var diagnostics = new DockPanel();
+        diagnostics.Children.Add(StudioText("RESULTADOS · selecione uma linha para abrir a etapa", 10, true));
+        DockPanel.SetDock(diagnostics.Children[0], Dock.Top);
+        diagnostics.Children.Add(_diagnostics);
+        DockPanel.SetDock(diagnostics, Dock.Bottom); layout.Children.Add(diagnostics);
         var grid = new Grid();
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(220) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 300 });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(360), MinWidth = 310 });
         var library = new DockPanel { Margin = new Thickness(0, 0, 10, 0) };
         var libraryHeading = new StackPanel();
+        var section = new ComboBox { ItemsSource = new[] { "Ações", "Exemplos comuns", "Componentes" }, SelectedIndex = 0,
+            Padding = new Thickness(6), Margin = new Thickness(0, 6, 0, 0) };
         libraryHeading.Children.Add(StudioText("BIBLIOTECA DE AÇÕES", 12, true));
         var filter = CreateBox(36); filter.Margin = new Thickness(0, 10, 0, 10);
         filter.ToolTip = "Pesquisar ações por nome ou categoria";
         System.Windows.Automation.AutomationProperties.SetName(filter, "Pesquisar ações");
+        libraryHeading.Children.Add(section);
         libraryHeading.Children.Add(filter);
         DockPanel.SetDock(libraryHeading, Dock.Top); library.Children.Add(libraryHeading);
         var palette = new StackPanel();
@@ -67,6 +77,11 @@ internal sealed partial class CustomShortcutEditorWindow
         {
             palette.Children.Clear();
             var query = filter.Text.Trim();
+            if (section.SelectedIndex != 0)
+            {
+                AddExamplePalette(palette, query, examples: section.SelectedIndex == 1);
+                return;
+            }
             var groups = WorkflowStudioPolicy.Actions.Where(action => $"{action.Name} {action.Category} {action.Hint}".Contains(query, StringComparison.OrdinalIgnoreCase)).GroupBy(action => action.Category);
             foreach (var group in groups)
             {
@@ -79,6 +94,8 @@ internal sealed partial class CustomShortcutEditorWindow
                 }
             }
         }
+        RefreshPalette = RenderPalette;
+        section.SelectionChanged += (_, _) => RenderPalette();
         filter.TextChanged += (_, _) => RenderPalette(); RenderPalette();
         grid.Children.Add(library);
 
@@ -95,10 +112,6 @@ internal sealed partial class CustomShortcutEditorWindow
         var properties = new TabControl { Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), BorderBrush = Brushes.DimGray };
         _propertiesTabs = properties;
         var stepForm = new DockPanel { Margin = new Thickness(10) };
-        var apply = MakeButton("Aplicar alterações ao diagrama", true);
-        apply.Margin = new Thickness(0, 0, 0, 10);
-        apply.Click += (_, _) => { SyncSteps(); CommitEdit(); RenderStudioGraph(); StudioStatus("Etapa atualizada."); };
-        DockPanel.SetDock(apply, Dock.Bottom); stepForm.Children.Add(apply);
         stepForm.Children.Add(new ScrollViewer { Content = _stepsPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled });
         properties.Items.Add(new TabItem { Header = "Etapa selecionada", Content = stepForm });
         var metadata = new StackPanel { Margin = new Thickness(12) };
@@ -107,11 +120,14 @@ internal sealed partial class CustomShortcutEditorWindow
         _shortcut.PreviewKeyDown += CaptureShortcut;
         AddField(metadata, "Frases do Jey (opcional)", _phrases, "Uma frase por linha");
         metadata.Children.Add(StudioText("Use {{nome}} nas frases para capturar valores e nas etapas para reutilizá-los.", 11));
+        metadata.Children.Add(_isComponent);
+        metadata.Children.Add(_inputsSummary);
+        metadata.Children.Add(StudioText("Componentes recebem valores pelas variáveis de entrada e podem ser chamados por vários fluxos. Edite o componente para atualizar todos os usos.", 11));
         metadata.Children.Add(_focusIfAlreadyOpen); metadata.Children.Add(_blockJmdroidExecution);
         var variables = variableNames?.OrderBy(name => name).ToArray() ?? [];
         if (variables.Length > 0) metadata.Children.Add(StudioText("Variáveis disponíveis: " + string.Join(", ", variables.Select(name => $"{{{{{name}}}}}")), 11));
-        metadata.Children.Add(StudioText("Os workflows existentes usam o mesmo executor. Condições, variáveis, perfis do Chrome e chamadas de workflows continuam disponíveis na biblioteca.", 11));
         properties.Items.Add(new TabItem { Header = "Workflow", Content = new ScrollViewer { Content = metadata, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
+        properties.Items.Add(new TabItem { Header = "Variáveis", Content = _variableValues });
         if (_name.Text.Length == 0) properties.SelectedIndex = 1;
         Grid.SetColumn(properties, 2); grid.Children.Add(properties);
         layout.Children.Add(grid);
@@ -122,8 +138,9 @@ internal sealed partial class CustomShortcutEditorWindow
     {
         _studioCanvas.Children.Clear();
         _studioCount.Text = $"{_steps.Count} etapa(s) · arraste para reordenar";
-        _studioCanvas.Width = 570;
-        _studioCanvas.Height = Math.Max(420, _steps.Count * 164 + 110);
+        _inputsSummary.Text = "Entradas: " + string.Join(", ", WorkflowEditingPolicy.Inputs(_steps.Select(ToModel)));
+        _studioCanvas.Width = _compact ? 340 : 570;
+        _studioCanvas.Height = Math.Max(420, _steps.Count * NodeStride + 110);
         if (_steps.Count == 0)
         {
             var empty = StudioText("Comece pelo seu jeito de trabalhar\n\nGrave uma sequência no computador ou adicione ações pela biblioteca.\n\nDepois selecione cada etapa para revisar seus alvos, valores e conexões.", 15);
@@ -133,6 +150,7 @@ internal sealed partial class CustomShortcutEditorWindow
         for (var i = 0; i < _steps.Count; i++)
         {
             var step = _steps[i];
+            if (_compact) continue;
             if (step.Action is "IfControl" or "IfVariable")
             {
                 DrawEdge(i, ResolveTarget(step.TrueTargetStepId, i + 1), "Sim", Brushes.LightGreen, 390);
@@ -145,23 +163,26 @@ internal sealed partial class CustomShortcutEditorWindow
         {
             var index = i; var step = _steps[i];
             var body = new StackPanel();
-            body.Children.Add(StudioText($"{i + 1:00}   {WorkflowStudioPolicy.Label(step.Action)}", 13, true));
-            var summary = step.Action == "SetControlValue" ? step.Value : step.Value.Replace('\r', ' ').Replace('\n', ' ');
+            body.Children.Add(StudioText($"{i + 1:00}   {(step.Breakpoint ? "⏸ " : "")}{WorkflowStudioPolicy.Label(step.Action)}", 13, true));
+            var summary = WorkflowEditingPolicy.Summary(ToModel(step));
+            if (step.Group.Length > 0) summary = $"[{step.Group}] {summary}";
+            if (_progress.TryGetValue(step.Id, out var executionProgress)) summary = $"{WorkflowExecutionSession.StateLabel(executionProgress.State)} · {executionProgress.ElapsedMilliseconds} ms · {summary}";
             if (summary.Length > 100) summary = summary[..100] + "…";
             var preview = StudioText(summary.Length == 0 ? "Selecione para configurar" : summary, 11);
-            preview.MaxHeight = 32; preview.Margin = new Thickness(0, 6, 0, 6); body.Children.Add(preview);
-            if (step.Action is "IfControl" or "IfVariable" or "Jump")
+            preview.MaxHeight = _compact ? 18 : 32; preview.Margin = new Thickness(0, _compact ? 2 : 6, 0, 0); body.Children.Add(preview);
+            if (!_compact && step.Action is "IfControl" or "IfVariable" or "Jump")
             {
                 var routes = new WrapPanel();
                 if (step.Action == "Jump") AddRouteButton(routes, "Conectar destino", step.Id, "Jump");
                 else { AddRouteButton(routes, "Sim →", step.Id, "True"); AddRouteButton(routes, "Não →", step.Id, "False"); }
                 body.Children.Add(routes);
             }
-            var node = new Border { Width = 310, Height = 126, Padding = new Thickness(12), CornerRadius = new CornerRadius(10),
-                Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), BorderBrush = index == _selectedIndex ? Brushes.YellowGreen : Brushes.DimGray,
+            var node = new Border { Width = 310, Height = NodeHeight, Padding = new Thickness(_compact ? 6 : 12), CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(Color.FromRgb(34, 37, 45)), BorderBrush = _progress.GetValueOrDefault(step.Id)?.State == "failed" ? Brushes.OrangeRed :
+                    index == _selectedIndex || _selectedSteps.Contains(step.Id) ? Brushes.YellowGreen : Brushes.DimGray,
                 BorderThickness = new Thickness(index == _selectedIndex ? 2 : 1), Child = body, Cursor = System.Windows.Input.Cursors.Hand,
-                AllowDrop = true, ToolTip = step.Value, Focusable = true };
-            Canvas.SetLeft(node, 30); Canvas.SetTop(node, 28 + i * 164); _studioCanvas.Children.Add(node);
+                Opacity = step.Disabled ? .5 : 1, AllowDrop = true, ToolTip = step.Value, Focusable = true };
+            Canvas.SetLeft(node, _compact ? 10 : 30); Canvas.SetTop(node, 28 + i * NodeStride); _studioCanvas.Children.Add(node);
             Point? dragStart = null;
             node.MouseLeftButtonDown += (_, e) => { dragStart = e.GetPosition(node); node.Focus(); };
             node.MouseMove += (_, e) =>
@@ -172,7 +193,16 @@ internal sealed partial class CustomShortcutEditorWindow
                 dragStart = null;
                 System.Windows.DragDrop.DoDragDrop(node, new DataObject("JMD.WorkflowStep", step.Id), DragDropEffects.Move);
             };
-            node.MouseLeftButtonUp += (_, e) => { dragStart = null; SelectStudioStep(index); e.Handled = true; };
+            node.MouseLeftButtonUp += (_, e) =>
+            {
+                dragStart = null;
+                if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+                { if (!_selectedSteps.Add(step.Id)) _selectedSteps.Remove(step.Id); RenderStudioGraph(); }
+                else if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift))
+                { for (var selected = Math.Min(_selectedIndex, index); selected <= Math.Max(_selectedIndex, index); selected++) _selectedSteps.Add(_steps[selected].Id); RenderStudioGraph(); }
+                else { _selectedSteps.Clear(); _selectedSteps.Add(step.Id); SelectStudioStep(index); }
+                e.Handled = true;
+            };
             node.KeyDown += (_, e) => { if (e.Key == Key.Enter) { SelectStudioStep(index); e.Handled = true; } };
             node.Drop += (_, e) =>
             {
@@ -182,7 +212,7 @@ internal sealed partial class CustomShortcutEditorWindow
                 e.Handled = true;
             };
         }
-        var end = StudioText("FIM", 11, true); Canvas.SetLeft(end, 160); Canvas.SetTop(end, 35 + _steps.Count * 164); _studioCanvas.Children.Add(end);
+        var end = StudioText("FIM", 11, true); Canvas.SetLeft(end, 160); Canvas.SetTop(end, 35 + _steps.Count * NodeStride); _studioCanvas.Children.Add(end);
         UpdateHistoryButtons();
     }
 
@@ -190,8 +220,8 @@ internal sealed partial class CustomShortcutEditorWindow
     private void DrawEdge(int from, int to, string label, Brush color, double lane)
     {
         if (to <= from || to > _steps.Count) return;
-        var startY = 28 + from * 164 + 126;
-        var endY = 28 + to * 164;
+        var startY = 28 + from * NodeStride + NodeHeight;
+        var endY = 28 + to * NodeStride;
         var line = new System.Windows.Shapes.Polyline { Stroke = color, StrokeThickness = 2, IsHitTestVisible = false };
         if (to == from + 1 && label.Length == 0) line.Points = new PointCollection { new(185, startY), new(185, endY) };
         else line.Points = new PointCollection { new(340, startY - 50), new(lane, startY - 50), new(lane, endY + 40), new(340, endY + 40) };
@@ -247,9 +277,9 @@ internal sealed partial class CustomShortcutEditorWindow
     private void AddStudioStep(string action)
     {
         SyncSteps(); CommitEdit();
-        var value = action switch { "Wait" => "1000", "Key" => "Tab", "Shortcut" => "Ctrl+L", "Click" => "0.5,0.5", "WaitWindow" => "process:notepad", _ => "" };
+        var value = action switch { "Repeat" => "3", "ForEach" => "{{lista}}", "Wait" => "1000", "Key" => "Tab", "Shortcut" => "Ctrl+L", "Click" => "0.5,0.5", "WaitWindow" => "process:notepad", _ => "" };
         var index = _steps.Count == 0 ? 0 : Math.Min(_selectedIndex + 1, _steps.Count);
-        _steps.Insert(index, new(action, value, 0)); _selectedIndex = index;
+        _steps.Insert(index, new(action, value, 0) { WindowBounds = action is "ResizeWindow" or "PrepareWindow" ? "100,100,1280,720" : "", VariableName = action == "ForEach" ? "item" : "" }); _selectedIndex = index;
         if (_propertiesTabs is not null) _propertiesTabs.SelectedIndex = 0;
         CommitEdit(); RenderSteps();
     }
@@ -261,21 +291,15 @@ internal sealed partial class CustomShortcutEditorWindow
         _steps.Insert(index + 1, ToDraft(clone)); _selectedIndex = index + 1; CommitEdit(); RenderSteps();
     }
 
-    private string SerializeDrafts() => JsonSerializer.Serialize(_steps.Select(step => new CustomWorkflowStep
-    {
-        Id = step.Id, Action = step.Action, Value = step.Value, VariableName = step.VariableName, DisplayText = step.DisplayText, RecordedLiteral = step.RecordedLiteral,
-        DelayMilliseconds = step.DelayMilliseconds, RepeatCount = step.RepeatCount, TimeoutMilliseconds = step.TimeoutMilliseconds,
-        MonitorDeviceName = step.MonitorDeviceName, ControlCondition = step.ControlCondition, SkipStepsWhenFalse = step.SkipStepsWhenFalse,
-        UseExplicitControlTargets = step.UseExplicitControlTargets, TrueTargetStepId = step.TrueTargetStepId, FalseTargetStepId = step.FalseTargetStepId,
-        ExpectedControlValue = step.ExpectedControlValue, JumpTargetStepId = step.JumpTargetStepId, MouseAction = step.MouseAction,
-        ChromeProfileDirectory = step.ChromeProfileDirectory, InputMappings = step.InputMappings, OutputMappings = step.OutputMappings
-    }));
+    private string SerializeDrafts() => JsonSerializer.Serialize(_steps.Select(ToModel));
 
     private static StepDraft ToDraft(CustomWorkflowStep step) => new(step.Action, step.Value, step.DelayMilliseconds, step.RepeatCount,
         step.TimeoutMilliseconds, step.MonitorDeviceName, step.ControlCondition, step.SkipStepsWhenFalse, step.MouseAction,
         step.ChromeProfileDirectory, step.VariableName, step.DisplayText)
     {
-        Id = step.Id, RecordedLiteral = step.RecordedLiteral, UseExplicitControlTargets = step.UseExplicitControlTargets, TrueTargetStepId = step.TrueTargetStepId,
+        Id = step.Id, WindowBounds = step.WindowBounds, WindowState = step.WindowState, CapturedMonitorBounds = step.CapturedMonitorBounds,
+        ReadyControl = step.ReadyControl, AllowMonitorFallback = step.AllowMonitorFallback, Label = step.Label, Group = step.Group, Disabled = step.Disabled,
+        Breakpoint = step.Breakpoint, WaitForTarget = step.WaitForTarget, RetryCount = step.RetryCount, RecordedLiteral = step.RecordedLiteral, UseExplicitControlTargets = step.UseExplicitControlTargets, TrueTargetStepId = step.TrueTargetStepId,
         FalseTargetStepId = step.FalseTargetStepId, ExpectedControlValue = step.ExpectedControlValue, JumpTargetStepId = step.JumpTargetStepId,
         InputMappings = step.InputMappings, OutputMappings = step.OutputMappings
     };
@@ -309,6 +333,8 @@ internal sealed partial class CustomShortcutEditorWindow
     {
         if (_recordingOverlay is not null || _testing) return;
         SyncSteps(); CommitEdit();
+        var replaceIds = _replaceRecording ? SelectedIndexes().Select(index => _steps[index].Id).ToHashSet() : [];
+        _replaceRecording = false;
         var overlay = new WorkflowRecordingOverlay(); _recordingOverlay = overlay;
         DesktopModeChanged?.Invoke(true);
         RecordingStateChanged?.Invoke(true);
@@ -322,6 +348,13 @@ internal sealed partial class CustomShortcutEditorWindow
             if (overlay.SavedSteps is { Count: > 0 } captured)
             {
                 var insertAt = _steps.Count == 0 ? 0 : _selectedIndex + 1;
+                if (replaceIds.Count > 0)
+                {
+                    var first = _steps.FindIndex(step => replaceIds.Contains(step.Id));
+                    if (Connections().Any(edge => !replaceIds.Contains(edge.Source) && replaceIds.Contains(edge.Target)))
+                    { StudioStatus("A seleção recebe conexões; a gravação foi inserida após a seleção para preservar os destinos.", true); }
+                    else { insertAt = Math.Max(0, first); _steps.RemoveAll(step => replaceIds.Contains(step.Id)); _selectedSteps.Clear(); }
+                }
                 var recorded = WorkflowStudioPolicy.ImportRecording(captured).Select(ToDraft).ToList();
                 _steps.InsertRange(insertAt, recorded); _selectedIndex = insertAt; CommitEdit(); RenderSteps();
                 if (_propertiesTabs is not null) _propertiesTabs.SelectedIndex = 0;
@@ -332,18 +365,7 @@ internal sealed partial class CustomShortcutEditorWindow
         overlay.Show();
     }
 
-    private async Task TestStudioWorkflowAsync()
-    {
-        if (_testing) return;
-        SyncSteps(); CommitEdit(); RenderStudioGraph();
-        var error = _validate?.Invoke(this);
-        if (error is not null) { StudioStatus(error, true); return; }
-        if (_testWorkflow is null) { StudioStatus("O executor de testes não está disponível.", true); return; }
-        _testing = true; StudioStatus("Executando o workflow…"); DesktopModeChanged?.Invoke(true); Hide();
-        try { await Task.Delay(150); var succeeded = await _testWorkflow(this); if (!_closed) StudioStatus(succeeded ? "Teste concluído. Confira o resultado no aplicativo." : "O teste falhou. Confira o histórico de execução.", !succeeded); }
-        catch (Exception exception) { CriticalErrorLog.Write("Testar Workflow Studio", exception); if (!_closed) StudioStatus(exception.Message, true); }
-        finally { _testing = false; DesktopModeChanged?.Invoke(false); if (!_closed) { Show(); Activate(); } }
-    }
+    private Task TestStudioWorkflowAsync() => StartTestAsync();
 
     private void StudioStatus(string text, bool error = false) { _testStatus.Text = text; _testStatus.Foreground = error ? Brushes.OrangeRed : Brushes.LightGray; }
     private static TextBlock StudioText(string text, double size = 12, bool bold = false) => new() { Text = text, Foreground = Brushes.LightGray, FontSize = size, FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 3, 0, 3) };

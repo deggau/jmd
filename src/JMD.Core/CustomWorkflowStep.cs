@@ -12,6 +12,17 @@ public sealed class CustomWorkflowStep
     public int RepeatCount { get; set; } = 1;
     public int TimeoutMilliseconds { get; set; } = 10000;
     public string MonitorDeviceName { get; set; } = string.Empty;
+    public string WindowBounds { get; set; } = string.Empty;
+    public string WindowState { get; set; } = "Normal";
+    public string CapturedMonitorBounds { get; set; } = string.Empty;
+    public string ReadyControl { get; set; } = string.Empty;
+    public bool AllowMonitorFallback { get; set; } = true;
+    public string Label { get; set; } = string.Empty;
+    public string Group { get; set; } = string.Empty;
+    public bool Disabled { get; set; }
+    public bool Breakpoint { get; set; }
+    public bool WaitForTarget { get; set; } = true;
+    public int RetryCount { get; set; }
     public string ControlCondition { get; set; } = "Exists";
     public int SkipStepsWhenFalse { get; set; } = 1;
     public bool UseExplicitControlTargets { get; set; }

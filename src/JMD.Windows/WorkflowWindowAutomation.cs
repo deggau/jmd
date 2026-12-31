@@ -152,12 +152,13 @@ public static class WorkflowWindowAutomation
     public static bool Activate(IntPtr handle)
     {
         if (handle == IntPtr.Zero) return false;
-        ShowWindow(handle, RestoreWindow);
+        if (IsIconic(handle)) ShowWindow(handle, RestoreWindow);
         return SetForegroundWindow(handle);
     }
 
     public static bool TryGetBounds(IntPtr handle, out Rectangle bounds)
     {
+        using var dpi = new WorkflowDpiScope();
         if (handle != IntPtr.Zero && GetWindowRect(handle, out var rectangle))
         {
             bounds = Rectangle.FromLTRB(rectangle.Left, rectangle.Top, rectangle.Right, rectangle.Bottom);
@@ -168,11 +169,23 @@ public static class WorkflowWindowAutomation
     }
 
     public static bool MoveAndResize(IntPtr handle, Rectangle bounds)
-        => handle != IntPtr.Zero && bounds.Width > 0 && bounds.Height > 0 &&
-           SetWindowPos(handle, IntPtr.Zero, bounds.Left, bounds.Top, bounds.Width, bounds.Height, NoZOrder | NoActivate);
+    {
+        if (handle == IntPtr.Zero || bounds.Width <= 0 || bounds.Height <= 0) return false;
+        using var dpi = new WorkflowDpiScope();
+        if (IsIconic(handle) || IsZoomed(handle)) ShowWindow(handle, RestoreWindow);
+        return SetWindowPos(handle, IntPtr.Zero, bounds.Left, bounds.Top, bounds.Width, bounds.Height, NoZOrder | NoActivate);
+    }
+
+    public static bool Maximize(IntPtr handle)
+    {
+        if (handle == IntPtr.Zero) return false;
+        ShowWindow(handle, 3);
+        return IsZoomed(handle);
+    }
 
     public static bool TryClick(IntPtr window, WorkflowRelativePoint relativePoint, WorkflowMouseAction action)
     {
+        using var dpi = new WorkflowDpiScope();
         if (!TryGetBounds(window, out var bounds)) return false;
         var point = relativePoint.ToScreenPoint(bounds);
         if (!SetCursorPos(point.X, point.Y)) return false;
@@ -206,6 +219,7 @@ public static class WorkflowWindowAutomation
 
     public static bool TryCaptureRelativePoint(Point screenPoint, out IntPtr windowHandle, out WorkflowRelativePoint point)
     {
+        using var dpi = new WorkflowDpiScope();
         windowHandle = GetAncestor(WindowFromPoint(screenPoint), 2);
         if (!TryGetBounds(windowHandle, out var bounds))
         {
@@ -252,6 +266,8 @@ public static class WorkflowWindowAutomation
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out NativeRect rectangle);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
+    [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+    [DllImport("user32.dll")] private static extern bool IsZoomed(IntPtr window);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extraInfo);

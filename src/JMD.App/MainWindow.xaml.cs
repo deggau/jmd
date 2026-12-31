@@ -1477,16 +1477,21 @@ public partial class MainWindow : Window
             draft => RunCustomWorkflowAsync(new CustomShortcutEntry
             {
                 Id = existing?.Id ?? $"custom:test:{Guid.NewGuid():N}",
-                Name = draft.CommandName,
+                Name = draft.CommandName.Length > 0 ? draft.CommandName : "Teste do workflow",
                 Target = draft.Steps.FirstOrDefault(step => IsWorkflowLaunchAction(step.Action))?.Value ?? string.Empty,
                 Shortcut = draft.Shortcut,
                 FocusIfAlreadyOpen = draft.FocusIfAlreadyOpen,
                 Steps = draft.Steps
-            }, isTestExecution: true), initialTarget, template,
+            }, isTestExecution: true, execution: draft.TestExecution), initialTarget, template,
             _commands.Where(command => IsWorkflowInvokableJmdCommand(command.Id))
                 .Select(command => (command.Name, command.Id)),
             _settings.CustomShortcuts.Where(workflow => workflow.Id != existing?.Id)
                 .Select(workflow => (workflow.Name, workflow.Id)));
+        dialog.InitialWindowHandle = _previousWindow;
+        dialog.Components = _settings.CustomShortcuts.Where(workflow => workflow.IsComponent && workflow.Id != existing?.Id)
+            .Select(workflow => new WorkflowComponentOption(workflow.Name, workflow.Id, WorkflowEditingPolicy.Inputs(workflow.Steps))).ToArray();
+        dialog.KnownVariableNames = _settings.WorkflowVariables.Select(variable => variable.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        dialog.SaveComponent = SaveWorkflowComponent;
         dialog.RecordOnOpen = startRecording;
         var ownerWasVisibleBeforeDesktopMode = false;
         dialog.DesktopModeChanged += active =>
@@ -1525,6 +1530,8 @@ public partial class MainWindow : Window
             existing?.IconTarget, existing?.IconDataUrl);
 
         var entry = existing ?? new CustomShortcutEntry();
+        var wasComponent = entry.IsComponent;
+        entry.IsComponent = dialog.IsComponent;
         entry.Name = name;
         entry.Target = target;
         entry.Steps = steps;
@@ -1569,6 +1576,7 @@ public partial class MainWindow : Window
             }
             else if (!settingsPersisted && previous is not null)
             {
+                entry.IsComponent = wasComponent;
                 entry.Name = previous.Value.Name;
                 entry.Target = previous.Value.Target;
                 entry.Shortcut = previous.Value.Shortcut;
@@ -1647,65 +1655,70 @@ public partial class MainWindow : Window
     }
 
     private string? ValidateCustomWorkflowDraft(CustomShortcutEditorWindow dialog, string? exceptId)
+        => ValidateWorkflowSteps(dialog.Steps, dialog.CommandName, dialog.Shortcut, dialog.VoicePhrases, exceptId,
+            dialog.TestExecution?.Variables.Keys, dialog.TestExecution is not null);
+
+    private string? ValidateWorkflowSteps(List<CustomWorkflowStep> steps, string commandName, string shortcutText,
+        string[] phrases, string? exceptId, IEnumerable<string>? testInputs = null, bool isTest = false)
     {
-        var steps = dialog.Steps;
-        var shortcutText = dialog.Shortcut;
-        var phrases = dialog.VoicePhrases;
-        if (dialog.CommandName.Length == 0) return "Informe o nome do workflow.";
+        if (commandName.Length == 0 && !isTest) return "Informe o nome do workflow.";
         if (steps.Count == 0) return "Adicione ao menos uma etapa ao workflow.";
-        if (steps.Any(step => step.DelayMilliseconds is < 0 or > 60000)) return "A pausa após cada etapa deve ficar entre 0 e 60000 ms.";
-        if (steps.Any(step => step.Action == "Open" && !IsValidCustomTarget(step.Value))) return "Informe um caminho de programa ou uma URL http/https válida em cada etapa de abertura.";
-        if (steps.Any(step => step.Action == "OpenProgram" && !WorkflowLaunchTargetPolicy.IsValidProgramTarget(step.Value))) return "Informe um programa válido, sem inserir um endereço URL nessa etapa.";
-        if (steps.Any(step => step.Action == "OpenUrl" && !WorkflowLaunchTargetPolicy.IsValidUrlTarget(step.Value))) return "Informe um endereço http:// ou https:// válido nessa etapa.";
-        if (steps.Any(step => step.Action == "Key" && !TryGetWorkflowKey(step.Value, out _))) return "Informe uma tecla válida, como Tab, Enter, Escape ou F1.";
-        if (steps.Any(step => step.Action == "Key" && !WorkflowRepeatPolicy.IsValidCount(step.RepeatCount))) return $"A repetição da tecla deve ficar entre {WorkflowRepeatPolicy.MinimumCount} e {WorkflowRepeatPolicy.MaximumCount} vezes.";
-        if (steps.Any(step => step.Action == "Shortcut" && !ShortcutParser.TryParse(step.Value, out _, out _))) return "Informe um atalho válido, como Ctrl+L ou Ctrl+Shift+Tab.";
-        if (steps.Any(step => step.Action is "ClickControl" or "SetControlValue" && !WorkflowControlIdentifierPolicy.TryParse(step.Value, out _))) return "Informe o ID ou nome acessível do controle.";
-        if (steps.Any(step => step.Action == "Type" && string.IsNullOrEmpty(step.Value))) return "Informe o texto a digitar em cada etapa de texto.";
-        if (steps.Any(step => step.Action == "Speak" && string.IsNullOrWhiteSpace(step.Value))) return "Informe o texto que o Jey deve falar.";
-        if (steps.Any(step => step.Action == "Wait" && (!int.TryParse(step.Value, out var milliseconds) || milliseconds is < 1 or > 60000))) return "A etapa de espera deve ter entre 1 e 60000 ms.";
-        if (steps.Any(step => step.Action == "ListenVoice" && !WorkflowVoiceCapturePolicy.IsValidTimeout(step.TimeoutMilliseconds)))
+        if (steps.Where(step => !step.Disabled).Any(step => step.DelayMilliseconds is < 0 or > 60000)) return "A pausa após cada etapa deve ficar entre 0 e 60000 ms.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "Open" && !IsValidCustomTarget(step.Value))) return "Informe um caminho de programa ou uma URL http/https válida em cada etapa de abertura.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "OpenProgram" && !WorkflowLaunchTargetPolicy.IsValidProgramTarget(step.Value))) return "Informe um programa válido, sem inserir um endereço URL nessa etapa.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "OpenUrl" && !WorkflowLaunchTargetPolicy.IsValidUrlTarget(step.Value))) return "Informe um endereço http:// ou https:// válido nessa etapa.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "Key" && !TryGetWorkflowKey(step.Value, out _))) return "Informe uma tecla válida, como Tab, Enter, Escape ou F1.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "Key" && !WorkflowRepeatPolicy.IsValidCount(step.RepeatCount))) return $"A repetição da tecla deve ficar entre {WorkflowRepeatPolicy.MinimumCount} e {WorkflowRepeatPolicy.MaximumCount} vezes.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "Shortcut" && !ShortcutParser.TryParse(step.Value, out _, out _))) return "Informe um atalho válido, como Ctrl+L ou Ctrl+Shift+Tab.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action is "ClickControl" or "SetControlValue" && !WorkflowControlIdentifierPolicy.TryParse(step.Value, out _))) return "Informe o ID ou nome acessível do controle.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "Type" && string.IsNullOrEmpty(step.Value))) return "Informe o texto a digitar em cada etapa de texto.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "Speak" && string.IsNullOrWhiteSpace(step.Value))) return "Informe o texto que o Jey deve falar.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "Wait" && (!int.TryParse(step.Value, out var milliseconds) || milliseconds is < 1 or > 60000))) return "A etapa de espera deve ter entre 1 e 60000 ms.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "ListenVoice" && !WorkflowVoiceCapturePolicy.IsValidTimeout(step.TimeoutMilliseconds)))
             return $"O tempo limite da escuta por voz deve ficar entre {WorkflowVoiceCapturePolicy.MinimumTimeoutMilliseconds} e {WorkflowVoiceCapturePolicy.MaximumTimeoutMilliseconds} ms.";
-        if (steps.Any(step => ((step.Action is "Focus" or "WaitControl") && !WorkflowControlIdentifierPolicy.TryParse(step.Value, out _)) ||
+        if (steps.Where(step => !step.Disabled).Any(step => ((step.Action is "Focus" or "WaitControl") && !WorkflowControlIdentifierPolicy.TryParse(step.Value, out _)) ||
             (step.Action == "IfControl" && (!Enum.TryParse<WorkflowControlCondition>(step.ControlCondition, true, out var parsedCondition) ||
                 (parsedCondition is not (WorkflowControlCondition.WindowVisible or WorkflowControlCondition.WindowActive) && !WorkflowControlIdentifierPolicy.TryParse(step.Value, out _))))))
             return "Informe um controle usando id:AutomationId ou name:nome acessível.";
-        if (steps.Any(step => step.Action == "WaitWindow" && string.IsNullOrWhiteSpace(WorkflowWindowTargetPolicy.Parse(step.Value).Value)))
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "WaitWindow" && string.IsNullOrWhiteSpace(WorkflowWindowTargetPolicy.Parse(step.Value).Value)))
             return "Informe parte do título da janela ou process:nome-do-processo.";
-        if (steps.Any(step => step.Action is "WaitWindow" or "WaitControl" && !WorkflowTimeoutPolicy.IsValid(step.TimeoutMilliseconds)))
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action is "WaitWindow" or "WaitControl" && !WorkflowTimeoutPolicy.IsValid(step.TimeoutMilliseconds)))
             return "O tempo limite para localizar janela ou controle deve ficar entre 100 e 120000 ms.";
-        if (steps.Any(step => step.Action == "ReadControl" &&
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "ReadControl" &&
             (!WorkflowControlIdentifierPolicy.TryParse(step.Value, out _) || !Regex.IsMatch(step.VariableName, "^[A-Za-z][A-Za-z0-9_]{0,39}$"))))
             return "Informe o controle a ler e uma variável para guardar o texto.";
-        if (steps.Any(step => step.Action == "Notify" && string.IsNullOrWhiteSpace(step.Value)))
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "Notify" && string.IsNullOrWhiteSpace(step.Value)))
             return "Informe a mensagem da notificação.";
-        if (steps.Any(step => step.Action == "IfControl" &&
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "IfControl" &&
             (!Enum.TryParse<WorkflowControlCondition>(step.ControlCondition, true, out var condition) ||
              !Enum.IsDefined(condition) || step.SkipStepsWhenFalse is < 0 or > 100)))
             return "Configure uma condição válida e um número de etapas a pular entre 0 e 100.";
-        if (steps.Any(step => step.Action == "IfVariable" &&
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "IfVariable" &&
             (!Enum.TryParse<WorkflowVariableCondition>(step.ControlCondition, true, out var condition) ||
              !Enum.IsDefined(condition) || step.SkipStepsWhenFalse is < 0 or > 100)))
             return "Configure uma condição de variável válida e um número de etapas a pular entre 0 e 100.";
-        if (steps.Any(step => step.Action == "JmdCommand" &&
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "JmdCommand" &&
             (!WorkflowJmdCommandPolicy.IsSupported(step.Value) ||
              WorkflowJmdCommandPolicy.CapturesResult(step.Value) && !Regex.IsMatch(step.VariableName, "^[A-Za-z][A-Za-z0-9_]{0,39}$"))))
             return "Escolha uma ação válida do JMD e informe a variável que receberá o resultado da consulta de atualizações.";
-        if (steps.Any(step => step.Action == "RunCommand" && !IsWorkflowInvokableJmdCommand(step.Value)))
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "RunCommand" && !IsWorkflowInvokableJmdCommand(step.Value)))
             return "Escolha um comando do JMD disponível para workflows.";
-        if (steps.Any(step => step.Action == "CallWorkflow" &&
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "CallWorkflow" &&
             (step.Value == exceptId || !_settings.CustomShortcuts.Any(workflow => workflow.Id == step.Value))))
             return "Escolha outro workflow existente para chamar.";
-        foreach (var step in steps.Where(step => step.Action == "CallWorkflow"))
+        foreach (var step in steps.Where(step => !step.Disabled && step.Action == "CallWorkflow"))
         {
             if (!WorkflowCallMappingPolicy.TryParse(step.InputMappings, out _) ||
                 !WorkflowCallMappingPolicy.TryParse(step.OutputMappings, out var outputMappings) ||
                 outputMappings.Any(mapping => !Regex.IsMatch(mapping.Source, "^[A-Za-z][A-Za-z0-9_]{0,39}$")))
                 return "Confira os mapeamentos. Use uma associação por linha no formato nome=valor.";
         }
+        if (steps.Select(step => step.Id).Distinct(StringComparer.Ordinal).Count() != steps.Count)
+            return "Cada etapa precisa de um identificador único.";
         var stepIndexesById = steps.Select((step, index) => (step.Id, index)).ToDictionary(pair => pair.Id, pair => pair.index, StringComparer.Ordinal);
         foreach (var (step, index) in steps.Select((step, index) => (step, index)))
         {
+            if (step.Disabled) continue;
             var targets = (step.Action is "IfControl" or "IfVariable") && step.UseExplicitControlTargets
                 ? new[] { step.TrueTargetStepId, step.FalseTargetStepId }
                 : step.Action == "Jump" ? new[] { step.JumpTargetStepId } : [];
@@ -1715,19 +1728,33 @@ public partial class MainWindow : Window
             if (step.Action == "Jump" && string.IsNullOrWhiteSpace(step.JumpTargetStepId))
                 return "Escolha a etapa de destino para o desvio.";
         }
-        if (steps.Any(step => step.Action == "Click" &&
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "Click" &&
             (!WorkflowRelativePoint.TryParse(step.Value, out _) || !WorkflowMouseActionPolicy.TryParse(step.MouseAction, out _))))
             return "Use uma posição relativa válida (ex.: 0.42,0.68) e uma ação de mouse disponível.";
-        if (steps.Any(step => !WorkflowStepActionPolicy.IsSupported(step.Action)))
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action is "PrepareWindow" or "ResizeWindow" or "ReadScreenText" && !WorkflowWindowBoundsPolicy.TryParse(step.WindowBounds, out _)))
+            return "Informe X,Y,largura,altura em pixels para redimensionar a janela (ex.: 100,100,1280,720). A largura e a altura devem ser positivas.";
+        if (steps.Where(step => !step.Disabled).Any(step => !WorkflowStepActionPolicy.IsSupported(step.Action)))
             return "O workflow contém uma etapa desconhecida.";
-        var dynamicNames = dialog.VoicePhrases
+        if (!WorkflowEditingPolicy.TryLoopPairs(steps, out _, out var loopError)) return loopError;
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action == "PrepareWindow" &&
+            (step.WindowState is not ("Normal" or "Maximized") || step.TimeoutMilliseconds is < 500 or > 120000 ||
+             !string.IsNullOrWhiteSpace(step.ReadyControl) && !WorkflowControlIdentifierPolicy.TryParse(step.ReadyControl, out _))))
+            return "Configure a preparação da janela: estado normal ou maximizado, tempo limite e controle de prontidão válido (opcional).";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action is "ClickImage" or "WaitImage" && (string.IsNullOrWhiteSpace(step.Value) || !WorkflowTimeoutPolicy.IsValid(step.TimeoutMilliseconds))))
+            return "Escolha uma imagem de referência e um tempo limite entre 100 e 120000 ms.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.RetryCount is < 0 or > 10)) return "Use de 0 a 10 novas tentativas por etapa.";
+        if (steps.Where(step => !step.Disabled).Any(step => step.Action is "Focus" or "ClickControl" or "SetControlValue" && step.WaitForTarget && !WorkflowTimeoutPolicy.IsValid(step.TimeoutMilliseconds)))
+            return "O tempo limite de espera do alvo deve ficar entre 100 e 120000 ms.";
+        var dynamicNames = phrases
             .SelectMany(phrase => Regex.Matches(phrase, "\\{\\{([A-Za-z][A-Za-z0-9_]{0,39})\\}\\}").Select(match => match.Groups[1].Value))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var availableAtRuntime = new HashSet<string>(dynamicNames, StringComparer.OrdinalIgnoreCase);
         availableAtRuntime.UnionWith(_settings.WorkflowVariables.Select(variable => variable.Name));
-        foreach (var step in steps)
+        availableAtRuntime.UnionWith(testInputs ?? Enumerable.Empty<string>());
+        availableAtRuntime.UnionWith(WorkflowEditingPolicy.Inputs(steps));
+        foreach (var step in steps.Where(step => !step.Disabled))
         {
-            if ((step.Action is "PromptVariable" or "SetVariable" or "ListenVoice" or "ReadControl" ||
+            if ((step.Action is "ReadScreenText" or "ForEach" or "PromptVariable" or "SetVariable" or "ListenVoice" or "ReadControl" ||
                  step.Action == "JmdCommand" && WorkflowJmdCommandPolicy.CapturesResult(step.Value)) &&
                 !Regex.IsMatch(step.VariableName, "^[A-Za-z][A-Za-z0-9_]{0,39}$"))
                 return "Informe um nome de variável começando por letra e usando apenas letras, números ou sublinhado (até 40 caracteres).";
@@ -1751,7 +1778,8 @@ public partial class MainWindow : Window
             if (step.Action == "CopyText" && string.IsNullOrEmpty(step.Value)) return "Informe o texto que será copiado.";
             if (step.Action == "CopyHyperlink" && (string.IsNullOrWhiteSpace(step.Value) || string.IsNullOrWhiteSpace(step.DisplayText)))
                 return "Informe o endereço do hiperlink e o texto visível.";
-            var templates = step.Action is "CopyHyperlink" or "SetControlValue" ? new[] { step.Value, step.DisplayText }
+            var templates = step.Action == "PrepareWindow" ? new[] { step.Value, step.ReadyControl }
+                : step.Action is "CopyHyperlink" or "SetControlValue" ? new[] { step.Value, step.DisplayText }
                 : step.Action is "IfControl" or "IfVariable" ? new[] { step.ExpectedControlValue }
                 : new[] { step.Value };
             if (step.RecordedLiteral && step.Action == "Type") templates = [];
@@ -1761,7 +1789,7 @@ public partial class MainWindow : Window
                 if (!WorkflowSpeechTemplatePolicy.IsBuiltInVariable(token) && !availableAtRuntime.Contains(token))
                     return $"A variável {{{{{token}}}}} precisa ser capturada por uma frase de voz, cadastrada globalmente ou definida em uma etapa anterior.";
             }
-            if (step.Action is "PromptVariable" or "SetVariable" or "ListenVoice" or "ReadControl" ||
+            if (step.Action is "ReadScreenText" or "ForEach" or "PromptVariable" or "SetVariable" or "ListenVoice" or "ReadControl" ||
                 step.Action == "JmdCommand" && WorkflowJmdCommandPolicy.CapturesResult(step.Value))
                 availableAtRuntime.Add(step.VariableName);
         }
@@ -2637,8 +2665,21 @@ public partial class MainWindow : Window
 
     private async Task<bool> RunCustomWorkflowAsync(CustomShortcutEntry shortcut, VoiceCommandInvocation? voiceCommand = null,
         IReadOnlyDictionary<string, string>? dynamicVariables = null, string? matchedPhrase = null, bool isTestExecution = false,
-        Dictionary<string, string>? sharedWorkflowVariables = null, HashSet<string>? workflowCallStack = null)
+        Dictionary<string, string>? sharedWorkflowVariables = null, HashSet<string>? workflowCallStack = null,
+        WorkflowExecutionSession? execution = null)
     {
+        var ownsExecution = execution is null;
+        execution ??= new WorkflowExecutionSession();
+        var rootExecution = workflowCallStack is null;
+        WorkflowExecutionOverlay? executionOverlay = null;
+        if (ownsExecution)
+        {
+            executionOverlay = new WorkflowExecutionOverlay(execution);
+            executionOverlay.Show();
+        }
+        CustomWorkflowStep? currentStep = null;
+        Dictionary<string, string>? executionVariables = null;
+        var stepWatch = new Stopwatch();
         var currentStepDescription = "Preparação do workflow";
         var currentStepNumber = 0;
         string? currentStepExecutionDetails = null;
@@ -2654,6 +2695,9 @@ public partial class MainWindow : Window
                 steps = [new CustomWorkflowStep { Action = "Open", Value = shortcut.Target }];
             if (steps.Count == 0)
                 throw new InvalidOperationException($"O workflow {shortcut.Name} não tem etapas.");
+            if (!WorkflowEditingPolicy.TryLoopPairs(steps, out var loopPairs, out var loopError))
+                throw new InvalidOperationException(loopError);
+            var loops = new WorkflowLoopState();
             var workflowStepIds = steps.Select(step => step.Id).ToArray();
             var activeCallStack = new HashSet<string>(workflowCallStack ?? [], StringComparer.Ordinal);
             if (!WorkflowCallMappingPolicy.IsValidCallDepth(activeCallStack.Count) || !activeCallStack.Add(shortcut.Id))
@@ -2662,21 +2706,53 @@ public partial class MainWindow : Window
                 (voiceCommand?.Variables ?? dynamicVariables ?? new Dictionary<string, string>())
                 .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
 
+            executionVariables = workflowVariables;
+            var neededGlobals = WorkflowEditingPolicy.Inputs(steps).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            foreach (var variable in _settings.WorkflowVariables.Where(variable => neededGlobals.Contains(variable.Name)))
+                if (!workflowVariables.ContainsKey(variable.Name)) workflowVariables[variable.Name] = variable.IsSecret
+                    ? WorkflowVariableProtection.Unprotect(variable.ProtectedValue) : variable.Value;
+            if (rootExecution)
+            {
+                foreach (var variable in execution.Variables) workflowVariables[variable.Key] = variable.Value;
+                var runScope = steps.Skip(execution.StartIndex).Take((execution.EndIndex ?? steps.Count) - execution.StartIndex);
+                foreach (var input in WorkflowEditingPolicy.Inputs(runScope))
+                {
+                    if (workflowVariables.ContainsKey(input)) continue;
+                    var value = PromptWorkflowValue(shortcut.Name, $"Informe o valor de {input}", multiline: true);
+                    if (value is null) throw new OperationCanceledException("Entrada do workflow cancelada.");
+                    workflowVariables[input] = value;
+                }
+            }
+            foreach (var secret in _settings.WorkflowVariables.Where(variable => variable.IsSecret)) execution.SecretNames.Add(secret.Name);
             var firstLaunch = true;
-            var hasTypingOrKeys = steps.Any(step => step.Action is "Key" or "Shortcut" or "Type" or "Focus" or "Click" or "ClickControl" or "SetControlValue" or "WaitControl" or "IfControl" or "PasteClipboard");
-            var hasOpenStep = steps.Any(step => IsWorkflowLaunchAction(step.Action));
-            if (hasTypingOrKeys && !hasOpenStep && steps[0].Action != "WaitWindow" && _previousWindow == IntPtr.Zero)
+            var hasTypingOrKeys = steps.Where(step => !step.Disabled).Any(step => step.Action is "Key" or "Shortcut" or "Type" or "Focus" or "Click" or "ClickControl" or "SetControlValue" or "WaitControl" or "IfControl" or "PasteClipboard");
+            var hasOpenStep = steps.Any(step => !step.Disabled && IsWorkflowLaunchAction(step.Action));
+            if (hasTypingOrKeys && !hasOpenStep && steps[0].Action != "WaitWindow" && _previousWindow == IntPtr.Zero && execution.WindowHandle == IntPtr.Zero)
                 throw new InvalidOperationException("Não foi possível identificar a janela que deve receber o texto.");
             if (hasTypingOrKeys && !hasOpenStep && steps[0].Action != "WaitWindow")
             {
-                SetForegroundWindow(_previousWindow);
-                await Task.Delay(100);
+                WorkflowWindowAutomation.Activate(execution.WindowHandle != IntPtr.Zero ? execution.WindowHandle : _previousWindow);
+                await Task.Delay(100, execution.Token);
             }
 
-            var activeWorkflowWindow = _previousWindow;
-            for (var stepIndex = 0; stepIndex < steps.Count; stepIndex++)
+            var activeWorkflowWindow = execution.WindowHandle != IntPtr.Zero ? execution.WindowHandle : _previousWindow;
+            var firstStepIndex = rootExecution ? execution.StartIndex : 0;
+            var endStepIndex = rootExecution ? Math.Min(execution.EndIndex ?? steps.Count, steps.Count) : steps.Count;
+            for (var stepIndex = firstStepIndex; stepIndex < endStepIndex; stepIndex++)
             {
                 var step = steps[stepIndex];
+                currentStep = step;
+                var executedIndex = stepIndex;
+                await Task.Yield();
+                execution.Token.ThrowIfCancellationRequested();
+                if (step.Disabled) { execution.Report(step, executedIndex, "skipped", 0, "Etapa desativada.", workflowVariables); continue; }
+                execution.WindowHandle = activeWorkflowWindow;
+                await execution.BeforeStepAsync(step, executedIndex, workflowVariables);
+                stepWatch.Restart();
+                for (var attempt = 0; ; attempt++)
+                {
+                try
+                {
                 currentStepNumber = stepIndex + 1;
                 currentStepExecutionDetails = null;
                 currentStepDescription = step.Action switch
@@ -2709,10 +2785,68 @@ public partial class MainWindow : Window
                     "IfControl" => "Verificar condição do controle",
                     "Click" => "Clicar na janela",
                     "PositionWindow" => "Reposicionar janela",
+                    "MaximizeWindow" => "Maximizar janela",
+                    "ResizeWindow" => "Mover e redimensionar janela",
+                    "PrepareWindow" => "Preparar janela gravada",
                     _ => "Executar etapa"
                 };
                 switch (step.Action)
                 {
+                    case "ClickImage":
+                    case "WaitImage":
+                        activeWorkflowWindow = GetWorkflowWindow(activeWorkflowWindow);
+                        if (activeWorkflowWindow == IntPtr.Zero || !WorkflowWindowAutomation.Activate(activeWorkflowWindow))
+                            throw new InvalidOperationException("Não encontrei a janela para reconhecimento visual.");
+                        var imagePoint = await WorkflowVisualAutomation.FindImageAsync(activeWorkflowWindow,
+                            ExpandWorkflowVariables(step.Value, workflowVariables), step.TimeoutMilliseconds, execution.Token);
+                        if (imagePoint is null) throw new TimeoutException("A imagem não foi encontrada de forma única na janela. Confira a escala, a referência e se a janela está visível.");
+                        if (step.Action == "ClickImage" && !WorkflowWindowAutomation.TryClick(activeWorkflowWindow, imagePoint.Value, WorkflowMouseAction.LeftClick))
+                            throw new InvalidOperationException("Não foi possível clicar na imagem encontrada.");
+                        break;
+                    case "PrepareWindow":
+                    {
+                        using var preparationDeadline = CancellationTokenSource.CreateLinkedTokenSource(execution.Token);
+                        preparationDeadline.CancelAfter(step.TimeoutMilliseconds);
+                        try
+                        {
+                            var preparationTarget = ExpandWorkflowVariables(step.Value, workflowVariables);
+                            var preparationWindow = string.IsNullOrWhiteSpace(preparationTarget)
+                                ? WorkflowWindowAutomation.FindWindowByHandle(GetWorkflowWindow(activeWorkflowWindow))
+                                : await WorkflowWindowAutomation.WaitForWindowAsync(preparationTarget, step.TimeoutMilliseconds, preparationDeadline.Token);
+                            if (preparationWindow is null) throw new TimeoutException($"A janela ‘{preparationTarget}’ não apareceu para preparação.");
+                            if (!await WorkflowWindowPreparation.WaitUntilResponsiveAsync(preparationWindow.Handle, step.TimeoutMilliseconds, preparationDeadline.Token))
+                                throw new TimeoutException("O aplicativo não respondeu dentro do tempo limite de preparação.");
+                            if (!WorkflowWindowPreparation.Restore(preparationWindow.Handle, step, out var usedFallbackMonitor))
+                                throw new InvalidOperationException("Não foi possível restaurar a posição e o tamanho gravados da janela.");
+                            activeWorkflowWindow = preparationWindow.Handle;
+                            if (!WorkflowWindowAutomation.Activate(activeWorkflowWindow))
+                                throw new InvalidOperationException("Não foi possível ativar a janela preparada.");
+                            if (!await WorkflowWindowPreparation.WaitForStableBoundsAsync(activeWorkflowWindow, step.TimeoutMilliseconds, preparationDeadline.Token))
+                                throw new TimeoutException("A posição e o tamanho da janela não estabilizaram dentro do tempo limite.");
+                            if (!string.IsNullOrWhiteSpace(step.ReadyControl) && !await WaitForWorkflowControlAsync(
+                                ExpandWorkflowVariables(step.ReadyControl, workflowVariables), activeWorkflowWindow, step.TimeoutMilliseconds, preparationDeadline.Token, requireEnabled: true))
+                                throw new TimeoutException($"O controle ‘{step.ReadyControl}’ não ficou pronto após preparar a janela.");
+                            currentStepExecutionDetails = $"Configuração restaurada: {step.WindowBounds} · {step.WindowState} · {step.MonitorDeviceName}" +
+                                (usedFallbackMonitor ? "\nO monitor gravado está ausente; foi usado o monitor principal." : "") +
+                                (string.IsNullOrWhiteSpace(step.ReadyControl) ? "\nA janela respondeu ao Windows." : $"\nControle pronto: {step.ReadyControl}");
+                        }
+                        catch (OperationCanceledException) when (!execution.Token.IsCancellationRequested)
+                        { throw new TimeoutException("O tempo limite para preparar a janela e aguardar o carregamento foi excedido."); }
+                        break;
+                    }
+                    case "ReadScreenText":
+                        if (!WorkflowWindowBoundsPolicy.TryParse(step.WindowBounds, out var ocrBounds))
+                            throw new InvalidOperationException("Selecione uma região válida para leitura de texto.");
+                        workflowVariables[step.VariableName] = await WorkflowVisualAutomation.ReadTextAsync(ocrBounds, execution.Token);
+                        break;
+                    case "Repeat":
+                    case "ForEach":
+                        stepIndex = loops.Begin(step, executedIndex, loopPairs[executedIndex],
+                            ExpandWorkflowVariables(step.Value, workflowVariables), workflowVariables) - 1;
+                        break;
+                    case "EndLoop":
+                        stepIndex = loops.End(executedIndex, workflowVariables) - 1;
+                        break;
                     case "PromptVariable":
                         var prompt = ExpandWorkflowVariables(step.Value, workflowVariables);
                         var enteredValue = PromptWorkflowValue(shortcut.Name, prompt);
@@ -2721,13 +2855,15 @@ public partial class MainWindow : Window
                         workflowVariables[step.VariableName] = enteredValue;
                         break;
                     case "SetVariable":
+                        if (execution.SecretNames.Any(name => step.Value.Contains("{{" + name + "}}", StringComparison.OrdinalIgnoreCase)))
+                            execution.SecretNames.Add(step.VariableName);
                         workflowVariables[step.VariableName] = ExpandWorkflowVariables(step.Value, workflowVariables);
                         break;
                     case "ListenVoice":
                         ShowJeyProcessingNotification($"Aguardando resposta por voz · até {step.TimeoutMilliseconds / 1000d:0.#} s");
                         try
                         {
-                            workflowVariables[step.VariableName] = await ListenForWorkflowVoiceResponseAsync(step.TimeoutMilliseconds) ?? string.Empty;
+                            workflowVariables[step.VariableName] = await ListenForWorkflowVoiceResponseAsync(step.TimeoutMilliseconds, execution.Token) ?? string.Empty;
                         }
                         finally { CloseJeyProcessingNotification(); }
                         break;
@@ -2766,25 +2902,31 @@ public partial class MainWindow : Window
                             throw new InvalidOperationException("Os mapeamentos de entrada ou saída do workflow estão inválidos.");
                         var calledVariables = new Dictionary<string, string>(workflowVariables, StringComparer.OrdinalIgnoreCase);
                         foreach (var mapping in inputMappings)
+                        {
                             calledVariables[mapping.Target] = ExpandWorkflowVariables(mapping.Source, workflowVariables);
+                            if (execution.SecretNames.Any(name => mapping.Source.Contains("{{" + name + "}}", StringComparison.OrdinalIgnoreCase)))
+                                execution.SecretNames.Add(mapping.Target);
+                        }
                         var previousParentWindow = _previousWindow;
                         _previousWindow = activeWorkflowWindow;
                         bool calledWorkflowSucceeded;
                         try
                         {
                             calledWorkflowSucceeded = await RunCustomWorkflowAsync(calledWorkflow, dynamicVariables: calledVariables,
-                                isTestExecution: isTestExecution, sharedWorkflowVariables: calledVariables, workflowCallStack: activeCallStack);
+                                isTestExecution: isTestExecution, sharedWorkflowVariables: calledVariables, workflowCallStack: activeCallStack, execution: execution);
                         }
                         finally { _previousWindow = previousParentWindow; }
                         if (!calledWorkflowSucceeded)
                             throw new InvalidOperationException($"O workflow chamado ‘{calledWorkflow.Name}’ falhou.");
                         if (calledWorkflow.Steps.Any(childStep => IsWorkflowLaunchAction(childStep.Action)))
                             activeWorkflowWindow = WorkflowWindowAutomation.FindForegroundWindow()?.Handle ?? activeWorkflowWindow;
+                        activeWorkflowWindow = execution.WindowHandle != IntPtr.Zero ? execution.WindowHandle : activeWorkflowWindow;
                         foreach (var mapping in outputMappings)
                         {
                             if (!Regex.IsMatch(mapping.Source, "^[A-Za-z][A-Za-z0-9_]{0,39}$"))
                                 throw new InvalidOperationException("O nome de uma variável de saída do workflow chamado é inválido.");
                             workflowVariables[mapping.Target] = calledVariables.TryGetValue(mapping.Source, out var outputValue) ? outputValue : string.Empty;
+                            if (execution.SecretNames.Contains(mapping.Source)) execution.SecretNames.Add(mapping.Target);
                         }
                         break;
                     case "CopyText":
@@ -2842,7 +2984,7 @@ public partial class MainWindow : Window
                         if (firstLaunch && shortcut.FocusIfAlreadyOpen && TryFocusExistingTarget(openTarget))
                         {
                             currentStepExecutionDetails += "\nO aplicativo já estava aberto; nenhum argumento foi enviado a um novo processo.";
-                            await Task.Delay(step.DelayMilliseconds > 0 ? step.DelayMilliseconds : 100);
+                            await Task.Delay(step.DelayMilliseconds > 0 ? step.DelayMilliseconds : 100, execution.Token);
                         }
                         else
                         {
@@ -2910,7 +3052,7 @@ public partial class MainWindow : Window
                                 }
                             }
                             launchedProgram = true;
-                            await Task.Delay(step.DelayMilliseconds > 0 ? step.DelayMilliseconds : 1000);
+                            await Task.Delay(step.DelayMilliseconds > 0 ? step.DelayMilliseconds : 1000, execution.Token);
                         }
                         var launchedWindow = startedProcess is not null
                             ? WorkflowWindowAutomation.FindWindowByProcessId((int)startedProcess.Id)
@@ -2920,9 +3062,9 @@ public partial class MainWindow : Window
                         if (!string.IsNullOrWhiteSpace(step.MonitorDeviceName))
                         {
                             if (launchedWindow is null && startedProcess is not null)
-                                launchedWindow = await WorkflowWindowAutomation.WaitForProcessWindowAsync((int)startedProcess.Id, 10000);
+                                launchedWindow = await WorkflowWindowAutomation.WaitForProcessWindowAsync((int)startedProcess.Id, 10000, execution.Token);
                             if (launchedWindow is null && targetProcessName.Length > 0)
-                                launchedWindow = await WorkflowWindowAutomation.WaitForWindowAsync($"process:{targetProcessName}", 10000);
+                                launchedWindow = await WorkflowWindowAutomation.WaitForWindowAsync($"process:{targetProcessName}", 10000, execution.Token);
                             if (launchedWindow is null && isUrl)
                                 launchedWindow = WorkflowWindowAutomation.FindForegroundWindow();
                             if (launchedWindow is null)
@@ -2956,6 +3098,8 @@ public partial class MainWindow : Window
                         var semanticTarget = ExpandWorkflowVariables(step.Value, workflowVariables);
                         if (activeWorkflowWindow == IntPtr.Zero || !WorkflowWindowAutomation.Activate(activeWorkflowWindow))
                             throw new InvalidOperationException("A janela da etapa não está disponível.");
+                        if (step.WaitForTarget && !await WaitForWorkflowControlAsync(semanticTarget, activeWorkflowWindow, step.TimeoutMilliseconds, execution.Token, requireEnabled: true))
+                            throw new TimeoutException($"O controle ‘{semanticTarget}’ não ficou disponível em {step.TimeoutMilliseconds} ms.");
                         var semanticSucceeded = step.Action == "ClickControl"
                             ? _focusedText.ClickWorkflowControl(semanticTarget, activeWorkflowWindow)
                             : _focusedText.SetWorkflowControlValue(semanticTarget,
@@ -2975,6 +3119,9 @@ public partial class MainWindow : Window
                     case "ReadControl":
                         var readIdentifier = ExpandWorkflowVariables(step.Value, workflowVariables);
                         activeWorkflowWindow = GetWorkflowWindow(activeWorkflowWindow);
+                        if (step.WaitForTarget && activeWorkflowWindow != IntPtr.Zero &&
+                            !await WaitForWorkflowControlAsync(readIdentifier, activeWorkflowWindow, step.TimeoutMilliseconds, execution.Token))
+                            throw new TimeoutException($"O controle ‘{readIdentifier}’ não ficou disponível em {step.TimeoutMilliseconds} ms.");
                         var readObservation = activeWorkflowWindow == IntPtr.Zero ? null : _focusedText.FindControlObservation(readIdentifier, activeWorkflowWindow);
                         if (readObservation is null || readObservation.IsOffscreen || string.IsNullOrWhiteSpace(readObservation.Value))
                             throw new InvalidOperationException($"Não encontrei texto acessível no controle ‘{readIdentifier}’.");
@@ -2989,17 +3136,19 @@ public partial class MainWindow : Window
                     case "Focus":
                         var controlName = ExpandWorkflowVariables(step.Value, workflowVariables);
                         if (activeWorkflowWindow != IntPtr.Zero) WorkflowWindowAutomation.Activate(activeWorkflowWindow);
+                        if (step.WaitForTarget && !await WaitForWorkflowControlAsync(controlName, activeWorkflowWindow, step.TimeoutMilliseconds, execution.Token, requireEnabled: true))
+                            throw new TimeoutException($"O controle ‘{controlName}’ não ficou disponível em {step.TimeoutMilliseconds} ms.");
                         if (!_focusedText.FocusControlByName(controlName, activeWorkflowWindow))
                             throw new InvalidOperationException($"Não encontrei um campo ou botão acessível com o nome ou AutomationId ‘{controlName}’. Se o inspetor mostrar apenas Chrome Legacy Window, o aplicativo não expôs os controles internos à Automação do Windows; nesse caso, avance até o campo usando etapas Pressionar tecla (Tab/Shift+Tab).");
                         break;
                     case "Wait":
                         if (!int.TryParse(step.Value, out var waitMilliseconds) || waitMilliseconds is < 1 or > 60000)
                             throw new InvalidOperationException("A etapa de espera deve ter entre 1 e 60000 ms.");
-                        await Task.Delay(waitMilliseconds);
+                        await Task.Delay(waitMilliseconds, execution.Token);
                         break;
                     case "WaitWindow":
                         var windowTarget = ExpandWorkflowVariables(step.Value, workflowVariables);
-                        var foundWindow = await WorkflowWindowAutomation.WaitForWindowAsync(windowTarget, step.TimeoutMilliseconds);
+                        var foundWindow = await WorkflowWindowAutomation.WaitForWindowAsync(windowTarget, step.TimeoutMilliseconds, execution.Token);
                         if (foundWindow is null)
                             throw new TimeoutException($"A janela ‘{windowTarget}’ não apareceu em {step.TimeoutMilliseconds} ms.");
                         activeWorkflowWindow = foundWindow.Handle;
@@ -3008,7 +3157,7 @@ public partial class MainWindow : Window
                     case "WaitControl":
                         var controlIdentifier = ExpandWorkflowVariables(step.Value, workflowVariables);
                         activeWorkflowWindow = GetWorkflowWindow(activeWorkflowWindow);
-                        if (activeWorkflowWindow == IntPtr.Zero || !await WaitForWorkflowControlAsync(controlIdentifier, activeWorkflowWindow, step.TimeoutMilliseconds))
+                        if (activeWorkflowWindow == IntPtr.Zero || !await WaitForWorkflowControlAsync(controlIdentifier, activeWorkflowWindow, step.TimeoutMilliseconds, execution.Token))
                             throw new TimeoutException($"O controle ‘{controlIdentifier}’ não apareceu em {step.TimeoutMilliseconds} ms.");
                         break;
                     case "IfControl":
@@ -3053,6 +3202,8 @@ public partial class MainWindow : Window
                             throw new InvalidOperationException("Não foi possível clicar na posição da janela ativa.");
                         break;
                     case "PositionWindow":
+                    case "MaximizeWindow":
+                    case "ResizeWindow":
                         var repositionTarget = ExpandWorkflowVariables(step.Value, workflowVariables);
                         WorkflowWindow? targetWindow;
                         if (string.IsNullOrWhiteSpace(repositionTarget))
@@ -3066,6 +3217,24 @@ public partial class MainWindow : Window
                             targetWindow = WorkflowWindowAutomation.FindWindow(parsedTarget.IsProcess, parsedTarget.Value);
                         }
                         if (targetWindow is null) throw new InvalidOperationException($"Não encontrei a janela ‘{repositionTarget}’ para reposicioná-la.");
+                        if (step.Action == "MaximizeWindow")
+                        {
+                            if (!WorkflowWindowAutomation.Maximize(targetWindow.Handle))
+                                throw new InvalidOperationException("O Windows não aceitou maximizar a janela.");
+                            activeWorkflowWindow = targetWindow.Handle;
+                            WorkflowWindowAutomation.Activate(activeWorkflowWindow);
+                            break;
+                        }
+                        if (step.Action == "ResizeWindow")
+                        {
+                            if (!WorkflowWindowBoundsPolicy.TryParse(step.WindowBounds, out var requestedBounds))
+                                throw new InvalidOperationException("Use X,Y,largura,altura em pixels, com largura e altura positivas.");
+                            if (!WorkflowWindowAutomation.MoveAndResize(targetWindow.Handle, requestedBounds))
+                                throw new InvalidOperationException("O Windows não aceitou mover e redimensionar a janela.");
+                            activeWorkflowWindow = targetWindow.Handle;
+                            WorkflowWindowAutomation.Activate(activeWorkflowWindow);
+                            break;
+                        }
                         var screen = string.IsNullOrWhiteSpace(step.MonitorDeviceName)
                             ? FormsScreen.FromHandle(targetWindow.Handle)
                             : FormsScreen.AllScreens.FirstOrDefault(candidate => candidate.DeviceName.Equals(step.MonitorDeviceName, StringComparison.OrdinalIgnoreCase));
@@ -3083,9 +3252,21 @@ public partial class MainWindow : Window
                 }
 
                 if (step.Action is not ("Wait" or "Open" or "OpenProgram" or "OpenUrl") && step.DelayMilliseconds > 0)
-                    await Task.Delay(Math.Clamp(step.DelayMilliseconds, 1, 60000));
+                    await Task.Delay(Math.Clamp(step.DelayMilliseconds, 1, 60000), execution.Token);
                 workflowExecutionDetails.Add($"Etapa {currentStepNumber}: {currentStepDescription} — concluída" +
                     (string.IsNullOrWhiteSpace(currentStepExecutionDetails) ? string.Empty : $"\n{currentStepExecutionDetails}"));
+                execution.WindowHandle = activeWorkflowWindow;
+                execution.Report(step, executedIndex, "succeeded", stepWatch.ElapsedMilliseconds, "Concluída.", workflowVariables);
+                break;
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException && attempt < Math.Clamp(step.RetryCount, 0, 10))
+                {
+                    execution.Report(step, executedIndex, "retrying", stepWatch.ElapsedMilliseconds,
+                        $"Tentativa {attempt + 1} falhou: {exception.Message}", workflowVariables);
+                    await Task.Delay(500, execution.Token);
+                }
+                }
+
             }
             var searchFilterNote = voiceCommand is null && matchedPhrase is not null && _commandExecutionContext.Value is null
                 ? $"Filtro Jey: {matchedPhrase}"
@@ -3097,6 +3278,9 @@ public partial class MainWindow : Window
         }
         catch (Exception exception)
         {
+            if (currentStep is not null)
+                execution.Report(currentStep, currentStepNumber - 1, exception is OperationCanceledException ? "stopped" : "failed",
+                    stepWatch.ElapsedMilliseconds, exception.Message, executionVariables ?? new Dictionary<string, string>());
             if (exception is not OperationCanceledException)
                 CriticalErrorLog.Write($"Workflow {shortcut.Name} · {currentStepDescription}", exception);
             var focusRestored = !launchedProgram && restoreInitialFocus?.Invoke() == true;
@@ -3114,9 +3298,14 @@ public partial class MainWindow : Window
             SetStatus($"Workflow interrompido ({shortcut.Name}): {exception.Message}", false, failureDetails);
             return false;
         }
+        finally
+        {
+            executionOverlay?.Close();
+            if (ownsExecution) execution.Dispose();
+        }
     }
 
-    private async Task<string?> ListenForWorkflowVoiceResponseAsync(int timeoutMilliseconds)
+    private async Task<string?> ListenForWorkflowVoiceResponseAsync(int timeoutMilliseconds, CancellationToken cancellationToken = default)
     {
         var service = _voiceWakeWord;
         var ownsService = service is null;
@@ -3137,7 +3326,7 @@ public partial class MainWindow : Window
                 throw;
             }
         }
-        try { return await service.ListenForWorkflowResponseAsync(timeoutMilliseconds); }
+        try { return await service.ListenForWorkflowResponseAsync(timeoutMilliseconds, cancellationToken); }
         finally
         {
             if (ownsService) service.Dispose();
@@ -3148,17 +3337,21 @@ public partial class MainWindow : Window
         => nativeErrorCode is 5 or 740 or 1314;
 
     private IntPtr GetWorkflowWindow(IntPtr preferred)
-        => preferred != IntPtr.Zero ? preferred :
-            WorkflowWindowAutomation.FindForegroundWindow()?.Handle ?? _previousWindow;
+    {
+        if (preferred != IntPtr.Zero) return preferred;
+        var foreground = WorkflowWindowAutomation.FindForegroundWindow();
+        return foreground is not null && foreground.ProcessId != Environment.ProcessId ? foreground.Handle : _previousWindow;
+    }
 
-    private async Task<bool> WaitForWorkflowControlAsync(string identifier, IntPtr window, int timeoutMilliseconds)
+    private async Task<bool> WaitForWorkflowControlAsync(string identifier, IntPtr window, int timeoutMilliseconds, CancellationToken cancellationToken = default, bool requireEnabled = false)
     {
         var timeout = Stopwatch.StartNew();
         do
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var observation = _focusedText.FindControlObservation(identifier, window);
-            if (observation is not null && !observation.IsOffscreen) return true;
-            await Task.Delay(100);
+            if (observation is not null && !observation.IsOffscreen && (!requireEnabled || observation.IsEnabled)) return true;
+            await Task.Delay(100, cancellationToken);
         } while (timeout.ElapsedMilliseconds < timeoutMilliseconds);
         return false;
     }
@@ -3178,7 +3371,7 @@ public partial class MainWindow : Window
     private static bool TryGetWorkflowKey(string value, out ushort virtualKey)
     {
         virtualKey = 0;
-        var keyName = value.Trim() switch { "Enter" => nameof(Key.Return), "Esc" => nameof(Key.Escape), "Up" => nameof(Key.Up), "Down" => nameof(Key.Down), "Left" => nameof(Key.Left), "Right" => nameof(Key.Right), var other => other };
+        var keyName = value.Trim() switch { "Backspace" => nameof(Key.Back), "Enter" => nameof(Key.Return), "Esc" => nameof(Key.Escape), "Up" => nameof(Key.Up), "Down" => nameof(Key.Down), "Left" => nameof(Key.Left), "Right" => nameof(Key.Right), var other => other };
         if (!Enum.TryParse<Key>(keyName, true, out var key) || key is Key.None or Key.System or Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
             return false;
         var result = KeyInterop.VirtualKeyFromKey(key);
@@ -3187,7 +3380,7 @@ public partial class MainWindow : Window
         return true;
     }
 
-    private string? PromptWorkflowValue(string workflowName, string prompt)
+    private string? PromptWorkflowValue(string workflowName, string prompt, bool multiline = false)
     {
         var window = new Window
         {
@@ -3200,7 +3393,8 @@ public partial class MainWindow : Window
         panel.Children.Add(new TextBlock { Text = prompt, Foreground = Brushes.White, FontSize = 13, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
         var value = new System.Windows.Controls.TextBox
         {
-            MinWidth = 360, Padding = new Thickness(9, 6, 9, 6), FontSize = 13, Foreground = Brushes.White,
+            MinWidth = 360, MinHeight = multiline ? 100 : 0, AcceptsReturn = multiline, TextWrapping = TextWrapping.Wrap,
+            Padding = new Thickness(9, 6, 9, 6), FontSize = 13, Foreground = Brushes.White,
             Background = new SolidColorBrush(Color.FromRgb(36, 39, 48)), BorderBrush = new SolidColorBrush(Color.FromRgb(58, 62, 72))
         };
         panel.Children.Add(value);

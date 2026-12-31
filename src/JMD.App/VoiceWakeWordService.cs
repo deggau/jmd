@@ -88,7 +88,7 @@ internal sealed class VoiceWakeWordService : IDisposable
         => Volatile.Write(ref _voiceCommandPhrases, phrases);
     public void StartDictation() { _dictationStopRequested = false; _dictationRequested = true; }
     public void StopDictation() { _dictationRequested = false; _dictationStopRequested = true; }
-    public Task<string?> ListenForWorkflowResponseAsync(int timeoutMilliseconds)
+    public async Task<string?> ListenForWorkflowResponseAsync(int timeoutMilliseconds, CancellationToken cancellationToken = default)
     {
         if (!_started) throw new InvalidOperationException("O serviço de voz não está iniciado.");
         if (_dictationRequested || _dictationActive || _awaitingPostWakeSpeech)
@@ -96,7 +96,11 @@ internal sealed class VoiceWakeWordService : IDisposable
         var capture = new WorkflowVoiceResponseCapture(DateTimeOffset.UtcNow.AddMilliseconds(timeoutMilliseconds));
         if (Interlocked.CompareExchange(ref _workflowVoiceResponseCapture, capture, null) is not null)
             throw new InvalidOperationException("Já existe uma etapa aguardando resposta por voz.");
-        return capture.Completion.Task;
+        try { return await capture.Completion.Task.WaitAsync(cancellationToken); }
+        finally
+        {
+            Interlocked.CompareExchange(ref _workflowVoiceResponseCapture, null, capture);
+        }
     }
     public event Action<string?, byte[], VoiceCaptureDebugInfo?>? WakeWordRecognized;
     public event Action? WakeWordProcessingStarted;

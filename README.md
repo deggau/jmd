@@ -65,15 +65,27 @@ A leitura usa de 2 a 8 arquivos em paralelo, conforme o processador. Cada pasta 
 
 Na paleta (`Alt+J`), procure **Workflow Studio · Gravar interações** para abrir a toolbox em overlay. O comando **Criar atalho personalizado** e a edição de workflows existentes abrem o Studio completo.
 
-1. Inicie **Recording…** e use os aplicativos normalmente. A captura é iniciada explicitamente e termina ao fechar o overlay.
+1. Inicie **Gravar interações** e use os aplicativos normalmente. A captura é iniciada explicitamente e termina ao fechar o overlay.
 2. Use **Pausar / Continuar** para excluir interações da sequência. A toolbox permite adicionar abertura de arquivo, texto, atalhos, seleção de campo e pausas.
-3. Clique em **Save · Revisar** para levar a gravação ao diagrama. Isso adiciona etapas ao rascunho; a gravação só vira um workflow persistido ao clicar em **Salvar workflow** no Studio.
+3. Clique em **Salvar · Revisar** para levar a gravação ao diagrama. Isso adiciona etapas ao rascunho; a gravação só vira um workflow persistido ao clicar em **Salvar workflow** no Studio.
 4. Selecione um nó para editar suas propriedades, arraste para reordenar e use os conectores **Sim / Não** para escolher os destinos de condições. Desfazer/refazer preserva os identificadores e as conexões. Uma etapa que recebe conexões precisa ser redirecionada antes de ser removida.
 5. Na aba **Workflow**, escolha nome, atalho opcional e frases do Jey. Use **Testar workflow** para executar o rascunho no computador antes de salvar.
 
 O gravador prefere nomes/IDs acessíveis únicos. Quando um campo expõe seu valor, as edições são agrupadas em uma etapa de preenchimento, incluindo a limpeza do campo. Cliques sem um controle identificável usam posições relativas à janela; revise-os se o layout do aplicativo mudar. Trocas de janela são gravadas pelo título; substitua títulos variáveis por `process:nome` quando apropriado. Os atalhos do próprio JMD ficam suspensos durante a gravação e são restaurados ao voltar ao Studio.
 
+Em **Aplicativos**, use **Maximizar janela** ou **Mover e redimensionar janela** para preparar o aplicativo antes das interações. Informe o título ou `process:nome`; deixe vazio para usar a janela da etapa anterior. Para mover e redimensionar, preencha `X,Y,largura,altura` em pixels absolutos da tela, por exemplo `100,100,1280,720`. X e Y aceitam valores negativos para monitores à esquerda ou acima do principal. O redimensionamento restaura uma janela maximizada antes de aplicar as medidas. A reprodução de cliques preserva o estado maximizado e usa a mesma referência de pixels físicos da gravação, inclusive em monitores com escalas diferentes.
+
 Campos identificados pelo Windows como senha não entram na gravação. Textos capturados são literais por padrão; desmarque essa opção na etapa para usar `{{variaveis}}`. A gravação de navegadores usa a acessibilidade do Windows e os cliques/atalhos; não exige alterar a extensão de áudio. Aplicativos elevados, campos sem acessibilidade, IME e layouts de teclado precisam de conferência na sessão Windows de destino.
+
+A biblioteca tem as opções **Ações**, **Exemplos comuns** e **Componentes**. Os exemplos incluem nome/e-mail, navegação de linhas no Excel, terminal do VS Code e listas. Selecione etapas com Ctrl ou Shift para copiar/colar, agrupar, desativar ou criar um componente. **Criar componente** salva o trecho na biblioteca e o substitui por uma chamada com mapeamentos de entrada e saída; **Salvar como componente reutilizável**, na aba Workflow, salva o fluxo inteiro como componente.
+
+As propriedades atualizam o rascunho automaticamente. Use **Testar etapa · F10**, **Executar daqui**, pontos de parada e os controles **Pausar / Continuar / Próxima etapa / Parar** do overlay para conferir a execução. O painel de resultados leva à etapa correspondente; a aba Variáveis e o overlay mostram os valores atuais, ocultando os segredos cadastrados. Entradas ainda não fornecidas são solicitadas ao executar. **Regravar seleção** substitui o trecho capturado quando as conexões permitem.
+
+Na gravação, **Registrar posição, tamanho e monitor ao trocar de janela** fica ativado por padrão. A etapa **Preparar janela gravada** restaura a configuração, aguarda a janela responder e a geometria estabilizar. Quando a primeira interação usa um controle acessível, ele também é usado como condição de prontidão. **Capturar janela atual** registra manualmente a última janela externa usada. Se o monitor gravado estiver ausente, a etapa pode usar o principal e ajustar a janela à área útil; desative essa opção para exigir o monitor original. Um controle de prontidão pode ser editado no Studio para aguardar conteúdo carregado pela rede.
+
+Atalhos gravados preservam o código físico de teclas OEM, incluindo a tecla de aspas de teclados ABNT2. Gravações antigas no formato `Ctrl+VK C0` também são aceitas. A etapa Atalho permite **Capturar combinação de teclas** para evitar ambiguidades de layout.
+
+Para aplicativos sem controles acessíveis, há **Clicar por imagem**, **Aguardar imagem** e **Ler texto da tela (OCR)**. Use uma referência visual única na mesma escala, mantenha o alvo visível e mova o overlay se ele cobrir a região. O OCR usa o mecanismo local do Windows e os idiomas instalados no perfil. Consulte [o guia do Studio](docs/workflow-studio.md) para exemplos e limites.
 
 O formato das etapas existentes é preservado. Workflows antigos continuam usando o mesmo executor, inclusive condições, variáveis, perfis do Chrome, monitor de destino e chamadas a outros workflows.
 

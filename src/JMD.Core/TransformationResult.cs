@@ -219,19 +219,36 @@ public static class ShortcutParser
     public static bool TryParse(string text, out ShortcutBinding? binding, out string? error)
     {
         binding = null; error = null;
+        if (string.IsNullOrWhiteSpace(text)) { error = "Informe um atalho."; return false; }
+        // The plus key also has an unambiguous named form: Ctrl+OemPlus.
+        if (text.TrimEnd().EndsWith("++", StringComparison.Ordinal)) text = text.TrimEnd()[..^1] + "OemPlus";
         var parts = text.Split('+', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2) { error = "Use ao menos um modificador e uma tecla."; return false; }
         var modifiers = ShortcutModifiers.None;
-        foreach (var modifier in parts[..^1]) modifiers |= modifier.ToLowerInvariant() switch
+        foreach (var modifier in parts[..^1])
         {
-            "ctrl" or "control" => ShortcutModifiers.Control, "alt" => ShortcutModifiers.Alt,
-            "shift" => ShortcutModifiers.Shift, "win" or "windows" => ShortcutModifiers.Windows, _ => ShortcutModifiers.None
-        };
+            var parsed = modifier.ToLowerInvariant() switch
+            {
+                "ctrl" or "control" => ShortcutModifiers.Control, "alt" => ShortcutModifiers.Alt,
+                "shift" => ShortcutModifiers.Shift, "win" or "windows" => ShortcutModifiers.Windows, _ => ShortcutModifiers.None
+            };
+            if (parsed == ShortcutModifiers.None) { error = $"Modificador desconhecido: {modifier}."; return false; }
+            modifiers |= parsed;
+        }
         if (modifiers == ShortcutModifiers.None) { error = "A combinação precisa incluir Ctrl, Alt, Shift ou Win."; return false; }
         var keyName = parts[^1].ToUpperInvariant();
         var key = keyName.Length == 1 && char.IsAsciiLetterOrDigit(keyName[0]) ? keyName[0] : keyName switch
         {
-            "SPACE" => 0x20, "TAB" => 0x09, "ENTER" => 0x0D, "ESC" => 0x1B, "." => 0xBE,
+            "SPACE" => 0x20, "TAB" => 0x09, "ENTER" or "RETURN" => 0x0D, "ESC" or "ESCAPE" => 0x1B,
+            "BACK" or "BACKSPACE" => 0x08, "DELETE" or "DEL" => 0x2E, "INSERT" or "INS" => 0x2D,
+            "OEM1" or "OEMSEMICOLON" or ";" => 0xBA, "OEMPLUS" or "PLUS" or "=" => 0xBB,
+            "OEMCOMMA" or "," => 0xBC, "OEMMINUS" or "-" => 0xBD, "OEMPERIOD" or "." => 0xBE,
+            "OEM2" or "OEMQUESTION" or "/" => 0xBF, "OEM3" or "OEMTILDE" or "`" => 0xC0,
+            "OEM4" or "OEMOPENBRACKETS" or "[" => 0xDB, "OEM5" or "OEMPIPE" or "\\" => 0xDC,
+            "OEM6" or "OEMCLOSEBRACKETS" or "]" => 0xDD, "OEM7" or "OEMQUOTES" or "'" => 0xDE,
+            "OEM8" => 0xDF, "OEM102" or "OEMBACKSLASH" => 0xE2,
+            _ when keyName.StartsWith("VK ", StringComparison.Ordinal) && int.TryParse(keyName[3..], System.Globalization.NumberStyles.HexNumber,
+                System.Globalization.CultureInfo.InvariantCulture, out var vk) && vk is > 0 and <= 255 => vk,
             "PAGEUP" => 0x21, "PAGEDOWN" => 0x22, "END" => 0x23, "HOME" => 0x24,
             "LEFT" => 0x25, "UP" => 0x26, "RIGHT" => 0x27, "DOWN" => 0x28,
             _ when keyName.Length > 1 && keyName[0] == 'F' && int.TryParse(keyName[1..], out var f) && f is >= 1 and <= 24 => 0x6F + f, _ => 0
@@ -274,6 +291,10 @@ public static class KeyNames
         return key switch
         {
             0x20 => "Space", 0x09 => "Tab", 0x0D => "Enter", 0x1B => "Esc", 0xBE => ".",
+            0x08 => "Backspace", 0x2D => "Insert", 0x2E => "Delete",
+            0xBA => "Oem1", 0xBB => "OemPlus", 0xBC => "OemComma", 0xBD => "OemMinus",
+            0xBF => "Oem2", 0xC0 => "Oem3", 0xDB => "Oem4", 0xDC => "Oem5",
+            0xDD => "Oem6", 0xDE => "Oem7", 0xDF => "Oem8", 0xE2 => "Oem102",
             0x21 => "PageUp", 0x22 => "PageDown", 0x23 => "End", 0x24 => "Home",
             0x25 => "Left", 0x26 => "Up", 0x27 => "Right", 0x28 => "Down",
             _ => $"VK {key:X2}"

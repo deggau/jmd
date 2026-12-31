@@ -7,6 +7,7 @@ using JMD.Windows;
 using Panel = System.Windows.Controls.Panel;
 using Button = System.Windows.Controls.Button;
 using TextBox = System.Windows.Controls.TextBox;
+using CheckBox = System.Windows.Controls.CheckBox;
 using Orientation = System.Windows.Controls.Orientation;
 using Brushes = System.Windows.Media.Brushes;
 using Brush = System.Windows.Media.Brush;
@@ -32,7 +33,7 @@ internal sealed class WorkflowRecordingOverlay : Window
 
     public WorkflowRecordingOverlay()
     {
-        Title = "Workflow Studio · Recording";
+        Title = "Workflow Studio · Gravação";
         Width = 390; SizeToContent = SizeToContent.Height;
         WindowStyle = WindowStyle.None; ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false; ShowActivated = false; Topmost = true;
@@ -45,10 +46,19 @@ internal sealed class WorkflowRecordingOverlay : Window
         body.Children.Add(_state); body.Children.Add(_count); body.Children.Add(_last);
         var actions = new WrapPanel { Margin = new Thickness(0, 14, 0, 8) };
         _pause = AddButton(actions, "Pausar", () => SetPaused(!_session.IsPaused));
-        _save = AddButton(actions, "Save · Revisar", async () => await SaveRecordingAsync(), primary: true);
+        _save = AddButton(actions, "Salvar · Revisar", async () => await SaveRecordingAsync(), primary: true);
         _save.IsEnabled = false;
         AddButton(actions, "Descartar", Close);
         body.Children.Add(actions);
+        var prepareWindows = new CheckBox { Content = "Registrar posição, tamanho e monitor ao trocar de janela", IsChecked = true,
+            Foreground = Brushes.White, Margin = new Thickness(0, 6, 0, 8),
+            ToolTip = "Adiciona uma etapa Preparar janela ao abrir ou focar outro aplicativo. A reprodução também aguarda a janela responder." };
+        prepareWindows.Checked += (_, _) => _recorder.CaptureWindowLayout = true;
+        prepareWindows.Unchecked += (_, _) => _recorder.CaptureWindowLayout = false;
+        body.Children.Add(prepareWindows);
+        var windowTools = new WrapPanel();
+        AddButton(windowTools, "Capturar janela atual", CaptureCurrentWindow);
+        body.Children.Add(windowTools);
         body.Children.Add(new Separator { Margin = new Thickness(0, 4, 0, 8) });
         body.Children.Add(new TextBlock { Text = "Adicionar à gravação", Foreground = Brushes.White, FontWeight = FontWeights.SemiBold });
         var tools = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
@@ -97,7 +107,7 @@ internal sealed class WorkflowRecordingOverlay : Window
         {
             _saving = false;
             _state.Text = "Aguardando o aplicativo";
-            _notice.Text = "Uma consulta ao aplicativo está demorando. Clique em Save novamente para aguardar sua conclusão ou descarte a gravação.";
+            _notice.Text = "Uma consulta ao aplicativo está demorando. Clique em Salvar novamente para aguardar sua conclusão ou descarte a gravação.";
             _save.IsEnabled = true;
         }
     }
@@ -109,7 +119,7 @@ internal sealed class WorkflowRecordingOverlay : Window
 
     private void Refresh()
     {
-        _state.Text = _session.IsPaused ? "Ⅱ  Pausado" : "●  Recording…";
+        _state.Text = _session.IsPaused ? "Ⅱ  Pausado" : "●  Gravando…";
         _state.Foreground = _session.IsPaused ? Brushes.Gold : Brushes.OrangeRed;
         _pause.Content = _session.IsPaused ? "Continuar" : "Pausar";
         _count.Text = $"{_session.Steps.Count} etapa(s) capturada(s)";
@@ -123,6 +133,22 @@ internal sealed class WorkflowRecordingOverlay : Window
         var paused = _session.IsPaused;
         _session.SetPaused(false);
         try { _session.Add(new(_lastTarget, step)); }
+        catch (InvalidOperationException exception) { _notice.Text = exception.Message; }
+        finally { _session.SetPaused(paused); }
+        Refresh();
+    }
+
+    private void CaptureCurrentWindow()
+    {
+        if (!_recorder.TryCaptureWindowPreparation(out var interaction) || interaction is null)
+        { _notice.Text = "Ative a janela do aplicativo e depois clique em Capturar janela atual."; return; }
+        var paused = _session.IsPaused;
+        _session.SetPaused(false);
+        try
+        {
+            _session.Add(interaction);
+            _notice.Text = $"Janela registrada: {interaction.Step.WindowBounds} · {interaction.Step.MonitorDeviceName} · {(interaction.Step.WindowState == "Maximized" ? "maximizada" : "normal")}.";
+        }
         catch (InvalidOperationException exception) { _notice.Text = exception.Message; }
         finally { _session.SetPaused(paused); }
         Refresh();

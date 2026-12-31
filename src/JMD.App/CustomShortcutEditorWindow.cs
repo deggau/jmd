@@ -80,30 +80,7 @@ internal sealed partial class CustomShortcutEditorWindow : Window
         get
         {
             SyncSteps();
-            return _steps.Select(step => new CustomWorkflowStep
-            {
-                Action = step.Action,
-                Id = step.Id,
-                Value = step.Value,
-                VariableName = step.VariableName,
-                DisplayText = step.DisplayText,
-                RecordedLiteral = step.RecordedLiteral,
-                DelayMilliseconds = step.DelayMilliseconds,
-                RepeatCount = step.RepeatCount,
-                TimeoutMilliseconds = step.TimeoutMilliseconds,
-                MonitorDeviceName = step.MonitorDeviceName,
-                ControlCondition = step.ControlCondition,
-                SkipStepsWhenFalse = step.SkipStepsWhenFalse,
-                UseExplicitControlTargets = step.UseExplicitControlTargets,
-                TrueTargetStepId = step.TrueTargetStepId,
-                FalseTargetStepId = step.FalseTargetStepId,
-                ExpectedControlValue = step.ExpectedControlValue,
-                JumpTargetStepId = step.JumpTargetStepId,
-                MouseAction = step.MouseAction,
-                ChromeProfileDirectory = step.ChromeProfileDirectory,
-                InputMappings = step.InputMappings,
-                OutputMappings = step.OutputMappings
-            }).ToList();
+            return _steps.Select(ToModel).ToList();
         }
     }
 
@@ -116,6 +93,7 @@ internal sealed partial class CustomShortcutEditorWindow : Window
         _validate = validate;
         _testWorkflow = testWorkflow;
         _workflowCommandOptions = (workflowCommandOptions ?? []).Select(option => new WorkflowJmdCommandOption(option.Name, option.Id)).ToArray();
+        _isComponent.IsChecked = (existing ?? template)?.IsComponent == true;
         _workflowCallOptions = (workflowCallOptions ?? []).Select(option => new WorkflowCallOption(option.Name, option.Id)).ToArray();
         if (existing is not null)
         {
@@ -125,14 +103,7 @@ internal sealed partial class CustomShortcutEditorWindow : Window
             _blockJmdroidExecution.IsChecked = !existing.AllowJmdroidExecution;
             _phrases.Text = string.Join(Environment.NewLine, existingPhrases ?? []);
             if (existing.Steps.Count > 0)
-                _steps.AddRange(existing.Steps.Select(step => new StepDraft(step.Action, step.Value,
-                    step.DelayMilliseconds, step.RepeatCount, step.TimeoutMilliseconds, step.MonitorDeviceName,
-                    step.ControlCondition, step.SkipStepsWhenFalse, step.MouseAction, step.ChromeProfileDirectory,
-                    step.VariableName, step.DisplayText)
-                    { Id = step.Id, RecordedLiteral = step.RecordedLiteral, UseExplicitControlTargets = step.UseExplicitControlTargets,
-                        TrueTargetStepId = step.TrueTargetStepId, FalseTargetStepId = step.FalseTargetStepId,
-                        ExpectedControlValue = step.ExpectedControlValue, JumpTargetStepId = step.JumpTargetStepId,
-                        InputMappings = step.InputMappings, OutputMappings = step.OutputMappings }));
+                _steps.AddRange(existing.Steps.Select(ToDraft));
             else if (!string.IsNullOrWhiteSpace(existing.Target))
                 _steps.Add(new StepDraft("Open", existing.Target, 0));
         }
@@ -143,14 +114,7 @@ internal sealed partial class CustomShortcutEditorWindow : Window
             _shortcut.Text = template.Shortcut;
             _blockJmdroidExecution.IsChecked = !template.AllowJmdroidExecution;
             _phrases.Text = string.Join(Environment.NewLine, existingPhrases ?? []);
-            _steps.AddRange(template.Steps.Select(step => new StepDraft(step.Action, step.Value,
-                step.DelayMilliseconds, step.RepeatCount, step.TimeoutMilliseconds, step.MonitorDeviceName,
-                step.ControlCondition, step.SkipStepsWhenFalse, step.MouseAction, step.ChromeProfileDirectory,
-                step.VariableName, step.DisplayText)
-                { Id = step.Id, RecordedLiteral = step.RecordedLiteral, UseExplicitControlTargets = step.UseExplicitControlTargets,
-                    TrueTargetStepId = step.TrueTargetStepId, FalseTargetStepId = step.FalseTargetStepId,
-                    ExpectedControlValue = step.ExpectedControlValue, JumpTargetStepId = step.JumpTargetStepId,
-                    InputMappings = step.InputMappings, OutputMappings = step.OutputMappings }));
+            _steps.AddRange(template.Steps.Select(ToDraft));
         }
         if (_steps.Count == 0 && !string.IsNullOrWhiteSpace(initialTarget))
         {
@@ -192,7 +156,9 @@ internal sealed partial class CustomShortcutEditorWindow : Window
         layout.Children.Add(footer);
         var cancel = MakeButton("Cancelar", false);
         cancel.Click += (_, _) => CompleteDialog(false);
-        var save = MakeButton("Salvar workflow", true);
+        var save = MakeButton(IsComponent ? "Salvar componente" : "Salvar workflow", true);
+        _isComponent.Checked += (_, _) => save.Content = "Salvar componente";
+        _isComponent.Unchecked += (_, _) => save.Content = "Salvar workflow";
         save.Margin = new Thickness(8, 0, 0, 0);
         save.Click += (_, _) =>
         {
@@ -223,6 +189,7 @@ internal sealed partial class CustomShortcutEditorWindow : Window
         DockPanel.SetDock(status, Dock.Bottom);
         layout.Children.Add(status);
         layout.Children.Add(BuildStudioContent(variableNames));
+        InitializeProductivity();
         RenderSteps();
         _historySnapshot = SerializeDrafts();
         UpdateHistoryButtons();
@@ -231,6 +198,7 @@ internal sealed partial class CustomShortcutEditorWindow : Window
 
     private void RenderSteps()
     {
+        _renderingProperties = true;
         foreach (var draft in _steps) draft.ClearControls();
         _stepsPanel.Children.Clear();
         _selectedIndex = Math.Clamp(_selectedIndex, 0, Math.Max(0, _steps.Count - 1));
@@ -287,7 +255,10 @@ internal sealed partial class CustomShortcutEditorWindow : Window
                 new WorkflowStepTypeOption(18, "Ouvir resposta por voz"), new WorkflowStepTypeOption(19, "Se variável corresponder"),
                 new WorkflowStepTypeOption(20, "Executar comando do JMD"), new WorkflowStepTypeOption(21, "Chamar workflow"),
                 new WorkflowStepTypeOption(22, "Ler texto de controle"), new WorkflowStepTypeOption(23, "Mostrar notificação"),
-                new WorkflowStepTypeOption(24, "Clicar em controle"), new WorkflowStepTypeOption(25, "Preencher campo"), new WorkflowStepTypeOption(26, "Atalho de teclado")
+                new WorkflowStepTypeOption(24, "Clicar em controle"), new WorkflowStepTypeOption(25, "Preencher campo"), new WorkflowStepTypeOption(26, "Atalho de teclado"),
+                new WorkflowStepTypeOption(27, "Maximizar janela"), new WorkflowStepTypeOption(28, "Mover e redimensionar janela"),
+                new WorkflowStepTypeOption(29, "Repetir N vezes"), new WorkflowStepTypeOption(30, "Para cada linha"), new WorkflowStepTypeOption(31, "Fim da repetição"),
+                new WorkflowStepTypeOption(32, "Clicar por imagem"), new WorkflowStepTypeOption(33, "Aguardar imagem"), new WorkflowStepTypeOption(34, "Ler texto da tela (OCR)"), new WorkflowStepTypeOption(35, "Preparar janela gravada")
             }.OrderBy(option => option.Name, StringComparer.CurrentCultureIgnoreCase).ToArray();
             var type = new ComboBox { Margin = new Thickness(0, 8, 0, 5), Padding = new Thickness(6, 4, 6, 4), ItemsSource = typeOptions, DisplayMemberPath = nameof(WorkflowStepTypeOption.Name) };
             var selectedKind = step.Action switch
@@ -296,7 +267,7 @@ internal sealed partial class CustomShortcutEditorWindow : Window
                 "OpenProgram" => 0, "OpenUrl" => 1, "Key" => 2, "Type" => 3, "Wait" => 4, "Focus" => 5,
                 "WaitWindow" => 6, "WaitControl" => 7, "IfControl" => 8, "Click" => 9, "PositionWindow" => 10, "Speak" => 11,
                 "PromptVariable" => 12, "SetVariable" => 13, "CopyText" => 14, "CopyHyperlink" => 15, "PasteClipboard" => 16, "Jump" => 17,
-                "ListenVoice" => 18, "IfVariable" => 19, "JmdCommand" => -1, "RunCommand" => 20, "CallWorkflow" => 21, "ReadControl" => 22, "Notify" => 23, "ClickControl" => 24, "SetControlValue" => 25, "Shortcut" => 26, _ => 3
+                "ListenVoice" => 18, "IfVariable" => 19, "JmdCommand" => -1, "RunCommand" => 20, "CallWorkflow" => 21, "ReadControl" => 22, "Notify" => 23, "ClickControl" => 24, "SetControlValue" => 25, "Shortcut" => 26, "MaximizeWindow" => 27, "ResizeWindow" => 28, "Repeat" => 29, "ForEach" => 30, "EndLoop" => 31, "ClickImage" => 32, "WaitImage" => 33, "ReadScreenText" => 34, "PrepareWindow" => 35, _ => 3
             };
             type.SelectedItem = typeOptions.FirstOrDefault(option => option.Kind == selectedKind);
             if (step.Action == "JmdCommand")
@@ -340,6 +311,11 @@ internal sealed partial class CustomShortcutEditorWindow : Window
             workflowCallPanel.Children.Add(inputMappings);
             workflowCallPanel.Children.Add(new TextBlock { Text = "Saídas · variável do workflow atual = variável retornada", Foreground = new SolidColorBrush(Color.FromRgb(150, 155, 167)), FontSize = 10, Margin = new Thickness(2, 5, 2, 2), TextWrapping = TextWrapping.Wrap });
             workflowCallPanel.Children.Add(outputMappings);
+            var windowBounds = CreateBox(34);
+            windowBounds.Text = step.WindowBounds;
+            windowBounds.ToolTip = "Ex.: 100,100,1280,720. X e Y podem ser negativos em monitores à esquerda ou acima do principal.";
+            var windowBoundsPanel = BuildWindowBoundsEditor(step, windowBounds);
+            body.Children.Add(windowBoundsPanel);
             var displayText = CreateBox(step.Action == "SetControlValue" ? 90 : 34, multiline: step.Action == "SetControlValue");
             displayText.Text = step.DisplayText;
             var displayTextPanel = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
@@ -369,7 +345,10 @@ internal sealed partial class CustomShortcutEditorWindow : Window
                 step.Value = target;
                 step.Action = isPosition ? "Click" : step.Action is "IfControl" or "WaitControl" or "ClickControl" or "SetControlValue" ? step.Action : "Focus";
                 if (step.TypeBox is not null)
-                    step.TypeBox.SelectedIndex = step.Action switch { "Focus" => 5, "WaitControl" => 7, "IfControl" => 8, "Click" => 9, "ClickControl" => 24, "SetControlValue" => 25, _ => step.TypeBox.SelectedIndex };
+                {
+                    var newKind = step.Action switch { "Focus" => 5, "WaitControl" => 7, "IfControl" => 8, "Click" => 9, "ClickControl" => 24, "SetControlValue" => 25, _ => GetStepTypeKind(step.TypeBox) };
+                    step.TypeBox.SelectedItem = typeOptions.FirstOrDefault(option => option.Kind == newKind);
+                }
                 CommitEdit();
                 RenderSteps();
             });
@@ -547,6 +526,39 @@ internal sealed partial class CustomShortcutEditorWindow : Window
                         value.Height = 36; value.AcceptsReturn = false; value.TextWrapping = TextWrapping.NoWrap;
                         delayLabel.Text = "Pausa após clicar (ms, opcional)";
                         break;
+                    case 32:
+                    case 33:
+                        valueLabel.Text = "Arquivo da imagem de referência";
+                        value.ToolTip = "Use uma imagem PNG do alvo, na mesma escala da janela de execução.";
+                        delayLabel.Text = "Pausa após localizar a imagem (ms)";
+                        break;
+                    case 34:
+                        valueLabel.Visibility = value.Visibility = Visibility.Collapsed;
+                        variableLabel.Text = "Guardar texto reconhecido na variável";
+                        delayLabel.Text = "Pausa após reconhecer texto (ms)";
+                        break;
+                    case 29:
+                        valueLabel.Text = "Quantidade de repetições (0–10000; aceita {{variavel}})";
+                        delayLabel.Text = "Pausa após iniciar (ms)";
+                        break;
+                    case 30:
+                        valueLabel.Text = "Lista de valores · um por linha (ou {{lista}})";
+                        value.Height = 90; value.AcceptsReturn = true; value.TextWrapping = TextWrapping.Wrap;
+                        variableLabel.Text = "Variável do item atual";
+                        delayLabel.Text = "Pausa após iniciar (ms)";
+                        break;
+                    case 31:
+                        valueLabel.Visibility = value.Visibility = Visibility.Collapsed;
+                        delayLabel.Text = "Pausa após cada repetição (ms)";
+                        break;
+                    case 35:
+                    case 27:
+                    case 28:
+                        valueLabel.Text = "Título da janela ou process:nome-do-processo (vazio = janela ativa)";
+                        value.ToolTip = "Ex.: process:notepad. Deixe vazio para usar a janela da etapa anterior.";
+                        value.Height = 36; value.AcceptsReturn = false; value.TextWrapping = TextWrapping.NoWrap;
+                        delayLabel.Text = "Pausa após ajustar a janela (ms, opcional)";
+                        break;
                     case 11:
                         valueLabel.Text = "Texto que o Jey vai falar";
                         value.ToolTip = "Use {{hora}} e {{data}} para inserir os valores atuais quando o workflow executar.";
@@ -635,7 +647,7 @@ internal sealed partial class CustomShortcutEditorWindow : Window
                 delayLabel.Visibility = kind == 4 ? Visibility.Collapsed : Visibility.Visible;
                 delay.Visibility = kind == 4 ? Visibility.Collapsed : Visibility.Visible;
                 if (kind is 12 or 13 or 14 or 15 or 16 or 22 or 23) { delayLabel.Visibility = Visibility.Collapsed; delay.Visibility = Visibility.Collapsed; }
-                variablePanel.Visibility = kind is 12 or 13 or 18 or 22 ? Visibility.Visible : Visibility.Collapsed;
+                variablePanel.Visibility = kind is 12 or 13 or 18 or 22 or 30 or 34 ? Visibility.Visible : Visibility.Collapsed;
                 workflowCommandPanel.Visibility = kind == 20 ? Visibility.Visible : Visibility.Collapsed;
                 workflowCallPanel.Visibility = kind == 21 ? Visibility.Visible : Visibility.Collapsed;
                 if (kind == 18) variableLabel.Text = "Guardar transcrição na variável";
@@ -644,9 +656,10 @@ internal sealed partial class CustomShortcutEditorWindow : Window
                 else if (kind == 22) variableLabel.Text = "Guardar texto na variável";
                 literal.Visibility = kind is 3 or 25 ? Visibility.Visible : Visibility.Collapsed;
                 displayTextPanel.Visibility = kind is 15 or 25 ? Visibility.Visible : Visibility.Collapsed;
+                windowBoundsPanel.Visibility = kind is 28 or 34 or 35 ? Visibility.Visible : Visibility.Collapsed;
                 repeatPanel.Visibility = kind == 2 ? Visibility.Visible : Visibility.Collapsed;
-                timeoutPanel.Visibility = kind is 6 or 7 or 18 ? Visibility.Visible : Visibility.Collapsed;
-                monitorPanel.Visibility = kind is 0 or 1 or 10 ? Visibility.Visible : Visibility.Collapsed;
+                timeoutPanel.Visibility = kind is 6 or 7 or 18 or 32 or 33 or 35 ? Visibility.Visible : Visibility.Collapsed;
+                monitorPanel.Visibility = kind is 0 or 1 or 10 or 35 ? Visibility.Visible : Visibility.Collapsed;
                 chromeProfilePanel.Visibility = kind == 1 ? Visibility.Visible : Visibility.Collapsed;
                 if (kind is 12 or 13 or 14 or 15 or 16) chromeProfilePanel.Visibility = Visibility.Collapsed;
                 var conditionOptions = kind == 19 ? variableConditions : controlConditions;
@@ -686,6 +699,7 @@ internal sealed partial class CustomShortcutEditorWindow : Window
             step.SelectTargetButton = selectTarget;
             step.VariableNameBox = variableName;
             step.DisplayTextBox = displayText;
+            step.WindowBoundsBox = windowBounds;
             step.DelayBox = delay;
             step.RepeatCountBox = repeatCount;
             step.TimeoutBox = timeout;
@@ -701,7 +715,9 @@ internal sealed partial class CustomShortcutEditorWindow : Window
             falseTarget.SelectionChanged += (_, _) => { step.UseExplicitControlTargets = true; UpdateKind(); };
             step.MouseActionBox = mouseAction;
             step.ChromeProfileBox = chromeProfile;
+            AddProductivityProperties(body, step);
         }
+        _renderingProperties = false;
     }
 
     private void MoveStep(int index, int delta) => TryMoveStep(index, index + delta);
@@ -729,24 +745,25 @@ internal sealed partial class CustomShortcutEditorWindow : Window
                     0 => "OpenProgram", 1 => "OpenUrl", 2 => "Key", 3 => "Type", 4 => "Wait", 5 => "Focus",
                     6 => "WaitWindow", 7 => "WaitControl", 8 => "IfControl", 9 => "Click", 10 => "PositionWindow", 11 => "Speak",
                     12 => "PromptVariable", 13 => "SetVariable", 14 => "CopyText", 15 => "CopyHyperlink", 16 => "PasteClipboard", 17 => "Jump",
-                    18 => "ListenVoice", 19 => "IfVariable", 20 => "RunCommand", 21 => "CallWorkflow", 22 => "ReadControl", 23 => "Notify", 24 => "ClickControl", 25 => "SetControlValue", 26 => "Shortcut", _ => "Type"
+                    18 => "ListenVoice", 19 => "IfVariable", 20 => "RunCommand", 21 => "CallWorkflow", 22 => "ReadControl", 23 => "Notify", 24 => "ClickControl", 25 => "SetControlValue", 26 => "Shortcut", 27 => "MaximizeWindow", 28 => "ResizeWindow", 29 => "Repeat", 30 => "ForEach", 31 => "EndLoop", 32 => "ClickImage", 33 => "WaitImage", 34 => "ReadScreenText", 35 => "PrepareWindow", _ => "Type"
                 };
             var kind = step.TypeBox is null ? -1 : GetStepTypeKind(step.TypeBox);
             if (step.ValueBox is not null && kind is not (17 or 18)) step.Value = step.ValueBox.Text;
+            if (kind is 28 or 34 or 35 && step.WindowBoundsBox is not null) step.WindowBounds = step.WindowBoundsBox.Text;
             if (kind == 20 && step.WorkflowCommandBox?.SelectedItem is WorkflowJmdCommandOption workflowCommand) step.Value = workflowCommand.Id;
             if (kind == 21 && step.WorkflowCallBox?.SelectedItem is WorkflowCallOption workflowCall) step.Value = workflowCall.Id;
             if (kind == 21 && step.InputMappingsBox is not null) step.InputMappings = step.InputMappingsBox.Text;
             if (kind == 21 && step.OutputMappingsBox is not null) step.OutputMappings = step.OutputMappingsBox.Text;
-            if (kind is 12 or 13 or 18 or 22 && step.VariableNameBox is not null) step.VariableName = step.VariableNameBox.Text.Trim();
+            if (kind is 12 or 13 or 18 or 22 or 30 or 34 && step.VariableNameBox is not null) step.VariableName = step.VariableNameBox.Text.Trim();
             if (kind is 15 or 25 && step.DisplayTextBox is not null) step.DisplayText = step.DisplayTextBox.Text;
             if (kind == 1 && step.ChromeProfileBox?.SelectedItem is ChromeProfileOption chromeProfile) step.ChromeProfileDirectory = chromeProfile.DirectoryName;
             if (step.DelayBox is not null)
                 step.DelayMilliseconds = int.TryParse(step.DelayBox.Text, out var milliseconds) ? milliseconds : -1;
             if (kind == 2 && step.RepeatCountBox is not null)
                 step.RepeatCount = int.TryParse(step.RepeatCountBox.Text, out var count) ? count : -1;
-            if (kind is 6 or 7 or 18 && step.TimeoutBox is not null)
+            if (kind is 6 or 7 or 18 or 32 or 33 or 35 && step.TimeoutBox is not null)
                 step.TimeoutMilliseconds = int.TryParse(step.TimeoutBox.Text, out var timeout) ? timeout : -1;
-            if (kind is 0 or 1 or 10 && step.MonitorBox?.SelectedItem is MonitorOption monitor) step.MonitorDeviceName = monitor.DeviceName;
+            if (kind is 0 or 1 or 10 or 35 && step.MonitorBox?.SelectedItem is MonitorOption monitor) step.MonitorDeviceName = monitor.DeviceName;
             if (kind is 8 or 19 && step.ConditionBox is not null)
                 step.ControlCondition = GetConditionName(step.ConditionBox.SelectedIndex, step.Action == "IfVariable");
             if (kind is 8 or 19 && step.ExpectedControlValueBox is not null) step.ExpectedControlValue = step.ExpectedControlValueBox.Text;
@@ -805,6 +822,18 @@ internal sealed partial class CustomShortcutEditorWindow : Window
         public int RepeatCount { get; set; } = repeatCount;
         public int TimeoutMilliseconds { get; set; } = timeoutMilliseconds;
         public string MonitorDeviceName { get; set; } = monitorDeviceName;
+        public string WindowBounds { get; set; } = string.Empty;
+        public string WindowState { get; set; } = "Normal";
+        public string CapturedMonitorBounds { get; set; } = string.Empty;
+        public string ReadyControl { get; set; } = string.Empty;
+        public bool AllowMonitorFallback { get; set; } = true;
+        public string Label { get; set; } = string.Empty;
+        public string Group { get; set; } = string.Empty;
+        public bool Disabled { get; set; }
+        public bool Breakpoint { get; set; }
+        public bool WaitForTarget { get; set; } = true;
+        public int RetryCount { get; set; }
+        public TextBox? WindowBoundsBox { get; set; }
         public string ControlCondition { get; set; } = controlCondition;
         public int SkipStepsWhenFalse { get; set; } = skipStepsWhenFalse;
         public bool UseExplicitControlTargets { get; set; }
@@ -840,7 +869,7 @@ internal sealed partial class CustomShortcutEditorWindow : Window
         public void ClearControls()
         {
             TypeBox = WorkflowCommandBox = WorkflowCallBox = MonitorBox = ConditionBox = TrueTargetBox = FalseTargetBox = JumpTargetBox = MouseActionBox = ChromeProfileBox = null;
-            InputMappingsBox = OutputMappingsBox = ValueBox = VariableNameBox = DisplayTextBox = DelayBox = RepeatCountBox = TimeoutBox = SkipCountBox = ExpectedControlValueBox = null;
+            WindowBoundsBox = InputMappingsBox = OutputMappingsBox = ValueBox = VariableNameBox = DisplayTextBox = DelayBox = RepeatCountBox = TimeoutBox = SkipCountBox = ExpectedControlValueBox = null;
             SelectTargetButton = null;
         }
     }
@@ -871,7 +900,7 @@ internal sealed partial class CustomShortcutEditorWindow : Window
         "IfControl" => "Condição", "Jump" => "Desvio", "WaitControl" => "Aguardar campo", "Focus" => "Focar campo",
         "ClickControl" => "Clicar em controle", "SetControlValue" => "Preencher campo", "Shortcut" => "Atalho",
         "Click" => "Clique", "Type" => "Digitar", "Key" => "Tecla", "Open" or "OpenProgram" or "OpenUrl" => "Abrir",
-        "WaitWindow" => "Aguardar janela", "PositionWindow" => "Mover janela", "PromptVariable" => "Solicitar valor",
+        "WaitWindow" => "Aguardar janela", "PositionWindow" => "Mover janela", "MaximizeWindow" => "Maximizar janela", "ResizeWindow" => "Mover e redimensionar janela", "PromptVariable" => "Solicitar valor",
         "SetVariable" => "Definir variável", "CopyText" => "Copiar texto", "PasteClipboard" => "Colar",
         "ListenVoice" => "Ouvir resposta por voz", "IfVariable" => "Se variável corresponder", "JmdCommand" => "Ação antiga do JMD", "RunCommand" => "Executar comando do JMD", "CallWorkflow" => "Chamar workflow", "ReadControl" => "Ler texto de controle", "Notify" => "Mostrar notificação", _ => action
     };
@@ -929,9 +958,10 @@ internal sealed partial class CustomShortcutEditorWindow : Window
 
     private void CaptureShortcut(object sender, KeyEventArgs e)
     {
+        var editor = sender as TextBox ?? _shortcut;
         e.Handled = true;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if ((key is Key.Back or Key.Delete) && Keyboard.Modifiers == ModifierKeys.None) { _shortcut.Clear(); return; }
+        if ((key is Key.Back or Key.Delete) && Keyboard.Modifiers == ModifierKeys.None) { editor.Clear(); return; }
         if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin) return;
         var modifiers = ShortcutModifiers.None;
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control)) modifiers |= ShortcutModifiers.Control;
@@ -939,6 +969,6 @@ internal sealed partial class CustomShortcutEditorWindow : Window
         if (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)) modifiers |= ShortcutModifiers.Shift;
         if ((Keyboard.Modifiers & ModifierKeys.Windows) != 0) modifiers |= ShortcutModifiers.Windows;
         if (modifiers != ShortcutModifiers.None)
-            _shortcut.Text = new ShortcutBinding(modifiers, KeyInterop.VirtualKeyFromKey(key)).ToString();
+            editor.Text = new ShortcutBinding(modifiers, KeyInterop.VirtualKeyFromKey(key)).ToString();
     }
 }

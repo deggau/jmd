@@ -599,6 +599,7 @@ internal sealed class SnippetEntry
 
 internal sealed class CustomShortcutEntry
 {
+    public bool IsComponent { get; set; }
     public string Id { get; set; } = $"custom:{Guid.NewGuid():N}";
     public string Name { get; set; } = string.Empty;
     public string Target { get; set; } = string.Empty;
