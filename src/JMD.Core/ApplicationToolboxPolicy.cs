@@ -18,11 +18,17 @@ public sealed class ApplicationToolboxProfile
     public double AnchorY { get; set; } = .25;
     public bool Vertical { get; set; } = true;
     public bool ShowLabels { get; set; }
+    public double ButtonScale { get; set; } = 1;
+    public double MaximumWidth { get; set; } = 650;
+    public double MaximumHeight { get; set; } = 500;
+    public string BackgroundColor { get; set; } = DefaultBackgroundColor;
+    public const string DefaultBackgroundColor = "#1D2129";
     public List<ApplicationToolboxButton> Buttons { get; set; } = [];
     public ApplicationToolboxProfile Clone() => new()
     {
         ApplicationKey = ApplicationKey, ApplicationName = ApplicationName, Enabled = Enabled,
         AnchorX = AnchorX, AnchorY = AnchorY, Vertical = Vertical, ShowLabels = ShowLabels,
+        ButtonScale = ButtonScale, MaximumWidth = MaximumWidth, MaximumHeight = MaximumHeight, BackgroundColor = BackgroundColor,
         Buttons = Buttons.Select(button => button.Clone()).ToList()
     };
 }
@@ -69,10 +75,18 @@ public static class ApplicationToolboxPolicy
 
     public static void NormalizeProfile(ApplicationToolboxProfile profile)
     {
+        profile.ButtonScale = NormalizeScale(profile.ButtonScale);
+        profile.MaximumWidth = double.IsFinite(profile.MaximumWidth) ? Math.Clamp(profile.MaximumWidth, 100, 1200) : 650;
+        profile.MaximumHeight = double.IsFinite(profile.MaximumHeight) ? Math.Clamp(profile.MaximumHeight, 100, 1000) : 500;
+        profile.BackgroundColor = NormalizeColor(profile.BackgroundColor);
         profile.AnchorX = Normalize(profile.AnchorX); profile.AnchorY = Normalize(profile.AnchorY);
         profile.Buttons = (profile.Buttons ?? []).Where(button => button is not null && !string.IsNullOrWhiteSpace(button.CommandId))
             .DistinctBy(button => button.CommandId, StringComparer.Ordinal).Take(MaximumButtons)
             .Select(button => new ApplicationToolboxButton { CommandId = button.CommandId, Label = button.Label ?? "" }).ToList();
     }
+    public static double NormalizeScale(double value) => double.IsFinite(value) ? Math.Clamp(value, .6, 2) : 1;
+    public static string NormalizeColor(string? value)
+        => value is { Length: 7 } && value[0] == '#' && value.Skip(1).All(char.IsAsciiHexDigit)
+            ? value.ToUpperInvariant() : ApplicationToolboxProfile.DefaultBackgroundColor;
     private static double Normalize(double value) => double.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0;
 }

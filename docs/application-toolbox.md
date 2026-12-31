@@ -4,9 +4,9 @@
 
 1. Ative uma janela do aplicativo desejado e pressione **Ctrl+Alt+U**.
 2. O primeiro toolbox contém apenas o botão **Configurar**. Clique nele para escolher comandos JMD e workflows.
-3. Pesquise um comando, selecione-o e clique em **Adicionar comando selecionado**. Altere a ordem com **Subir/Descer**, remova botões ou escolha um nome curto.
-4. Escolha a orientação vertical ou horizontal e se deseja mostrar os nomes junto aos ícones. Salve o toolbox.
-5. Arraste qualquer uma das quatro bordas para ajustar a posição. O cursor muda para indicar a área de arraste.
+3. Pesquise na lista da esquerda, selecione um comando e clique em **Adicionar ao toolbox →** (ou dê dois cliques no comando). O botão aparece na lista da direita, com a contagem atualizada. Altere a ordem com **Subir/Descer**, remova botões ou escolha um nome curto.
+4. Escolha a orientação vertical ou horizontal, os nomes junto aos ícones, tamanho dos botões e limites de largura/altura. Escolha a cor e confira a prévia. Clique em **Salvar toolbox**.
+5. Arraste as bordas para ajustar a posição. Para redimensionar o toolbox e os botões proporcionalmente, arraste a alça no canto inferior direito. O cursor indica a ação de cada área.
 6. Pressione **Ctrl+Alt+U** novamente para esconder o toolbox daquele aplicativo.
 
 Um perfil é criado apenas após a primeira ativação do atalho naquele aplicativo. Perfis habilitados reaparecem ao voltar ao software; um perfil escondido pelo atalho permanece escondido até ser ativado novamente. A escolha é preservada entre sessões.
@@ -22,6 +22,14 @@ A posição é armazenada como proporção da área disponível da janela. Um to
 Os botões usam uma janela que não pede ativação. Acioná-los mantém a seleção e o campo de texto do aplicativo de destino. Antes de executar, o JMD confere se a janela ainda é a mesma; um clique em um overlay desatualizado não redireciona silenciosamente o comando para outro programa.
 
 O toolbox aceita até 40 comandos, além do botão de configuração. Comandos desativados no JMD e workflows removidos não são executados; os botões podem ser removidos ou substituídos na configuração.
+
+## Tamanho e cor
+
+As configurações oferecem escala de **60% a 200%**, aplicada a ícones, nomes e espaçamento dos botões. A alça no canto inferior direito do overlay ajusta essa mesma escala sem abrir a configuração. O tamanho é salvo para cada aplicativo, junto com a posição relativa.
+
+**Largura máxima** e **Altura máxima** controlam o espaço disponível para reorganizar os botões em linhas ou colunas. Os valores usam unidades de layout do Windows, com ajuste automático ao DPI do monitor e à área da janela.
+
+Escolha uma cor pronta, abra **Outra cor…** ou digite um código **#RRGGBB**. Os nomes dos botões alternam automaticamente entre preto e branco para manter o contraste. A prévia acompanha os ajustes; **Cancelar** descarta as alterações feitas na configuração. Perfis existentes mantêm o tamanho e o fundo escuro anteriores até serem editados.
 
 ## Criar workflows específicos
 
@@ -55,6 +63,8 @@ Os testes unitários verificam identificação do aplicativo, visibilidade, geom
 - Arrastar pelas quatro bordas, mover, redimensionar e maximizar a janela; conferir a posição relativa e repetir após reiniciar o JMD.
 - Com texto selecionado, clicar em UpperCase ou Formatar seleção e conferir que a seleção do aplicativo foi preservada.
 - Criar um workflow exclusivo, executá-lo no aplicativo correto e conferir que ele não é iniciado em outro aplicativo.
+- Conferir o contraste das listas com seleção ativa e inativa, pesquisar e adicionar comandos pelo botão e por duplo clique.
+- Ajustar escala, largura, altura e cores claras/escuras; salvar, cancelar e reiniciar. Redimensionar pelo canto e repetir em monitores com DPI diferente.
 - Escolher um ícone personalizado e conferir a mesma imagem na paleta e no toolbox; restaurar o padrão.
 - Minimizar e fechar janelas, trocar de monitor e abrir a configuração; conferir que nenhum overlay fica visível sobre um aplicativo diferente.
 

@@ -79,15 +79,56 @@ public sealed class ApplicationToolboxPolicyTests
     public void ConfigurationIsAnIndependentDraftAndPersistsOrderLabelsVisibilityAndAnchors()
     {
         var profile = new ApplicationToolboxProfile { ApplicationKey = "exe:c:\\code.exe", ApplicationName = "Code", AnchorX = .3, AnchorY = .7,
-            Enabled = false, ShowLabels = true, Vertical = false, Buttons = [new() { CommandId = "selection", Label = "SQL" }, new() { CommandId = "custom:one" }] };
+            Enabled = false, ShowLabels = true, Vertical = false, ButtonScale = 1.5, MaximumWidth = 380, MaximumHeight = 640,
+            BackgroundColor = "#173D65", Buttons = [new() { CommandId = "selection", Label = "SQL" }, new() { CommandId = "custom:one" }] };
         var draft = profile.Clone(); draft.Buttons[0].Label = "Changed";
         Assert.Equal("SQL", profile.Buttons[0].Label);
+        Assert.Equal(1.5, draft.ButtonScale); Assert.Equal(380, draft.MaximumWidth); Assert.Equal(640, draft.MaximumHeight);
+        Assert.Equal("#173D65", draft.BackgroundColor);
+        draft.ButtonScale = .6; draft.BackgroundColor = "#FFFFFF";
+        Assert.Equal(1.5, profile.ButtonScale); Assert.Equal("#173D65", profile.BackgroundColor);
         var saved = JsonSerializer.Deserialize<ApplicationToolboxProfile>(JsonSerializer.Serialize(profile))!;
         Assert.False(saved.Enabled); Assert.False(saved.Vertical); Assert.True(saved.ShowLabels);
         Assert.Equal(.3, saved.AnchorX); Assert.Equal(.7, saved.AnchorY);
         Assert.Equal(["selection", "custom:one"], saved.Buttons.Select(button => button.CommandId));
         Assert.Equal("SQL", saved.Buttons[0].Label);
+        Assert.Equal(1.5, saved.ButtonScale); Assert.Equal(380, saved.MaximumWidth); Assert.Equal(640, saved.MaximumHeight);
+        Assert.Equal("#173D65", saved.BackgroundColor);
     }
+
+    [Fact]
+    public void ExistingProfilesKeepTheirOriginalSizeAndColor()
+    {
+        var profile = JsonSerializer.Deserialize<ApplicationToolboxProfile>("{\"ApplicationName\":\"Code\",\"Buttons\":[]}")!;
+        ApplicationToolboxPolicy.NormalizeProfile(profile);
+        Assert.Equal(1, profile.ButtonScale); Assert.Equal(650, profile.MaximumWidth); Assert.Equal(500, profile.MaximumHeight);
+        Assert.Equal(ApplicationToolboxProfile.DefaultBackgroundColor, profile.BackgroundColor);
+    }
+
+    [Fact]
+    public void InvalidAppearanceValuesAreRepairedAndExtremeSizesAreLimited()
+    {
+        var profile = new ApplicationToolboxProfile { ButtonScale = double.NaN, MaximumWidth = double.PositiveInfinity,
+            MaximumHeight = double.NegativeInfinity, BackgroundColor = "transparent" };
+        ApplicationToolboxPolicy.NormalizeProfile(profile);
+        Assert.Equal(1, profile.ButtonScale); Assert.Equal(650, profile.MaximumWidth); Assert.Equal(500, profile.MaximumHeight);
+        Assert.Equal(ApplicationToolboxProfile.DefaultBackgroundColor, profile.BackgroundColor);
+        profile.ButtonScale = 20; profile.MaximumWidth = 10000; profile.MaximumHeight = -2;
+        ApplicationToolboxPolicy.NormalizeProfile(profile);
+        Assert.Equal(2, profile.ButtonScale); Assert.Equal(1200, profile.MaximumWidth); Assert.Equal(100, profile.MaximumHeight);
+        Assert.Equal(.6, ApplicationToolboxPolicy.NormalizeScale(-1));
+    }
+
+    [Theory]
+    [InlineData("#ff00aa", "#FF00AA")]
+    [InlineData("#FFFFFF", "#FFFFFF")]
+    [InlineData("#000000", "#000000")]
+    [InlineData("#GGGGGG", "#1D2129")]
+    [InlineData("#fff", "#1D2129")]
+    [InlineData(null, "#1D2129")]
+    [InlineData("#12345678", "#1D2129")]
+    public void ColorsAcceptOnlyOpaqueRgbHex(string? color, string expected)
+        => Assert.Equal(expected, ApplicationToolboxPolicy.NormalizeColor(color));
 
     [Fact]
     public void CorruptedProfileValuesAreNormalizedWithoutDuplicatingCommands()

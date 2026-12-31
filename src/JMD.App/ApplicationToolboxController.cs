@@ -90,7 +90,7 @@ internal sealed class ApplicationToolboxController : IDisposable
         var profile = _profiles().FirstOrDefault(profile => profile.ApplicationKey.Equals(current.ApplicationKey, StringComparison.OrdinalIgnoreCase));
         if (profile is null) return;
         var next = profile.Clone(); var anchor = ApplicationToolboxPolicy.CaptureAnchor(current.Bounds, current.WorkingArea, bounds);
-        next.AnchorX = anchor.X; next.AnchorY = anchor.Y;
+        next.AnchorX = anchor.X; next.AnchorY = anchor.Y; next.ButtonScale = _window.ButtonScale;
         try { _save(next); Invalidate(); } catch (Exception exception) { _error("Não foi possível salvar a posição do toolbox: " + exception.Message); }
     }
 
